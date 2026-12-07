@@ -1,0 +1,153 @@
+/**
+ * The server's view of keys.json: polled every couple of seconds (hot reload), and the last good
+ * key set is kept if the file becomes unparsable (implementation_plan.md §1, technical defaults).
+ */
+import { readFile } from 'node:fs/promises';
+import { UPLOAD_KEY_HEADER } from '../../shared/contract.ts';
+import { isNotFound } from '../lib/atomic-fs.ts';
+import type { Clock } from '../lib/clock.ts';
+import type { Logger } from '../lib/logger.ts';
+import { ApiError } from './errors.ts';
+import {
+  EMPTY_KEYS_FILE,
+  hashKey,
+  type KeyRecord,
+  type KeysFile,
+  KeysFileError,
+  keyStatus,
+  parseKeysFile,
+  UPLOAD_KEY_PATTERN,
+} from './keys.ts';
+
+export const KEYS_POLL_MS = 2000;
+
+export interface KeyStoreOptions {
+  readonly clock: Clock;
+  readonly logger: Logger;
+  /** Called after every successful load with the IDs of keys revoked with --purge. */
+  readonly onPurge?: (keyIds: readonly string[]) => Promise<void>;
+}
+
+const MISSING = Symbol('missing');
+
+export class KeyStore {
+  private readonly path: string;
+  private readonly options: KeyStoreOptions;
+  private byHash = new Map<string, KeyRecord>();
+  private byId = new Map<string, KeyRecord>();
+  /** Raw content of the last file we looked at (good or bad), to skip unchanged polls. */
+  private lastSeen: string | typeof MISSING | undefined;
+  private timer: NodeJS.Timeout | undefined;
+  private loading: Promise<void> | undefined;
+
+  constructor(path: string, options: KeyStoreOptions) {
+    this.path = path;
+    this.options = options;
+  }
+
+  /**
+   * Re-reads keys.json if it changed (after any load already in flight, so the caller sees the
+   * latest file). Never throws: problems are logged and the previous key set stays.
+   */
+  async reload(): Promise<void> {
+    while (this.loading) await this.loading;
+    this.loading = this.load().finally(() => {
+      this.loading = undefined;
+    });
+    return this.loading;
+  }
+
+  start(pollMs = KEYS_POLL_MS): void {
+    this.stop();
+    this.timer = setInterval(() => {
+      if (!this.loading) void this.reload();
+    }, pollMs);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  get(id: string): KeyRecord | undefined {
+    return this.byId.get(id);
+  }
+
+  /** Uploads are enabled while at least one key is usable (decision 9: none → disabled). */
+  get uploadsEnabled(): boolean {
+    const now = this.options.clock.now();
+    for (const record of this.byId.values()) if (keyStatus(record, now) === 'active') return true;
+    return false;
+  }
+
+  /**
+   * The key behind an `X-Upload-Key` header value, or the reason it can't be used.
+   * Unknown and revoked keys get the same answer.
+   */
+  authorize(header: string | readonly string[] | undefined): KeyRecord {
+    if (!this.uploadsEnabled) throw new ApiError('UPLOADS_DISABLED', 'Uploads are disabled');
+    if (header === undefined || header === '') {
+      throw new ApiError('KEY_REQUIRED', `An upload key is required (${UPLOAD_KEY_HEADER} header)`);
+    }
+    const record =
+      typeof header === 'string' && UPLOAD_KEY_PATTERN.test(header)
+        ? this.byHash.get(hashKey(header))
+        : undefined;
+    const status = record && keyStatus(record, this.options.clock.now());
+    if (!record || status === 'revoked') throw new ApiError('KEY_INVALID', 'Unknown upload key');
+    if (status === 'expired') throw new ApiError('KEY_EXPIRED', 'This upload key has expired');
+    return record;
+  }
+
+  private async load(): Promise<void> {
+    const { logger } = this.options;
+    let text: string | typeof MISSING;
+    try {
+      text = await readFile(this.path, 'utf8');
+    } catch (err) {
+      if (!isNotFound(err)) {
+        logger.error('keys.unreadable', { error: errorCode(err) });
+        return;
+      }
+      text = MISSING;
+    }
+    if (text === this.lastSeen) return;
+    this.lastSeen = text;
+
+    let file: KeysFile;
+    try {
+      file = text === MISSING ? EMPTY_KEYS_FILE : parseKeysFile(JSON.parse(text));
+    } catch (err) {
+      // JSON.parse messages quote the input; ours only name fields.
+      const reason = err instanceof KeysFileError ? err.message : 'not valid JSON';
+      logger.error('keys.invalid', { reason, keptKeys: this.byId.size });
+      return;
+    }
+    this.apply(file);
+    const purge = file.keys.filter((k) => k.purge).map((k) => k.id);
+    if (purge.length > 0 && this.options.onPurge) {
+      try {
+        await this.options.onPurge(purge);
+      } catch (err) {
+        logger.error('keys.purge_failed', { error: errorCode(err) });
+      }
+    }
+  }
+
+  private apply(file: KeysFile): void {
+    this.byHash = new Map(file.keys.map((k) => [k.sha256, k]));
+    this.byId = new Map(file.keys.map((k) => [k.id, k]));
+    const now = this.options.clock.now();
+    const count = { active: 0, expired: 0, revoked: 0 };
+    for (const k of file.keys) count[keyStatus(k, now)]++;
+    this.options.logger.info('keys.loaded', { total: file.keys.length, ...count });
+  }
+}
+
+function errorCode(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  return err instanceof Error ? err.name : 'unknown';
+}

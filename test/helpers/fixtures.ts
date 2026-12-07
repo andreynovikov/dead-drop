@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DROPS_DIR } from '../../server/domain/instance.ts';
+import { DROPS_DIR, INSTANCE_FILE } from '../../server/domain/instance.ts';
 import type { FileRecord } from '../../server/domain/records.ts';
 import { createLogger, type Logger } from '../../server/lib/logger.ts';
-import { FILE_SALT_BYTES, ID_BYTES } from '../../shared/contract.ts';
+import { FILE_SALT_BYTES, ID_BYTES, KDF_SALT_BYTES } from '../../shared/contract.ts';
 import { base64urlEncode } from '../../shared/encoding.ts';
 import { cipherSize } from '../../shared/layout.ts';
 
@@ -64,4 +64,35 @@ export function captureLogger(): {
 } {
   const lines: Record<string, unknown>[] = [];
   return { logger: createLogger((line) => lines.push(JSON.parse(line)), 'debug'), lines };
+}
+
+export interface InstanceFixture {
+  readonly serverSecret: Uint8Array;
+  readonly kdfSalt: string;
+  readonly kdfIterations: number;
+}
+
+/**
+ * Writes instance.json, as a first start would. Seeding drops/ without it trips the orphan
+ * protection (by design), so fixtures that pre-populate drops call this first.
+ */
+export async function writeInstanceFile(
+  dataDir: string,
+  options: Partial<InstanceFixture> = {},
+): Promise<InstanceFixture> {
+  const instance: InstanceFixture = {
+    serverSecret: options.serverSecret ?? randomBytes(32),
+    kdfSalt: options.kdfSalt ?? base64urlEncode(randomBytes(KDF_SALT_BYTES)),
+    kdfIterations: options.kdfIterations ?? 100_000,
+  };
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  const json = {
+    formatVersion: 1,
+    kdfSalt: instance.kdfSalt,
+    kdfIterations: instance.kdfIterations,
+    serverSecret: base64urlEncode(instance.serverSecret),
+    createdAt: Date.now(),
+  };
+  await writeFile(join(dataDir, INSTANCE_FILE), JSON.stringify(json), { mode: 0o600 });
+  return instance;
 }

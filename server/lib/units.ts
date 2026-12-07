@@ -48,3 +48,17 @@ export function parseDuration(text: string): number {
     throw new RangeError(`duration is not a whole number of ms: "${text}"`);
   return ms;
 }
+
+const IEC = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const;
+
+/** "0 B", "512 B", "1.5 MiB", "5 GiB": for operator output, not parsing round trips. */
+export function formatBytes(bytes: number): string {
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < IEC.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  const text = unit === 0 || value >= 100 ? value.toFixed(0) : value.toFixed(1).replace(/\.0$/, '');
+  return `${text} ${IEC[unit]}`;
+}

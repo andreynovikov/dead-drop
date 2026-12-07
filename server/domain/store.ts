@@ -11,7 +11,7 @@ import { mkdir, readdir, rmdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DropUsage, FileInfo } from '../../shared/contract.ts';
 import { cipherSize } from '../../shared/layout.ts';
-import { readJsonFile, removeFile, TEMP_MARKER } from '../lib/atomic-fs.ts';
+import { isNotFound, readJsonFile, removeFile, TEMP_MARKER } from '../lib/atomic-fs.ts';
 import type { Clock } from '../lib/clock.ts';
 import type { Logger } from '../lib/logger.ts';
 import { DROPS_DIR } from './instance.ts';
@@ -64,6 +64,50 @@ export interface FilePaths {
 }
 
 const FILE_NAME = /^([A-Za-z0-9_-]{22})\.(json|bin|part)$/;
+
+/**
+ * Stored files and bytes per key, read straight from the records without touching anything:
+ * for `keys list`, which runs beside the server (the only writer of drops/).
+ */
+export async function scanKeyUsage(
+  dataDir: string,
+  now: number,
+): Promise<Map<string, { files: number; bytes: number }>> {
+  const usage = new Map<string, { files: number; bytes: number }>();
+  const dropsDir = join(dataDir, DROPS_DIR);
+  let drops: string[];
+  try {
+    drops = await readdir(dropsDir);
+  } catch (err) {
+    if (isNotFound(err)) return usage;
+    throw err;
+  }
+  for (const dropKey of drops) {
+    if (!DROP_KEY_PATTERN.test(dropKey)) continue;
+    let names: string[];
+    try {
+      names = await readdir(join(dropsDir, dropKey));
+    } catch {
+      continue; // removed meanwhile, or not a directory
+    }
+    for (const name of names) {
+      const match = FILE_NAME.exec(name);
+      if (match?.[2] !== 'json') continue;
+      let record: FileRecord | null = null;
+      try {
+        record = parseFileRecord(await readJsonFile(join(dropsDir, dropKey, name)), match[1] ?? '');
+      } catch {
+        record = null;
+      }
+      if (!record || record.expiresAt <= now) continue;
+      const entry = usage.get(record.keyId) ?? { files: 0, bytes: 0 };
+      entry.files++;
+      entry.bytes += record.size;
+      usage.set(record.keyId, entry);
+    }
+  }
+  return usage;
+}
 
 export class Store {
   readonly dropsDir: string;
@@ -136,6 +180,43 @@ export class Store {
     if (files.has(record.id)) throw new Error('duplicate file id');
     files.set(record.id, record);
     this.adjust(dropKey, record, +1);
+  }
+
+  /** Every indexed file uploaded with `keyId`. */
+  filesOfKey(keyId: string): { readonly dropKey: string; readonly record: FileRecord }[] {
+    const found: { dropKey: string; record: FileRecord }[] = [];
+    for (const [dropKey, files] of this.drops) {
+      for (const record of files.values())
+        if (record.keyId === keyId) found.push({ dropKey, record });
+    }
+    return found;
+  }
+
+  /**
+   * Removes a published file from the index and the disk. The record goes first: a crash in
+   * between leaves an orphan .bin, which the next rebuild deletes. Empty drop folders are left to
+   * the sweeper and the rebuild, so this never races an upload creating a file in the same drop.
+   */
+  async deleteFile(dropKey: string, fileId: string): Promise<FileRecord | undefined> {
+    const record = this.removeRecord(dropKey, fileId);
+    if (!record) return undefined;
+    const { record: recordPath, bin } = this.paths(dropKey, fileId);
+    await removeFile(recordPath);
+    await removeFile(bin);
+    return record;
+  }
+
+  /** Deletes every file of a key revoked with --purge. */
+  async purgeKey(keyId: string): Promise<{ readonly files: number; readonly bytes: number }> {
+    let files = 0;
+    let bytes = 0;
+    for (const { dropKey, record } of this.filesOfKey(keyId)) {
+      if (await this.deleteFile(dropKey, record.id)) {
+        files++;
+        bytes += record.size;
+      }
+    }
+    return { files, bytes };
   }
 
   removeRecord(dropKey: string, fileId: string): FileRecord | undefined {

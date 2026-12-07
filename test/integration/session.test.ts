@@ -4,10 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { INSTANCE_FILE } from '../../server/domain/instance.ts';
 import { POW_TTL_MS } from '../../server/domain/pow.ts';
 import { ServerSecrets } from '../../server/domain/secrets.ts';
 import type {
@@ -24,7 +21,7 @@ import { deriveDropKeys } from '../../web/src/core/crypto.ts';
 import { checkPassword } from '../../web/src/core/password.ts';
 import { solvePow, verifyPow } from '../../web/src/core/pow.ts';
 import { TestClock } from '../helpers/clock.ts';
-import { sampleRecord, writeDropFile } from '../helpers/fixtures.ts';
+import { sampleRecord, writeDropFile, writeInstanceFile } from '../helpers/fixtures.ts';
 import { rawRequest, startTestServer, type TestServer } from '../helpers/server.ts';
 
 const ITERATIONS = 100_000;
@@ -102,15 +99,11 @@ describe('session flow', () => {
       env: { DD_SESSIONS_PER_IP_HOUR: '1000' },
       // Seed a drop on disk before startup, so it's found by the index rebuild.
       setup: async (dataDir) => {
-        await mkdir(dataDir, { recursive: true });
-        const instance = {
-          formatVersion: 1,
+        await writeInstanceFile(dataDir, {
+          serverSecret: secret,
           kdfSalt,
           kdfIterations: ITERATIONS,
-          serverSecret: base64urlEncode(secret),
-          createdAt: Date.now(),
-        };
-        await writeFile(join(dataDir, INSTANCE_FILE), JSON.stringify(instance));
+        });
         const lookupId = await lookupIdFor(seededPassword, {
           salt: kdfSalt,
           iterations: ITERATIONS,

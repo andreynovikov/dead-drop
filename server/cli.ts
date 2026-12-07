@@ -3,6 +3,7 @@ import { ConfigError, loadConfig } from './config.ts';
 import { InstanceError } from './domain/instance.ts';
 import { createServices } from './domain/services.ts';
 import { startServer } from './http/server.ts';
+import { runKeysCommand } from './keys-cli.ts';
 import { systemClock } from './lib/clock.ts';
 import { createLogger } from './lib/logger.ts';
 import { VERSION } from './lib/version.ts';
@@ -11,7 +12,7 @@ const USAGE = `Usage: dead-drop <command>
 
 Commands:
   serve                 Start the HTTP server (configured via DD_* environment variables)
-  keys add|list|revoke  Manage upload keys (available from milestone M3)
+  keys add|list|revoke  Manage upload keys (see: dead-drop keys help)
   help                  Show this message
 `;
 
@@ -27,10 +28,13 @@ async function serve(): Promise<number> {
     if (stopping) return;
     stopping = true;
     logger.info('server.stopping', { signal });
-    running.close().then(
-      () => logger.info('server.stopped'),
-      () => process.exit(1),
-    );
+    running
+      .close()
+      .then(() => services.close())
+      .then(
+        () => logger.info('server.stopped'),
+        () => process.exit(1),
+      );
   };
   process.once('SIGTERM', () => stop('SIGTERM'));
   process.once('SIGINT', () => stop('SIGINT'));
@@ -43,8 +47,12 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'serve':
       return serve();
     case 'keys':
-      process.stderr.write('dead-drop keys: not implemented yet (milestone M3)\n');
-      return 2;
+      return runKeysCommand(argv.slice(1), {
+        env: process.env,
+        stdout: (text) => process.stdout.write(text),
+        stderr: (text) => process.stderr.write(text),
+        now: Date.now,
+      });
     case 'help':
     case '--help':
     case '-h':

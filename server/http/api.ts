@@ -7,10 +7,12 @@ import {
   type FilesResponse,
   FORMAT_VERSION,
   KDF_NAME,
+  type KeyCheckResponse,
   LOOKUP_ID_PATTERN,
   type PublicConfig,
   ROUTES,
   type SessionResponse,
+  UPLOAD_KEY_HEADER,
 } from '../../shared/contract.ts';
 import { base64urlDecode } from '../../shared/encoding.ts';
 import { ApiError } from '../domain/errors.ts';
@@ -26,7 +28,7 @@ const SMALL_BODY_BYTES = 4096;
 const MAX_POW_TOKEN_LENGTH = 512;
 
 export function createApiRouter(services: Services): Router {
-  const { config, instance, logger, store, pow, tickets, limiters } = services;
+  const { config, instance, logger, store, keys, keyUsage, pow, tickets, limiters } = services;
 
   const enforce = (limiter: RateLimiter, ip: string, bucket: string): void => {
     const result = limiter.take(rateLimitKey(ip));
@@ -47,7 +49,7 @@ export function createApiRouter(services: Services): Router {
     return tickets.verify(match[1]);
   };
 
-  const publicConfig: PublicConfig = {
+  const publicConfig: Omit<PublicConfig, 'uploadsEnabled'> = {
     version: services.version,
     formatVersion: FORMAT_VERSION,
     kdf: { name: KDF_NAME, iterations: instance.kdfIterations, salt: instance.kdfSalt },
@@ -60,12 +62,13 @@ export function createApiRouter(services: Services): Router {
       blobFallbackWarnBytes: config.blobFallbackWarnBytes,
     },
     pow: { difficulty: config.powDifficulty },
-    // Upload keys arrive in M3; with no keys configured, uploads are disabled (secure default).
-    uploadsEnabled: false,
   };
 
   return new Router()
-    .add('GET', ROUTES.config, ({ res }) => sendJson(res, 200, publicConfig))
+    .add('GET', ROUTES.config, ({ res }) => {
+      const body: PublicConfig = { ...publicConfig, uploadsEnabled: keys.uploadsEnabled };
+      sendJson(res, 200, body);
+    })
 
     .add('POST', ROUTES.pow, ({ res, ip }) => {
       enforce(limiters.pow, ip, 'pow');
@@ -92,6 +95,20 @@ export function createApiRouter(services: Services): Router {
       const files = store.listFiles(dropKey);
       logger.info('session.opened', { files: files.length });
       const response: SessionResponse = { ticket, expiresAt, files, usage: store.usage(dropKey) };
+      sendJson(res, 200, response);
+    })
+
+    .add('POST', ROUTES.keyCheck, ({ req, res, ip }) => {
+      enforce(limiters.keyCheck, ip, 'keyCheck');
+      const key = keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
+      const dailyLimit = key.quota.dailyBytes ?? config.limits.keyDailyBytes;
+      const liveLimit = key.quota.liveBytes ?? config.limits.keyLiveBytes;
+      const response: KeyCheckResponse = {
+        ok: true,
+        remainingDailyBytes: Math.max(0, dailyLimit - keyUsage.dailyBytes(key.id)),
+        remainingLiveBytes: Math.max(0, liveLimit - store.keyQuotaUsage(key.id).bytes),
+        expiresAt: key.expiresAt ?? null,
+      };
       sendJson(res, 200, response);
     })
 

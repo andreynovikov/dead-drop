@@ -10,7 +10,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M0 — Conventions & scaffold (AGENTS.md, tooling, smoke tests)
 - [x] M1 — Shared contract & web crypto core
 - [x] M2 — Server foundation: config, storage, index, PoW, sessions
-- [ ] M3 — Upload keys & CLI (hot reload, expiry, quotas, purge, stats)
+- [x] M3 — Upload keys & CLI (hot reload, expiry, quotas, purge, stats)
 - [ ] M4 — Upload pipeline & quota enforcement
 - [ ] M5 — Download, claim/burn, delete, sweeper
 - [ ] M6 — UI: unlock view & upload
@@ -54,7 +54,10 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - **Downloads are fetched per chunk** (`GET …/chunks/{i}`), so retries happen per chunk and no Range logic is needed.
 - **Generated codes are canonicalized**: case-insensitive, dashes and spaces optional, Crockford look-alikes (`O→0`, `I/L→1`). Custom passwords are only NFC-normalized and trimmed.
 - **Startup refuses** to run if `drops/` holds data but `instance.json` (salt/secret) is missing, rather than silently orphaning every drop.
-- **Malformed `keys.json`** (for example after a bad hand edit): the server keeps the last good key set and logs an error.
+- **Malformed `keys.json`** (for example after a bad hand edit): the server keeps the last good key set and logs an error. Parsing is strict (unknown fields are typos, so they're errors), and a deleted `keys.json` means no keys.
+- **Upload keys** look like `ddk_` + 43 base64url characters (256 bits). The CLI prints a key once, on stdout, with everything else on stderr, so `KEY=$(dead-drop keys add alice)` captures just the key. A label is unique among unrevoked keys, ignoring case. `revoke` takes a label or an ID. Running `revoke --purge` on an already-revoked key adds the purge. `--expires` takes `YYYY-MM-DD` (valid through that day, UTC), an ISO timestamp with a time zone, or a duration such as `30d`.
+- **Key errors:** with no usable key, every check gets `UPLOADS_DISABLED`. Otherwise a missing key gets `KEY_REQUIRED`, an unknown or revoked key gets `KEY_INVALID` (they are indistinguishable), and an expired key gets `KEY_EXPIRED`.
+- **CLI runs take a lock** (`keys.json.lock`, holding the PID; a dead process's lock is taken over), so two concurrent runs can't lose a revoke.
 - **Git:** `git init` in M0, one commit per milestone, no remote unless you add one.
 
 ---
@@ -99,7 +102,7 @@ The format is frozen by golden vectors computed independently with node:crypto (
 | `POST /api/v1/pow`                          | —              | Issue a stateless, HMAC-signed challenge (2 min, single use)                                      |
 | `POST /api/v1/session`                      | PoW in body    | `{lookupId, pow}` → `{ticket, expiresAt, files[], usage}`                                         |
 | `GET /api/v1/files`                         | ticket         | Refresh the listing: encrypted meta, sizes, expiry, burn flag, claimed state                      |
-| `POST /api/v1/keys/check`                   | `X-Upload-Key` | Validate a key before sending bytes → remaining quotas                                            |
+| `POST /api/v1/keys/check`                   | `X-Upload-Key` | Validate a key before sending bytes → `{ok, remainingDailyBytes, remainingLiveBytes, expiresAt}`  |
 | `POST /api/v1/uploads`                      | ticket + key   | `{size, chunkCount, fileSalt, meta, ttlSeconds, burn}` → reserve quota → `{uploadId, fileId}`     |
 | `PUT /api/v1/uploads/{uploadId}/chunks/{i}` | ticket         | Raw ciphertext chunk; exact length is validated; idempotent re-PUT                                |
 | `POST /api/v1/uploads/{uploadId}/complete`  | ticket + key   | All chunks present → atomically publish the file                                                  |
@@ -121,15 +124,16 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 ```
 /data
 ├─ instance.json          {formatVersion, kdfSalt, kdfIterations, serverSecret, createdAt}  (0600, created on first start)
-├─ keys.json              CLI-owned: [{id, label, sha256, createdAt, expiresAt?, quota:{dailyBytes?, liveBytes?}, revokedAt?, purge?}]
-├─ key-usage.json         server-owned: {keyId: {totalBytes, hourly24h[], lastUsedDay}}  (flushed ≤ 60 s)
+├─ keys.json              CLI-owned (0600): {version:1, keys:[{id, label, sha256, createdAt, expiresAt?, quota:{dailyBytes?, liveBytes?}, revokedAt?, purge?}]}
+├─ keys.json.lock         held by a running `keys add|revoke` (PID inside)
+├─ key-usage.json         server-owned: {version:1, keys:{<keyId>: {totalBytes, hourly24h:[[hourStartMs, bytes]…], lastUsedDay}}}  (flushed ≤ 60 s)
 └─ drops/<dropKey>/
    ├─ <fileId>.json       {v:1, id, size, fileSalt, meta, burn, createdAt, expiresAt, claimedAt|null, keyId}  (published files only)
    ├─ <fileId>.bin        published ciphertext
    └─ <fileId>.part       upload in progress (chunks written at offset i × (4 MiB + 16))
 ```
 
-- Every JSON write goes to a temp file, then fsync, then rename. Each data file has a single writer: `keys.json` is written by the CLI and `key-usage.json` by the server. Purges requested via the CLI are carried out by the server on reload.
+- Every JSON write goes to a temp file, then fsync, then rename. Each data file has a single writer: `keys.json` is written by the CLI and `key-usage.json` by the server. Purges requested via the CLI are carried out by the server whenever it loads a changed `keys.json`, and at startup. It deletes each file's record before its `.bin`.
 - A record exists only for a **published** file, so it has no state field. Ciphertext size and chunk count follow from `size` (`shared/layout.ts`). Publish order is `.part` → fsync → rename to `.bin` → atomic write of `.json`.
 - At startup the server scans `drops/` and rebuilds the index (bytes per drop, per key and globally). The scan doubles as crash recovery. It deletes:
   - `.part` and temp files (upload sessions are memory-only);
@@ -154,7 +158,7 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 | `DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`           | 5 GiB / 10                           | Refuse new uploads below max(of both). Re-checked every 64 MiB written; an upload that crosses the floor is aborted |
 | `DD_TTL_CHOICES` / `DD_DEFAULT_TTL` / `DD_MAX_TTL`    | 1h,1d,3d,7d / 1d / 7d                | Expiry presets                                                                                                      |
 | `DD_BURN_GRACE` / `DD_PARTIAL_IDLE`                   | 5m / 1h                              |                                                                                                                     |
-| `DD_SESSIONS_PER_IP_HOUR`                             | 30                                   | Opening drops (the password-guessing surface). PoW challenges get 4× this budget. IPv6 clients share one per /64    |
+| `DD_SESSIONS_PER_IP_HOUR`                             | 30                                   | Opening drops (the password-guessing surface). PoW challenges and key checks get 4× this. IPv6 shares one per /64   |
 | `DD_UPLOADS_PER_IP_HOUR` / `DD_ACTIVE_UPLOADS_PER_IP` | 200 / 4                              | File inits / concurrent uploads                                                                                     |
 | `DD_POW_DIFFICULTY`                                   | 20 bits                              | About 1 s on a mid-range phone; tuned in M8                                                                         |
 | `DD_TICKET_TTL`                                       | 6h                                   |                                                                                                                     |
@@ -179,10 +183,11 @@ dead-drop/
 ├─ shared/                 contract.ts (types, routes, error codes, format constants), encoding.ts, layout.ts
 ├─ server/
 │  ├─ cli.ts               entry: `dead-drop serve | keys add|list|revoke`
+│  ├─ keys-cli.ts          the `keys` commands (only writer of keys.json)
 │  ├─ config.ts            env parsing + validation
 │  ├─ domain/              business logic, no HTTP: store, index, quotas, keys, pow, tickets, uploads, sweeper
 │  ├─ http/                router, handlers, middleware (rate limit, headers, errors, static files)
-│  └─ lib/                 atomic fs, statfs, clock (injectable), logger, ip/cidr, units (size/duration parsing)
+│  └─ lib/                 atomic fs, lock file, statfs, clock (injectable), logger, ip/cidr, units (size/duration parsing)
 ├─ web/
 │  ├─ index.html · styles.css
 │  ├─ src/core/            business logic, no DOM: crypto, password, sha256, pow, api client, upload, download, session

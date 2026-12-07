@@ -34,17 +34,17 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
 
 ## Scripts
 
-| Command                           | What it does                                                                        |
-| --------------------------------- | ----------------------------------------------------------------------------------- |
-| `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080         |
-| `npm run build`                   | Production browser bundle into `web/dist` (minified, no source maps)                |
-| `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                 |
-| `npm run typecheck`               | `tsc` over three configs: `tsconfig.json`, `tsconfig.web.json`, `tsconfig.e2e.json` |
-| `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                |
-| `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                         |
-| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own server on port 4310)     |
-| `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                      |
-| `npm run keys -- <args>`          | Upload-key CLI (`add`, `list`, `revoke`), available from M3                         |
+| Command                           | What it does                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------ |
+| `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080          |
+| `npm run build`                   | Production browser bundle into `web/dist` (minified, no source maps)                 |
+| `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                  |
+| `npm run typecheck`               | `tsc` over three configs: `tsconfig.json`, `tsconfig.web.json`, `tsconfig.e2e.json`  |
+| `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                 |
+| `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                          |
+| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own server on port 4310)      |
+| `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                       |
+| `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout |
 
 ## Folder structure
 
@@ -53,10 +53,11 @@ shared/            Contract shared by server and browser: types, routes, error c
                    Platform-neutral: no node:* imports, no DOM.
 server/
   cli.ts           Entry point: `serve`, `keys …`
+  keys-cli.ts      The `keys` commands: the only writer of keys.json (under keys.json.lock)
   config.ts        DD_* env parsing and validation (fail fast)
   domain/          Business logic (storage, index, quotas, keys, PoW, tickets, uploads, sweeper). No HTTP types.
   http/            Router, handlers, middleware (security headers, static files, rate limits, errors)
-  lib/             Small infrastructure helpers (logger, atomic fs, clock, version)
+  lib/             Small infrastructure helpers (logger, atomic fs, lock file, clock, units, ip, version)
 web/
   index.html, styles.css, favicon.svg   Copied as-is into web/dist
   src/core/        Browser business logic (crypto, password, PoW, API client, upload/download). No DOM.
@@ -129,7 +130,9 @@ deploy/            nginx / systemd / compose examples (M8)
   data on disk in `setup` so it goes through the index rebuild. Use `rawRequest()` when the exact path bytes
   matter (`fetch` normalises `..`).
 - `test/helpers/fixtures.ts` holds `sampleRecord()`, `writeDropFile()` (published files on disk, including
-  corrupt variants) and `captureLogger()`.
+  corrupt variants), `writeInstanceFile()` (seeding drops/ without it trips the orphan protection) and
+  `captureLogger()`. `test/helpers/cli.ts` runs `keys` commands in-process (`runKeys`, `addKeyWithCli`).
+- The test server polls keys.json every 50 ms. Pass `keysPollMs: 2000` only to test the production timing.
 - Every test that touches IDs, tickets or IPs ends with a "logs never contain …" check over everything it sent.
 - Every security-relevant rule gets a negative test (traversal, tampering, replay, quota boundaries, etc.).
 - E2E runs on 4 Playwright projects: `desktop-chromium` (1366×768), `desktop-firefox`, `mobile-chromium`

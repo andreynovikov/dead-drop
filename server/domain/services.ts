@@ -1,8 +1,12 @@
 /** Wires the domain services together. Everything the HTTP layer needs hangs off `Services`. */
+import { join } from 'node:path';
 import type { Config } from '../config.ts';
 import type { Clock } from '../lib/clock.ts';
 import type { Logger } from '../lib/logger.ts';
 import { type Instance, loadOrCreateInstance } from './instance.ts';
+import { KEYS_POLL_MS, KeyStore } from './key-store.ts';
+import { KeyUsage, USAGE_FLUSH_MS } from './key-usage.ts';
+import { KEYS_FILE } from './keys.ts';
 import { PowService } from './pow.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { ServerSecrets } from './secrets.ts';
@@ -11,6 +15,8 @@ import { TicketService } from './tickets.ts';
 
 /** Challenges are cheap to hand out but each lets a client attempt one session. */
 const POW_ISSUES_PER_SESSION = 4;
+/** The UI checks a key when the field loses focus; that shouldn't hit the session budget. */
+const KEY_CHECKS_PER_SESSION = 4;
 
 export interface Services {
   readonly config: Config;
@@ -20,12 +26,17 @@ export interface Services {
   readonly instance: Instance;
   readonly secrets: ServerSecrets;
   readonly store: Store;
+  readonly keys: KeyStore;
+  readonly keyUsage: KeyUsage;
   readonly pow: PowService;
   readonly tickets: TicketService;
   readonly limiters: {
     readonly session: RateLimiter;
     readonly pow: RateLimiter;
+    readonly keyCheck: RateLimiter;
   };
+  /** Stops background timers and flushes key usage. Call after the HTTP server has closed. */
+  close(): Promise<void>;
 }
 
 export interface ServiceOptions {
@@ -33,6 +44,9 @@ export interface ServiceOptions {
   readonly logger: Logger;
   readonly clock: Clock;
   readonly version: string;
+  /** Overrides for tests; production uses the defaults. */
+  readonly keysPollMs?: number;
+  readonly usageFlushMs?: number;
 }
 
 export async function createServices(options: ServiceOptions): Promise<Services> {
@@ -48,16 +62,47 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     logger,
     burnGraceMs: config.burnGraceMs,
   });
+  const keyUsage = await KeyUsage.load(config.dataDir, { clock, logger });
+  const keys = new KeyStore(join(config.dataDir, KEYS_FILE), {
+    clock,
+    logger,
+    onPurge: async (keyIds) => {
+      for (const keyId of keyIds) {
+        const { files, bytes } = await store.purgeKey(keyId);
+        if (files > 0) logger.info('keys.purged', { keyId, files, bytes });
+      }
+    },
+  });
+  await keys.reload();
+  keys.start(options.keysPollMs ?? KEYS_POLL_MS);
+  const flushTimer = setInterval(
+    () => void keyUsage.flush(),
+    options.usageFlushMs ?? USAGE_FLUSH_MS,
+  );
+  flushTimer.unref();
+
+  const perHour = config.rates.sessionsPerIpHour;
   return {
-    ...options,
+    config,
+    logger,
+    clock,
+    version: options.version,
     instance,
     secrets,
     store,
+    keys,
+    keyUsage,
     pow: new PowService(secrets.powKey, config.powDifficulty, clock),
     tickets: new TicketService(secrets.ticketKey, config.ticketTtlMs, clock),
     limiters: {
-      session: new RateLimiter(config.rates.sessionsPerIpHour, clock),
-      pow: new RateLimiter(config.rates.sessionsPerIpHour * POW_ISSUES_PER_SESSION, clock),
+      session: new RateLimiter(perHour, clock),
+      pow: new RateLimiter(perHour * POW_ISSUES_PER_SESSION, clock),
+      keyCheck: new RateLimiter(perHour * KEY_CHECKS_PER_SESSION, clock),
+    },
+    close: async () => {
+      keys.stop();
+      clearInterval(flushTimer);
+      await keyUsage.flush();
     },
   };
 }

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { DROPS_DIR } from '../../../server/domain/instance.ts';
 import type { FileRecord } from '../../../server/domain/records.ts';
-import { Store } from '../../../server/domain/store.ts';
+import { Store, scanKeyUsage } from '../../../server/domain/store.ts';
 import { cipherSize } from '../../../shared/layout.ts';
 import { TestClock } from '../../helpers/clock.ts';
 import {
@@ -184,6 +184,64 @@ describe('Store', () => {
     store.removeRecord(a, later.id);
     assert.equal(store.getRecord(a, later.id), undefined);
     assert.deepEqual(store.totals(), { files: 1, bytes: 5, cipherBytes: cipherSize(5) });
+  });
+
+  test('deleteFile removes record and ciphertext, and updates every counter', async () => {
+    const drop = newDropKey();
+    const kept = sampleRecord(clock.now(), { size: 10 });
+    const gone = sampleRecord(clock.now(), { size: 20 });
+    await writeDropFile(dataDir, drop, kept);
+    await writeDropFile(dataDir, drop, gone);
+    const { store } = await open();
+    assert.equal((await store.deleteFile(drop, gone.id))?.id, gone.id);
+    assert.equal(await store.deleteFile(drop, gone.id), undefined);
+    assert.deepEqual(await ls(drop), [`${kept.id}.bin`, `${kept.id}.json`].sort());
+    assert.deepEqual(store.totals(), { files: 1, bytes: 10, cipherBytes: cipherSize(10) });
+    assert.deepEqual(store.keyQuotaUsage('k1'), { files: 1, bytes: 10 });
+  });
+
+  test("purgeKey deletes that key's files in every drop, and nobody else's", async () => {
+    const [a, b] = [newDropKey(), newDropKey()];
+    const doomed = [
+      sampleRecord(clock.now(), { keyId: 'bad', size: 1 }),
+      sampleRecord(clock.now(), { keyId: 'bad', size: 2 }),
+    ];
+    const other = sampleRecord(clock.now(), { keyId: 'good', size: 4 });
+    await writeDropFile(dataDir, a, doomed[0] as FileRecord);
+    await writeDropFile(dataDir, b, doomed[1] as FileRecord);
+    await writeDropFile(dataDir, b, other);
+    const { store } = await open();
+    assert.equal(store.filesOfKey('bad').length, 2);
+
+    assert.deepEqual(await store.purgeKey('bad'), { files: 2, bytes: 3 });
+    assert.deepEqual(await store.purgeKey('bad'), { files: 0, bytes: 0 });
+    assert.deepEqual(store.filesOfKey('bad'), []);
+    assert.deepEqual(await ls(a), []);
+    assert.deepEqual(await ls(b), [`${other.id}.bin`, `${other.id}.json`].sort());
+    assert.deepEqual(
+      store.listFiles(b).map((f) => f.id),
+      [other.id],
+    );
+    assert.deepEqual(store.totals(), { files: 1, bytes: 4, cipherBytes: cipherSize(4) });
+  });
+
+  test('scanKeyUsage counts live files per key without touching anything', async () => {
+    const drop = newDropKey();
+    const now = clock.now();
+    await writeDropFile(dataDir, drop, sampleRecord(now, { keyId: 'k1', size: 5 }));
+    await writeDropFile(dataDir, drop, sampleRecord(now, { keyId: 'k1', size: 7 }), {
+      binBytes: null,
+    });
+    await writeDropFile(dataDir, drop, sampleRecord(now, { keyId: 'k2', size: 1, expiresAt: now }));
+    const corrupt = await writeDropFile(dataDir, drop, sampleRecord(now), { rawJson: '{' });
+    await writeFile(join(corrupt.dir, `${newFileId()}.part`), 'x');
+    const before = await ls(drop);
+
+    const usage = await scanKeyUsage(dataDir, now);
+    assert.deepEqual(usage, new Map([['k1', { files: 2, bytes: 12 }]]));
+    assert.deepEqual(await ls(drop), before, 'read-only: debris is left for the server');
+    assert.equal(await readFile(corrupt.json, 'utf8'), '{');
+    assert.deepEqual(await scanKeyUsage(join(dataDir, 'missing'), now), new Map());
   });
 
   test('addRecord refuses duplicate IDs', async () => {

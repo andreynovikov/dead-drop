@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { rawRequest, startTestServer, type TestServer } from '../helpers/server.ts';
@@ -87,5 +87,23 @@ describe('HTTP basics', () => {
       ((await res.json()) as { error: { code: string } }).error.code,
       'METHOD_NOT_ALLOWED',
     );
+  });
+});
+
+describe('startTestServer', () => {
+  test('a server that refuses to start leaves no temp dir behind', async () => {
+    let dataDir = '';
+    await assert.rejects(
+      startTestServer({
+        // drops/ with data but no instance.json: the orphan protection refuses to start.
+        setup: async (dir) => {
+          dataDir = dir;
+          await mkdir(join(dir, 'drops', 'a'.repeat(64)), { recursive: true });
+        },
+      }),
+      /instance\.json is missing/,
+    );
+    assert.ok(dataDir);
+    await assert.rejects(stat(dataDir), { code: 'ENOENT' });
   });
 });

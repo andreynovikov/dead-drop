@@ -23,11 +23,23 @@ export interface TestServerOptions {
   readonly clock?: Clock;
   /** Runs after the temp data dir exists and before the server starts (seed fixtures here). */
   readonly setup?: (dataDir: string) => Promise<void>;
+  /** keys.json poll interval; fast by default so tests don't wait on hot reload. */
+  readonly keysPollMs?: number;
 }
 
 /** Real server on an ephemeral port with a throwaway data dir and fast test defaults. */
 export async function startTestServer(options: TestServerOptions = {}): Promise<TestServer> {
   const dataDir = await mkdtemp(join(tmpdir(), 'dead-drop-test-'));
+  try {
+    return await launch(dataDir, options);
+  } catch (err) {
+    // A server that refuses to start (that may be the point of the test) leaves no temp dir.
+    await rm(dataDir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+async function launch(dataDir: string, options: TestServerOptions): Promise<TestServer> {
   await options.setup?.(dataDir);
   const config = loadConfig({
     DD_HOST: '127.0.0.1',
@@ -45,8 +57,15 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     logger,
     clock: options.clock ?? { now: () => Date.now() },
     version: '0.0.0-test',
+    keysPollMs: options.keysPollMs ?? 50,
   });
-  const running = await startServer(services);
+  let running: RunningServer;
+  try {
+    running = await startServer(services);
+  } catch (err) {
+    await services.close();
+    throw err;
+  }
   return {
     ...running,
     dataDir,
@@ -55,6 +74,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     logText: () => logs.map((l) => JSON.stringify(l)).join('\n'),
     close: async () => {
       await running.close();
+      await services.close();
       await rm(dataDir, { recursive: true, force: true });
     },
   };

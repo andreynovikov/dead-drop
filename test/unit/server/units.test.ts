@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { parseBytes, parseDuration } from '../../../server/lib/units.ts';
+import { formatBytes, parseBytes, parseDuration } from '../../../server/lib/units.ts';
 
 describe('parseBytes', () => {
   const ok: [string, number][] = [
@@ -40,4 +40,19 @@ describe('parseDuration', () => {
     test(`rejects ${JSON.stringify(text)}`, () =>
       assert.throws(() => parseDuration(text), RangeError));
   }
+});
+
+describe('formatBytes', () => {
+  const cases: [number, string][] = [
+    [0, '0 B'],
+    [1023, '1023 B'],
+    [1024, '1 KiB'],
+    [1536, '1.5 KiB'],
+    [100 * 1024 ** 2, '100 MiB'],
+    [5 * 1024 ** 3, '5 GiB'],
+    [1.25 * 1024 ** 3, '1.3 GiB'],
+    [3 * 1024 ** 5, '3072 TiB'],
+  ];
+  for (const [bytes, text] of cases)
+    test(`${bytes} → ${text}`, () => assert.equal(formatBytes(bytes), text));
 });
