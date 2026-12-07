@@ -1,0 +1,22 @@
+Build a full-stack web application called "Dead Drop" from scratch.
+
+### Core Goal & Users
+- **Purpose:** Anonymous file exchange with password protection.
+- **User Roles:** No admin, user who uploads a file defines a password, user who knows the password can download it.
+
+### Tech Stack & Constraints
+- **Frontend:** Simple light javascript with no external dependencies at runtime (may be precompiled from TypeScript at deployment time).
+- **Backend & DB:** No DB (file system is the source) or simple sqlite database (we shoild decide), compiled binary or docker container deployed behind nginx server.
+- **Exclusions:** Do not use external UI libraries beyond shadcn/ui; keep all business logic decoupled from UI components.
+
+### Core Features (MVP Scope)
+1. **Auth:** No any sign up/login, but we should decide, how to prevent uncontrolled anonymous access.
+2. **Core Workflow:** User visits a page where he enters a password and either drops one or more files or gets a list of available files for that password and can download them. Files should be uploaded and downloaded obfuscated in some manner so that man in the middle can not intercept them.
+3. **Maintenace:** Storage should be cleaned from unnecessary (not claimed) files. Disk overflow should be prevented. Limits should be enforced for each password and storage in general.
+
+### Workflow & Definition of Done
+1. First, interrogate round by round before implementing anything, walk through decision trees branch by branch and probe edge cases and trade-offs, offer a concrete recommended answer for each question so I can quickly agree or push back, keep going until no open ambiguities remain.
+2. Once resolved, generate an `implementation_plan.md` breaking the build into testable milestones and wait for my approval.
+3. Generate an `AGENTS.md` file documenting our project conventions, scripts, and folder structure for future sessions.
+4. Scaffold the project, configure contracts, and build out the features milestone by milestone.
+5. Write unit/integration tests for auth and core mutations, run the test suite, and verify the live UI across desktop and mobile viewports using playwright.

@@ -1,0 +1,268 @@
+# Dead Drop — Implementation Plan
+
+Anonymous, password-protected file exchange with end-to-end (in-browser) encryption.
+There's no sign-up. Uploading needs an upload key the operator hands out; downloading needs only the drop's password.
+
+Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick the box below, then commit.
+
+## Progress
+
+- [x] M0 — Conventions & scaffold (AGENTS.md, tooling, smoke tests)
+- [ ] M1 — Shared contract & web crypto core
+- [ ] M2 — Server foundation: config, storage, index, PoW, sessions
+- [ ] M3 — Upload keys & CLI (hot reload, expiry, quotas, purge, stats)
+- [ ] M4 — Upload pipeline & quota enforcement
+- [ ] M5 — Download, claim/burn, delete, sweeper
+- [ ] M6 — UI: unlock view & upload
+- [ ] M7 — UI: download (SW streaming + Blob fallback), delete, download all
+- [ ] M8 — Hardening, Docker, nginx, full E2E on the container
+
+---
+
+## 1. Decisions (from the interrogation rounds)
+
+| #   | Topic              | Decision                                                                                                                                                                                                          |
+| --- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Backend            | **Node.js 24 + TypeScript**, run directly via Node's built-in type stripping (no server build step). No npm packages at runtime.                                                                                  |
+| 2   | Storage            | **Filesystem only.** One folder per drop, a JSON record per file, an in-memory index rebuilt from disk at startup. Single process.                                                                                |
+| 3   | UI                 | **Vanilla TypeScript** bundled by esbuild (build-time only), with **hand-written CSS copying shadcn/ui design tokens** (zinc palette, radius, focus rings, light/dark). No runtime dependencies.                  |
+| 4   | Deploy             | **Docker image** (node:24-alpine, non-root, read-only rootfs, `/data` volume) **plus an nginx server-block snippet**. A systemd unit is provided as an alternative.                                               |
+| 5   | Encryption         | **End-to-end in the browser + TLS.** PBKDF2-SHA256 (600k iterations, per-deployment salt) → HKDF split into a lookup ID and encryption keys. AES-256-GCM in 4 MiB chunks. File names and types are encrypted too. |
+| 6   | Passwords          | A **generated code is the default** (`7KQ2-M9XA-PLWN-R4TD-H3VE`, 100 bits). Custom passwords are allowed if **≥ 12 characters**.                                                                                  |
+| 7   | Access control     | **Per-IP rate limits + proof-of-work + a managed list of upload keys**, each revocable on its own.                                                                                                                |
+| 8   | Privacy            | **No IPs or drop IDs persisted or logged.** Rate-limit state lives in memory only. Secrets travel in headers and bodies, never in URLs.                                                                           |
+| 9   | Empty key list     | **Uploads disabled** (secure default). Downloads still work.                                                                                                                                                      |
+| 10  | Key management     | **CLI subcommand** (`dead-drop keys add/list/revoke`) editing `/data/keys.json`, **hot-reloaded** (≤ 2 s). Only SHA-256 hashes of keys are stored.                                                                |
+| 11  | Key features       | **Revoke with `--purge`**, **optional expiry date**, **per-key quotas** (24 h volume + live bytes), **usage stats** in `keys list`.                                                                               |
+| 12  | Key in UI          | An "Upload key" field, **remembered in localStorage** by default, with a "Forget key" link. Sent only on upload/delete calls.                                                                                     |
+| 13  | After download     | **Uploader chooses per batch; "delete after first download" is on by default.** Burn happens after the downloader's browser confirms full decryption (5 min grace). Expiry is the backstop.                       |
+| 14  | Expiry             | **1h / 1d / 3d / 7d presets, default 1d**, chosen per batch. The server enforces `MAX_TTL` = 7d.                                                                                                                  |
+| 15  | Limits             | **Small server profile** (see §6). All limits are env-configurable; per-key quotas are also set via the CLI.                                                                                                      |
+| 16  | Big downloads      | **Service-worker streaming download + in-memory Blob fallback**, with a warning above 256 MiB on the fallback path.                                                                                               |
+| 17  | Layout             | **Unlock, then one view**: a password opens a drop; the view shows its file list and the upload area together.                                                                                                    |
+| 18  | Share link         | **None.** Only the password is shared. Nothing secret ever appears in a URL.                                                                                                                                      |
+| 19  | Manual delete      | **Needs the password + any valid upload key.** Recipients without a key can only download. (Burn-after-download needs no key.)                                                                                    |
+| 20  | Download all       | **Per-file downloads, plus a sequential "Download all".**                                                                                                                                                         |
+| 21  | Interrupted upload | **Each chunk retries 3× with backoff; no resume across reloads.** Partial uploads are purged after 1 h idle.                                                                                                      |
+| 22  | Language           | **English only**, with all UI strings in one module (`web/src/ui/strings.ts`).                                                                                                                                    |
+| 23  | E2E matrix         | Playwright: **Chromium desktop 1366×768, Firefox desktop, Pixel 7 (Chromium), iPhone 14 (WebKit).**                                                                                                               |
+
+### Technical defaults I chose (push back at approval if needed)
+
+- **One proof-of-work per "Open drop".** Opening a drop = solving PoW + `POST /api/v1/session`, which returns a signed, short-lived **session ticket** (6 h) bound to the drop. Every later call carries `Authorization: Bearer <ticket>`. If a ticket expires mid-task, the client quietly opens a new session.
+- **Dev dependencies only:** `typescript`, `esbuild`, `@types/node`, `@playwright/test`, `@biomejs/biome` (lint + format). Tests use the built-in `node:test`.
+- **Downloads are fetched per chunk** (`GET …/chunks/{i}`), so retries happen per chunk and no Range logic is needed.
+- **Generated codes are canonicalized**: case-insensitive, dashes and spaces optional, Crockford look-alikes (`O→0`, `I/L→1`). Custom passwords are only NFC-normalized and trimmed.
+- **Startup refuses** to run if `drops/` holds data but `instance.json` (salt/secret) is missing, rather than silently orphaning every drop.
+- **Malformed `keys.json`** (for example after a bad hand edit): the server keeps the last good key set and logs an error.
+- **Git:** `git init` in M0, one commit per milestone, no remote unless you add one.
+
+---
+
+## 2. Threat model (what E2E buys us, and what it doesn't)
+
+**Protected against:** TLS-intercepting proxies and other men in the middle; nginx and app logs; theft of the disk or backups without the password; a curious operator (contents, names and types are all ciphertext); tampering, reordering or truncation of stored data (detected by AEAD with a final-chunk flag).
+
+**Not protected against:** a compromised server serving altered JavaScript (inherent to web-delivered crypto); a weak custom password if both the data dir and `instance.json` are stolen (offline brute force, slowed by 600k PBKDF2 iterations); file sizes and timing, which the server sees; recipients forwarding files.
+
+---
+
+## 3. Crypto format v1 (`web/src/core/crypto.ts`, constants in `shared/contract.ts`)
+
+```
+password  → canonicalize (generated-code form, or NFC+trim) → UTF-8
+master    = PBKDF2-SHA256(password, salt = instance.kdfSalt (16 B, from /api/v1/config), 600_000 it, 256 bit)
+lookupId  = HKDF-SHA256(master, salt = ∅, info = "dead-drop/v1/lookup", 32 B)   → sent to server (base64url)
+metaKey   = HKDF-SHA256(master, salt = ∅, info = "dead-drop/v1/meta")           → AES-256-GCM, never leaves browser
+fileKey   = HKDF-SHA256(master, salt = fileSalt (16 B random per file), info = "dead-drop/v1/file") → AES-256-GCM
+
+chunk i   = AES-GCM(fileKey, nonce = 96-bit big-endian i, aad = "dd1" ‖ u8(isFinal), plaintext ≤ 4 MiB)
+chunkCount = max(1, ceil(size / 4 MiB))      // a 0-byte file is 1 empty final chunk
+cipherSize = size + 16 × chunkCount
+meta      = AES-GCM(metaKey, iv = random 12 B, aad = "dd1-meta" ‖ fileSalt,
+                    JSON {v:1, name, type, size, lastModified})            // ≤ 4 KiB
+```
+
+The server stores `dropKey = HMAC-SHA256(instance.serverSecret, lookupId)` as the folder name, so leaked folder names can't be matched to passwords without the secret.
+
+---
+
+## 4. HTTP API v1 (types and error codes live in `shared/contract.ts`)
+
+| Method & path                               | Auth           | Purpose                                                                                       |
+| ------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------- |
+| `GET /api/v1/config`                        | —              | Version, KDF params + salt, chunk size, limits, TTL choices, PoW difficulty, `uploadsEnabled` |
+| `POST /api/v1/pow`                          | —              | Issue a stateless, HMAC-signed challenge (2 min, single use)                                  |
+| `POST /api/v1/session`                      | PoW in body    | `{lookupId, pow}` → `{ticket, expiresAt, files[], usage}`                                     |
+| `GET /api/v1/files`                         | ticket         | Refresh the listing: encrypted meta, sizes, expiry, burn flag, claimed state                  |
+| `POST /api/v1/keys/check`                   | `X-Upload-Key` | Validate a key before sending bytes → remaining quotas                                        |
+| `POST /api/v1/uploads`                      | ticket + key   | `{size, chunkCount, fileSalt, meta, ttl, burn}` → reserve quota → `{uploadId, fileId}`        |
+| `PUT /api/v1/uploads/{uploadId}/chunks/{i}` | ticket         | Raw ciphertext chunk; exact length is validated; idempotent re-PUT                            |
+| `POST /api/v1/uploads/{uploadId}/complete`  | ticket + key   | All chunks present → atomically publish the file                                              |
+| `DELETE /api/v1/uploads/{uploadId}`         | ticket         | Cancel and release the reservation                                                            |
+| `GET /api/v1/files/{fileId}/chunks/{i}`     | ticket         | Ciphertext chunk; `no-store`. Chunk 0 returns 410 once a burn file is claimed                 |
+| `POST /api/v1/files/{fileId}/claim`         | ticket         | The downloader confirms full decryption → burn files are deleted after a 5 min grace          |
+| `DELETE /api/v1/files/{fileId}`             | ticket + key   | Manual delete                                                                                 |
+| `DELETE /api/v1/files`                      | ticket + key   | Delete everything in the drop                                                                 |
+| `GET /healthz`                              | —              | Liveness                                                                                      |
+
+Errors use one envelope, `{ "error": { "code": "QUOTA_DROP_BYTES", "message": "…" } }`, with stable codes: `RATE_LIMITED` (+`Retry-After`), `POW_INVALID`, `TICKET_INVALID`, `UPLOADS_DISABLED`, `KEY_REQUIRED`, `KEY_INVALID`, `KEY_EXPIRED`, `QUOTA_FILE_SIZE`, `QUOTA_DROP_BYTES`, `QUOTA_DROP_FILES`, `QUOTA_KEY_DAILY`, `QUOTA_KEY_LIVE`, `QUOTA_GLOBAL`, `DISK_LOW`, `BAD_CHUNK`, `NOT_FOUND`, `GONE`, `TTL_INVALID`, `PAYLOAD_TOO_LARGE`.
+
+The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline script, `frame-ancestors 'none'`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin`, and `Cache-Control: no-store` on all `/api`. HSTS is set in nginx.
+
+---
+
+## 5. Storage layout (filesystem is the source of truth)
+
+```
+/data
+├─ instance.json          {formatVersion, kdfSalt, serverSecret, createdAt}       (0600, created on first start)
+├─ keys.json              CLI-owned: [{id, label, sha256, createdAt, expiresAt?, quota:{dailyBytes?, liveBytes?}, revokedAt?, purge?}]
+├─ key-usage.json         server-owned: {keyId: {totalBytes, hourly24h[], lastUsedDay}}  (flushed ≤ 60 s)
+└─ drops/<dropKey>/
+   ├─ <fileId>.json       {state, size, cipherSize, chunkCount, fileSalt, meta, burn, createdAt, expiresAt, claimedAt?, keyId}
+   ├─ <fileId>.bin        published ciphertext
+   └─ <fileId>.part       upload in progress (chunks written at offset i × (4 MiB + 16))
+```
+
+- Every JSON write goes to a temp file, then fsync, then rename. Each data file has a single writer: `keys.json` is written by the CLI and `key-usage.json` by the server. Purges requested via the CLI are carried out by the server on reload.
+- At startup the server scans `drops/` and rebuilds the index (bytes per drop, per key and globally). It deletes `.part` files (upload sessions are memory-only), orphaned `.bin` files without a record, and expired files.
+- **Sweeper**, every 60 s: deletes expired files, burn files claimed more than 5 min ago, partial uploads idle for over 1 h, files of keys revoked with `--purge`, and empty drop folders. It also flushes `key-usage.json`.
+
+---
+
+## 6. Limits and anti-abuse defaults (env, `DD_` prefix)
+
+| Variable                                              | Default                              | Meaning                                                                                                             |
+| ----------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `DD_MAX_FILE_BYTES`                                   | 1 GiB                                | Per file (plaintext)                                                                                                |
+| `DD_MAX_DROP_BYTES` / `DD_MAX_DROP_FILES`             | 2 GiB / 50                           | Per password                                                                                                        |
+| `DD_KEY_DAILY_BYTES` / `DD_KEY_LIVE_BYTES`            | 5 GiB / 5 GiB                        | Per key, rolling 24 h / currently stored (CLI can override per key)                                                 |
+| `DD_MAX_TOTAL_BYTES`                                  | 20 GiB                               | Global stored + reserved                                                                                            |
+| `DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`           | 5 GiB / 10                           | Refuse new uploads below max(of both). Re-checked every 64 MiB written; an upload that crosses the floor is aborted |
+| `DD_TTL_CHOICES` / `DD_DEFAULT_TTL` / `DD_MAX_TTL`    | 1h,1d,3d,7d / 1d / 7d                | Expiry presets                                                                                                      |
+| `DD_BURN_GRACE` / `DD_PARTIAL_IDLE`                   | 5m / 1h                              |                                                                                                                     |
+| `DD_SESSIONS_PER_IP_HOUR`                             | 30                                   | Opening drops (the password-guessing surface)                                                                       |
+| `DD_UPLOADS_PER_IP_HOUR` / `DD_ACTIVE_UPLOADS_PER_IP` | 200 / 4                              | File inits / concurrent uploads                                                                                     |
+| `DD_POW_DIFFICULTY`                                   | 20 bits                              | About 1 s on a mid-range phone; tuned in M8                                                                         |
+| `DD_TICKET_TTL`                                       | 6h                                   |                                                                                                                     |
+| `DD_KDF_ITERATIONS`                                   | 600000                               | Fixed per instance once data exists                                                                                 |
+| `DD_TRUSTED_PROXIES`                                  | 127.0.0.1/32, ::1/128, 172.16.0.0/12 | `X-Real-IP` is honoured only from these                                                                             |
+| `DD_HOST` / `DD_PORT` / `DD_DATA_DIR`                 | 127.0.0.1 / 8080 / ./data            | (Docker: 0.0.0.0, published on host 127.0.0.1 only)                                                                 |
+| `DD_BLOB_FALLBACK_WARN_BYTES`                         | 256 MiB                              | Client warns before an in-memory download                                                                           |
+
+Space is **reserved when an upload starts**: the declared size counts against the drop, key and global quotas until the upload completes or is released. Quota checks are synchronous on Node's single thread, so two concurrent uploads can't overshoot.
+
+---
+
+## 7. Folder structure
+
+```
+dead-drop/
+├─ AGENTS.md · README.md · implementation_plan.md
+├─ package.json · tsconfig.json (+ tsconfig.web.json) · biome.json · playwright.config.ts
+├─ shared/                 contract.ts (types, routes, error codes, format constants), units.ts
+├─ server/
+│  ├─ cli.ts               entry: `dead-drop serve | keys add|list|revoke`
+│  ├─ config.ts            env parsing + validation
+│  ├─ domain/              business logic, no HTTP: store, index, quotas, keys, pow, tickets, uploads, sweeper
+│  ├─ http/                router, handlers, middleware (rate limit, headers, errors, static files)
+│  └─ lib/                 atomic fs, statfs, clock (injectable), logger, ip/cidr
+├─ web/
+│  ├─ index.html · styles.css
+│  ├─ src/core/            business logic, no DOM: crypto, password, sha256, pow, api client, upload, download, session
+│  ├─ src/ui/              DOM rendering/events only; strings.ts holds every UI string
+│  ├─ src/workers/         pow.worker.ts
+│  ├─ src/sw.ts            service worker: turns a stream from the page into a browser download
+│  └─ dist/                build output (git-ignored)
+├─ test/
+│  ├─ unit/{shared,server,web}/   node:test
+│  ├─ integration/         real server on an ephemeral port + temp data dir, driven by web/src/core in Node
+│  └─ helpers/
+├─ e2e/                    Playwright specs (4 projects)
+├─ scripts/                build-web.ts, dev.ts
+├─ deploy/                 nginx/dead-drop.conf, systemd/dead-drop.service, docker-compose.example.yml
+└─ Dockerfile · .dockerignore
+```
+
+**Rules:** `web/src/core` and `server/domain` must not import from `ui/`, `http/` or the DOM. A unit test enforces this by scanning imports. All relative imports use the `.ts` extension. Only erasable TS syntax is allowed (`erasableSyntaxOnly`): no enums, namespaces or parameter properties.
+
+**Scripts:** `dev` (server `--watch` + esbuild watch), `build` (web → `web/dist`), `start`, `typecheck`, `lint`, `test` (unit + integration), `test:e2e`, `check` (typecheck + lint + test), `keys` (`npm run keys -- add alice`).
+
+---
+
+## 8. Milestones
+
+Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where noted, its box ticked in Progress, and a commit.
+
+### M0 — Conventions & scaffold
+
+- Write `AGENTS.md` (conventions, scripts, folder structure, milestone workflow).
+- `git init`, `.gitignore`, `package.json` (engines: node ≥ 24), tsconfigs (strict, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions`), Biome, Playwright config with the 4 projects (matched to the cached browsers or installed).
+- Skeleton folders; `server/cli.ts serve` answers `/healthz` and serves `web/dist/index.html`; esbuild produces `app.js`.
+- The import-boundary test (core/domain must not touch ui/http/DOM).
+- **Done when** `npm run check` passes, a smoke e2e (page loads, title visible) passes on all 4 projects, and the first commit is made.
+
+### M1 — Shared contract & web crypto core
+
+- `shared/contract.ts`: request/response types, routes, error codes, crypto constants.
+- `web/src/core`: `password.ts` (generate, canonicalize, validate ≥ 12), `crypto.ts` (KDF, HKDF split, file keys, chunk AEAD, meta encryption), `sha256.ts` (pure TS), `pow.ts` (solver + verifier), `format.ts`.
+- **Tests:** RFC test vectors for PBKDF2/HKDF; our SHA-256 checked against `node:crypto` on random inputs; round-trips at 0 B, 1 B, 4 MiB, 4 MiB+1 and multi-chunk; detection of a flipped byte, swapped chunks, truncation (missing final), a wrong password, and swapped meta between files; password canonicalization (lowercase, no dashes, O/0, I/1, NFC, trimming).
+
+### M2 — Server foundation
+
+- `config.ts` (units like `1GiB`, `7d`; fails fast on bad values), `instance.json` bootstrap plus the orphan-protection check, atomic fs, the store, and index rebuild with crash recovery.
+- PoW issue/verify (HMAC-signed, expiry, single-use set), tickets, per-IP token buckets with trusted-proxy handling, security headers, the error envelope, static file serving.
+- Endpoints: `config`, `pow`, `session`, `files` (list), `healthz`.
+- **Tests:** unit tests for config parsing, PoW (valid, wrong difficulty, expired, replayed), tickets (tampered, expired), the rate limiter and CIDR trust, and index rebuild from fixture dirs (corrupt JSON, orphan `.bin`, leftover `.part`). Integration tests for the full session flow, 429 with `Retry-After`, ticket expiry via an injected clock, and the absence of IDs or IPs in log output.
+
+### M3 — Upload keys & CLI
+
+- `keys.json` schema; `dead-drop keys add <label> [--expires DATE] [--daily SIZE] [--live SIZE]` prints the key once; `keys list` shows stats; `keys revoke <label> [--purge]`.
+- Hot reload (poll every 2 s, keeping the last good set on parse errors); expiry; `uploadsEnabled`; `POST /keys/check`; `key-usage.json` persistence (rolling 24 h hourly buckets, last-used day).
+- **Tests:** CLI against a temp dir (add/list/revoke, duplicate labels, bad dates and sizes). Integration: with an empty key list uploads are disabled; a new key works within 3 s; a revoked or expired key is rejected; `--purge` removes that key's files and nobody else's; a malformed `keys.json` keeps the old keys.
+
+### M4 — Upload pipeline & quotas
+
+- Server: init with reservation (checking file, drop bytes, drop files, key daily, key live, global, disk floor via injectable statfs, and active uploads per IP); chunk PUT (exact length, offset write, idempotent); complete; cancel; idle purge; abort when the disk floor is crossed mid-upload; a key revoked mid-upload makes complete fail.
+- `web/src/core/upload.ts`: file → chunk → encrypt → PUT with 3 concurrent chunks, 3 retries with backoff, progress events, cancellation, transparent session renewal.
+- **Tests:** an integration round trip (core client in Node uploads, lists, decrypts meta); each quota code at its exact boundary; two concurrent uploads racing the global cap; the disk floor via a statfs stub; an abandoned upload purged; a server restart mid-upload → clean failure and space released.
+
+### M5 — Download, claim/burn, delete, sweeper
+
+- Server: chunk GET; claim (burn → 410 on new chunk-0 requests, deletion after the grace period; keep mode → no-op); `DELETE` file and all (key required); a sweeper for expiry, burn, partials and purges.
+- `web/src/core/download.ts`: chunk fetch → decrypt → sink interface (`StreamSink` | `BlobSink`); the final-chunk check; claim only after full verification; sequential download-all.
+- **Tests:** byte-exact round trips (0 B, 1 B, 4 MiB, 4 MiB+1, 9 MiB); burn (second downloader gets `GONE` after the claim, while an in-flight download finishes within the grace period); keep mode survives repeated downloads; deleting without a key → `KEY_REQUIRED`; expiry and sweeping via the injected clock; tampered ciphertext on disk → client error, no claim sent.
+- **Plaintext canary test (integration):** upload, via the core client, files whose names and contents contain unique marker strings (ASCII and non-ASCII, small and multi-chunk). Then scan every file under the data dir, plus captured server stdout/stderr, and fail if any marker appears as raw UTF-8 bytes. Also assert that the password and the derived encryption keys never appear. This catches a silently broken encryption path, which happened to Gokapi.
+
+### M6 — UI: unlock view & upload
+
+- `index.html`, `styles.css` (shadcn tokens, light/dark from system, mobile-first, 44 px touch targets), components (button, input, card, dropzone, progress, toast, confirm dialog).
+- Password field with Generate, Copy and show/hide, plus validation. "Open drop" runs KDF and PoW in parallel (PoW in a worker) with staged progress. The drop view shows the list (auto-refresh every 20 s while visible) and the upload area: key field (remember/forget, checked on blur), TTL select, burn checkbox, drag-drop and browse, per-file progress, a `beforeunload` guard, and error codes mapped to messages in `strings.ts`. A "Lock" button clears keys from memory. Uploads-closed banner.
+- **E2E (4 projects):** generate → open → upload 3 files → list shows decrypted names; custom password < 12 blocked; invalid key message; uploads-closed banner; screenshots for desktop and mobile layouts.
+
+### M7 — UI: download, delete, download all
+
+- **Prior art first:** before writing `sw.ts`, study the service-worker streaming download in Send (github.com/timvisee/send, MPL-2.0): keep-alive handling, Firefox/Safari quirks, and how Content-Disposition and file names are set. Either reimplement the ideas, or reuse whole files with their MPL-2.0 headers and record that in AGENTS.md (MPL is per file, so reused files stay MPL; the rest of the project is unaffected).
+- `sw.ts` bridge (page decrypts, then streams to the SW over a MessageChannel, and the SW responds to a synthetic download URL with `Content-Disposition`). Capability detection with fallback to Blob plus a warning above the threshold. Download progress; burn/keep badges; delete per file and all (key + confirm dialog); sequential "Download all".
+- **E2E:** context A uploads, context B (fresh storage, same password) downloads, with SHA-256 matching byte for byte; burn removes the file from both lists; keep mode stays; delete flows; Blob fallback exercised on WebKit and forced on one Chromium test; a mobile layout pass; **the plaintext canary repeated through the real UI** (a marker-named file uploaded in the browser, then the data dir and server logs scanned).
+
+### M8 — Hardening & deployment
+
+- `Dockerfile` (multi-stage; the runtime image has no `node_modules`; `dead-drop` shim on PATH; `USER node`; healthcheck), `.dockerignore`, `deploy/nginx/dead-drop.conf` (TLS placeholders, `client_max_body_size 5m`, `proxy_request_buffering off`, `X-Real-IP`, `access_log off` for `/api/`, HSTS, `limit_req` as a second layer), a systemd unit, a compose example, and a README operations section (first key, revocation, backups, upgrades).
+- Graceful shutdown (finish in-flight writes, flush usage). PoW difficulty and KDF timing measured in Chromium and on the mobile emulations, with defaults adjusted. A CSP audit (no violations in any e2e run).
+- **Done when** the full e2e suite passes against the **Docker container**, a smoke run of 20 parallel uploads stays within quotas, and AGENTS.md is updated.
+
+---
+
+## 9. Edge cases the tests must cover
+
+0-byte and exact-chunk-boundary files · Unicode, RTL and path-separator file names (sanitized when saved) · duplicate names · hitting the 50-file limit mid-batch (earlier files remain; the rest fail with a clear message) · two tabs racing a quota · a server restart mid-upload · a key revoked mid-upload · two recipients downloading a burn file at once · expiry during a download (`GONE` → "expired" message) · a generated code typed lowercase or without dashes · a password with surrounding spaces · the disk floor crossed mid-upload · a malformed `keys.json` · a missing `instance.json` with existing drops · Firefox private mode (no service worker → Blob) · large files on iOS (fallback warning).
+
+## 10. Prior art (checked 2026-12-07)
+
+Send (timvisee fork of Firefox Send), SkySend, Lufi, Gokapi, PsiTransfer and CastleParcel all do browser-side encrypted file transfer, but all are **link-based**: the recipient needs a unique URL, and any password is an optional extra. None of them offers **password-only retrieval** or a **list of revocable upload keys with per-key quotas**. Send also needs Redis, has no storage cap and no upload control. SkySend ships React and is AGPL. Hence we build, borrowing two things: a plaintext canary test (M5, M7) and a review of Send's service-worker download code (M7).
+
+## 11. Out of scope for the MVP
+
+Resumable uploads across reloads · ZIP download · share links · languages other than English · an admin UI · multiple instances or HA · Argon2 · malware scanning · a metrics endpoint.

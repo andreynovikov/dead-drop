@@ -1,0 +1,128 @@
+# AGENTS.md — Dead Drop
+
+Guide for AI agents and humans working in this repo. Read this first, then `implementation_plan.md`.
+
+## What this is
+
+Anonymous, password-protected file exchange. The browser derives keys from the drop password and encrypts
+everything (contents, names, types) before upload. The server stores only ciphertext and never sees the
+password. Uploading or deleting needs an operator-issued **upload key**; downloading needs only the password.
+The design, crypto format, API, storage layout and limits are specified in `implementation_plan.md`. That
+file is the source of truth: if code and plan disagree, fix one of them deliberately, never silently.
+
+## How work proceeds (important)
+
+- **One milestone per session.** At the start, read the **Progress** list in `implementation_plan.md`. Do
+  only the milestone the user names, or the first unchecked one if they say "next". Never roll into the
+  following milestone uninvited.
+- A milestone is done when its "Done when" / test bullets pass, `npm run check` is green, and
+  `npm run test:e2e` is green where the milestone touches the UI or HTTP. Then tick its box and make
+  **one commit** named `M<n>: <summary>`.
+- Planning changes go into `implementation_plan.md` (decision table, or the milestone's bullets) in the same
+  commit as the code that needs them.
+
+## Runtime & toolchain
+
+- **Node.js ≥ 24** (`.nvmrc`). The server runs **TypeScript directly** via Node's built-in type stripping.
+  There's no server build step and no `dist/` for the server.
+- **Zero runtime npm dependencies.** `dependencies` in `package.json` must stay empty. Use `node:*`
+  built-ins (`http`, `crypto`, `fs`, `node:test`) and WebCrypto in the browser.
+- Dev-only tools (pinned exact versions): `typescript` (7.x, type checking only), `esbuild` (browser bundle),
+  `@biomejs/biome` (lint + format), `@playwright/test`, `@types/node`.
+- Playwright is pinned to **1.64.1** because it matches the browsers cached in `~/.cache/ms-playwright`
+  (chromium-1248, firefox-1555, webkit-2370). To upgrade, bump the version, then run `npx playwright install`.
+
+## Scripts
+
+| Command                           | What it does                                                                        |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080         |
+| `npm run build`                   | Production browser bundle into `web/dist` (minified, no source maps)                |
+| `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                 |
+| `npm run typecheck`               | `tsc` over three configs: `tsconfig.json`, `tsconfig.web.json`, `tsconfig.e2e.json` |
+| `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                |
+| `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                         |
+| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own server on port 4310)     |
+| `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                      |
+| `npm run keys -- <args>`          | Upload-key CLI (`add`, `list`, `revoke`), available from M3                         |
+
+## Folder structure
+
+```
+shared/            Contract shared by server and browser: types, routes, error codes, format constants.
+                   Platform-neutral: no node:* imports, no DOM.
+server/
+  cli.ts           Entry point: `serve`, `keys …`
+  config.ts        DD_* env parsing and validation (fail fast)
+  domain/          Business logic (storage, index, quotas, keys, PoW, tickets, uploads, sweeper). No HTTP types.
+  http/            Router, handlers, middleware (security headers, static files, rate limits, errors)
+  lib/             Small infrastructure helpers (logger, atomic fs, clock, version)
+web/
+  index.html, styles.css, favicon.svg   Copied as-is into web/dist
+  src/core/        Browser business logic (crypto, password, PoW, API client, upload/download). No DOM.
+  src/ui/          DOM rendering and event wiring only. strings.ts holds every user-visible string.
+  src/workers/     Web workers (PoW solver), from M6
+  src/sw.ts        Service worker (streaming downloads), from M7
+  dist/            Build output (git-ignored)
+test/
+  unit/            node:test unit tests, mirroring source folders
+  integration/     Real server on an ephemeral port + temp data dir; from M4 driven by web/src/core in Node
+  helpers/         Test utilities (test server, raw HTTP, boundary checker)
+e2e/               Playwright specs
+scripts/           build-web.ts, dev.ts
+deploy/            nginx / systemd / compose examples (M8)
+```
+
+## Layering rules (enforced by `test/unit/boundaries.test.ts`)
+
+- `web/src/core` must not touch the DOM, import from `ui/`, `node:*` or `server/`. It must also type-check
+  under `tsconfig.json`, which has **no DOM lib**, so DOM usage fails `npm run typecheck`.
+- `server/domain` must not import `node:http(s)` or `http/`, or use request/response types. Handlers in
+  `http/` translate HTTP ↔ domain calls.
+- `shared/` imports nothing platform-specific. The server never imports `web/`; the UI never imports `server/`.
+- UI code calls into core; core reports progress through callbacks or events and never renders.
+
+## TypeScript conventions
+
+- Relative imports **always include the `.ts` extension** (`import { x } from './x.ts'`).
+- **Erasable syntax only** (`erasableSyntaxOnly`): no `enum`, `namespace` or constructor parameter
+  properties. Use `as const` objects or string unions instead of enums.
+- `verbatimModuleSyntax`: type-only imports use `import type` / inline `type`.
+- Strict mode plus `noUncheckedIndexedAccess`. Avoid `any`; parse untrusted JSON as `unknown` and narrow it.
+- Named exports only (configs excepted). Formatting is Biome's: 2 spaces, single quotes, semicolons,
+  trailing commas, width 100.
+- Inject time (`now()`), randomness and filesystem stats where behaviour depends on them, so tests stay
+  deterministic.
+
+## Security & privacy conventions (non-negotiable)
+
+- **Never log or persist** IP addresses, lookup IDs, drop keys, session tickets, upload keys, passwords or
+  file names. Log events, byte counts and error codes (see `server/lib/logger.ts`).
+- Secrets travel in **headers or bodies, never in URLs** (URLs end up in nginx logs and browser history).
+- Strict CSP (`server/http/headers.ts`): no inline scripts or styles, no third-party origins. Build DOM with
+  `h()` in `web/src/ui/dom.ts`. **Never use `innerHTML`** with dynamic content (decrypted names are untrusted).
+- API errors use the envelope `{ error: { code, message } }` with codes from `shared/contract.ts`. The UI maps
+  codes to text in `strings.ts`; it never shows raw server messages for known codes.
+- The server is the only writer of data files, except `keys.json`, which only the CLI writes. Writes are
+  atomic: temp file, fsync, rename.
+
+## Testing conventions
+
+- Unit and integration tests use **`node:test` + `node:assert/strict`**, in files named `*.test.ts` under
+  `test/`. No test frameworks.
+- Integration tests start a real server with `startTestServer()` (`test/helpers/server.ts`): port 0, temp
+  data dir, captured logs. Use `rawRequest()` when the exact path bytes matter (`fetch` normalises `..`).
+- Every security-relevant rule gets a negative test (traversal, tampering, replay, quota boundaries, etc.).
+- E2E runs on 4 Playwright projects: `desktop-chromium` (1366×768), `desktop-firefox`, `mobile-chromium`
+  (Pixel 7), `mobile-webkit` (iPhone 14). Specs fail on any console error or page error, and save a
+  screenshot via `testInfo.outputPath()` for visual review.
+
+## Gotchas
+
+- **Playwright screenshots under our CSP:** pass `caret: 'initial'`. The default (`'hide'`) injects a
+  `<style>` element, which the CSP blocks, and WebKit logs that as a console error.
+- WebCrypto exists only in secure contexts. Dev and tests use `http://127.0.0.1`, which counts as secure;
+  any other plain-HTTP host won't work.
+- Node type stripping doesn't run on files inside `node_modules`, and it requires erasable syntax (see above).
+- `fetch()` normalises `/../` in URLs before sending, so use `rawRequest()` to test traversal.
+- Biome also formats Markdown, including realigning table columns. Run `npm run format` after editing docs.

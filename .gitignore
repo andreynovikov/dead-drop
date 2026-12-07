@@ -1,0 +1,11 @@
+node_modules/
+web/dist/
+data/
+test-results/
+playwright-report/
+blob-report/
+coverage/
+*.log
+.DS_Store
+.env
+.env.*

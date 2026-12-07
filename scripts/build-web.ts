@@ -1,0 +1,49 @@
+/**
+ * Builds the browser bundle into web/dist with esbuild (build-time only dependency).
+ *   node scripts/build-web.ts           production build (minified, no source maps)
+ *   node scripts/build-web.ts --watch   rebuild on change (source maps, static files re-copied)
+ */
+import { watch as watchFs } from 'node:fs';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { type BuildOptions, build, context } from 'esbuild';
+
+const root = resolve(import.meta.dirname, '..');
+const webDir = resolve(root, 'web');
+const outdir = resolve(webDir, 'dist');
+const STATIC_FILES = ['index.html', 'styles.css', 'favicon.svg'] as const;
+const watchMode = process.argv.includes('--watch');
+
+const options: BuildOptions = {
+  entryPoints: { app: resolve(webDir, 'src/ui/main.ts') },
+  outdir,
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: ['es2022'],
+  minify: !watchMode,
+  sourcemap: watchMode ? 'linked' : false,
+  legalComments: 'none',
+  logLevel: 'info',
+};
+
+async function copyStatic(): Promise<void> {
+  await Promise.all(STATIC_FILES.map((f) => copyFile(resolve(webDir, f), resolve(outdir, f))));
+}
+
+await rm(outdir, { recursive: true, force: true });
+await mkdir(outdir, { recursive: true });
+await copyStatic();
+
+if (watchMode) {
+  const ctx = await context(options);
+  await ctx.watch();
+  watchFs(webDir, (_event, file) => {
+    if (file !== null && (STATIC_FILES as readonly string[]).includes(file)) {
+      copyStatic().catch((err: unknown) => console.error('copy failed:', err));
+    }
+  });
+  console.log('watching web/ for changes…');
+} else {
+  await build(options);
+}

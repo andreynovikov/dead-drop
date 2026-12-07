@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+import { ConfigError, loadConfig } from './config.ts';
+import { startServer } from './http/server.ts';
+import { createLogger } from './lib/logger.ts';
+import { VERSION } from './lib/version.ts';
+
+const USAGE = `Usage: dead-drop <command>
+
+Commands:
+  serve                 Start the HTTP server (configured via DD_* environment variables)
+  keys add|list|revoke  Manage upload keys (available from milestone M3)
+  help                  Show this message
+`;
+
+async function serve(): Promise<number> {
+  const logger = createLogger();
+  const config = loadConfig();
+  const running = await startServer({ config, logger, version: VERSION });
+  logger.info('server.started', { url: running.url, version: VERSION });
+
+  let stopping = false;
+  const stop = (signal: string): void => {
+    if (stopping) return;
+    stopping = true;
+    logger.info('server.stopping', { signal });
+    running.close().then(
+      () => logger.info('server.stopped'),
+      () => process.exit(1),
+    );
+  };
+  process.once('SIGTERM', () => stop('SIGTERM'));
+  process.once('SIGINT', () => stop('SIGINT'));
+  return 0;
+}
+
+async function main(argv: readonly string[]): Promise<number> {
+  const [command = 'serve'] = argv;
+  switch (command) {
+    case 'serve':
+      return serve();
+    case 'keys':
+      process.stderr.write('dead-drop keys: not implemented yet (milestone M3)\n');
+      return 2;
+    case 'help':
+    case '--help':
+    case '-h':
+      process.stdout.write(USAGE);
+      return 0;
+    default:
+      process.stderr.write(`Unknown command "${command}"\n\n${USAGE}`);
+      return 2;
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (err: unknown) => {
+    if (err instanceof ConfigError) {
+      process.stderr.write(`Configuration error: ${err.message}\n`);
+    } else {
+      process.stderr.write(`Fatal: ${err instanceof Error ? err.stack : String(err)}\n`);
+    }
+    process.exitCode = 1;
+  },
+);

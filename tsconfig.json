@@ -1,0 +1,13 @@
+{
+  // Node side: server, shared, scripts, unit/integration tests.
+  // web/src/core is included on purpose: it must type-check WITHOUT the DOM lib,
+  // which keeps browser business logic free of DOM access and testable in Node.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2024"],
+    "types": ["node"]
+  },
+  "include": ["server", "shared", "scripts", "test", "web/src/core"]
+}

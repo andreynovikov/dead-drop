@@ -1,0 +1,13 @@
+{
+  // Browser bundle (page context). Service worker and web workers get their own
+  // config with the WebWorker lib when they arrive (M6/M7).
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": []
+  },
+  "include": ["web/src", "shared"],
+  "exclude": ["web/src/sw.ts", "web/src/workers"]
+}
