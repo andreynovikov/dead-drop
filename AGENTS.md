@@ -16,8 +16,9 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
   only the milestone the user names, or the first unchecked one if they say "next". Never roll into the
   following milestone uninvited.
 - A milestone is done when its "Done when" / test bullets pass, `npm run check` is green, and
-  `npm run test:e2e` is green where the milestone touches the UI or HTTP. Then tick its box and make
-  **one commit** named `M<n>: <summary>`.
+  `npm run test:e2e` is green where the milestone touches the UI or HTTP. Then tick its box, stage the
+  changes, report what was built, and **wait for the user's explicit approval before committing**. Approval
+  covers that one commit only. The milestone becomes **one commit** named `M<n>: <summary>`.
 - Planning changes go into `implementation_plan.md` (decision table, or the milestone's bullets) in the same
   commit as the code that needs them.
 
