@@ -2,33 +2,57 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Config } from '../../server/config.ts';
+import { type Env, loadConfig } from '../../server/config.ts';
+import { createServices, type Services } from '../../server/domain/services.ts';
 import { type RunningServer, startServer } from '../../server/http/server.ts';
+import type { Clock } from '../../server/lib/clock.ts';
 import { createLogger, type Logger } from '../../server/lib/logger.ts';
 
 export interface TestServer extends RunningServer {
   readonly dataDir: string;
+  readonly services: Services;
   /** Every log line the server wrote, parsed. */
   readonly logs: Record<string, unknown>[];
+  /** All log output as one string, for "never logs X" assertions. */
+  logText(): string;
 }
 
-/** Starts a real server on an ephemeral port with a throwaway data dir. */
-export async function startTestServer(overrides: Partial<Config> = {}): Promise<TestServer> {
+export interface TestServerOptions {
+  /** DD_* overrides, parsed by the real config loader. */
+  readonly env?: Env;
+  readonly clock?: Clock;
+  /** Runs after the temp data dir exists and before the server starts (seed fixtures here). */
+  readonly setup?: (dataDir: string) => Promise<void>;
+}
+
+/** Real server on an ephemeral port with a throwaway data dir and fast test defaults. */
+export async function startTestServer(options: TestServerOptions = {}): Promise<TestServer> {
   const dataDir = await mkdtemp(join(tmpdir(), 'dead-drop-test-'));
+  await options.setup?.(dataDir);
+  const config = loadConfig({
+    DD_HOST: '127.0.0.1',
+    DD_PORT: '0',
+    DD_DATA_DIR: dataDir,
+    DD_WEB_DIR: join(dataDir, 'web'),
+    DD_KDF_ITERATIONS: '100000',
+    DD_POW_DIFFICULTY: '8',
+    ...options.env,
+  });
   const logs: Record<string, unknown>[] = [];
   const logger: Logger = createLogger((line) => logs.push(JSON.parse(line)), 'debug');
-  const config: Config = {
-    host: '127.0.0.1',
-    port: 0,
-    dataDir,
-    webDir: join(dataDir, 'web'),
-    ...overrides,
-  };
-  const running = await startServer({ config, logger, version: '0.0.0-test' });
+  const services = await createServices({
+    config,
+    logger,
+    clock: options.clock ?? { now: () => Date.now() },
+    version: '0.0.0-test',
+  });
+  const running = await startServer(services);
   return {
     ...running,
     dataDir,
+    services,
     logs,
+    logText: () => logs.map((l) => JSON.stringify(l)).join('\n'),
     close: async () => {
       await running.close();
       await rm(dataDir, { recursive: true, force: true });
@@ -48,6 +72,7 @@ export function rawRequest(
   method: string,
   path: string,
   headers: Record<string, string> = {},
+  body?: string,
 ): Promise<RawResponse> {
   const { hostname, port } = new URL(baseUrl);
   return new Promise((resolve, reject) => {
@@ -64,6 +89,6 @@ export function rawRequest(
       res.on('error', reject);
     });
     req.on('error', reject);
-    req.end();
+    req.end(body);
   });
 }

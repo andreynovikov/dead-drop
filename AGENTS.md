@@ -114,13 +114,23 @@ deploy/            nginx / systemd / compose examples (M8)
   same bytes.
 - Passwords reach key derivation only as `CanonicalPassword` (from `checkPassword`). The type is branded,
   so a raw string doesn't compile.
+- Domain code reports client-facing failures by throwing `ApiError(code, message)` (`server/domain/errors.ts`).
+  Handlers read bodies only through `readJsonBody` (JSON content type, size cap) and check fields with
+  `server/http/validate.ts`. Rate limits run before the body is read.
+- Signed tokens (`signToken`/`openToken` in `server/domain/secrets.ts`) carry a purpose prefix (`p1` PoW,
+  `t1` ticket), and each purpose has its own HMAC subkey. Give a new token type a new prefix and a new subkey label.
 
 ## Testing conventions
 
 - Unit and integration tests use **`node:test` + `node:assert/strict`**, in files named `*.test.ts` under
   `test/`. No test frameworks.
 - Integration tests start a real server with `startTestServer()` (`test/helpers/server.ts`): port 0, temp
-  data dir, captured logs. Use `rawRequest()` when the exact path bytes matter (`fetch` normalises `..`).
+  data dir, captured logs. Pass `clock: new TestClock()` (`test/helpers/clock.ts`) to test expiry, and seed
+  data on disk in `setup` so it goes through the index rebuild. Use `rawRequest()` when the exact path bytes
+  matter (`fetch` normalises `..`).
+- `test/helpers/fixtures.ts` holds `sampleRecord()`, `writeDropFile()` (published files on disk, including
+  corrupt variants) and `captureLogger()`.
+- Every test that touches IDs, tickets or IPs ends with a "logs never contain …" check over everything it sent.
 - Every security-relevant rule gets a negative test (traversal, tampering, replay, quota boundaries, etc.).
 - E2E runs on 4 Playwright projects: `desktop-chromium` (1366×768), `desktop-firefox`, `mobile-chromium`
   (Pixel 7), `mobile-webkit` (iPhone 14). Specs fail on any console error or page error, and save a
@@ -140,4 +150,6 @@ deploy/            nginx / systemd / compose examples (M8)
 - WebCrypto `BufferSource` parameters need `Uint8Array<ArrayBuffer>`, which is the `Bytes` type in
   `shared/encoding.ts`. Wrap Node `Buffer`s with `new Uint8Array(buf)` before passing them in.
 - Before trusting a new security test, mutate the code it guards (flip a flag, drop an AAD field) and check
-  that the test fails.
+  that the test fails. Run the mutated test under `timeout`, and restore the file in a `trap`.
+- Never assert inside an `after` hook ahead of `server.close()`. If the assertion fails, the server stays up and
+  `node --test` hangs instead of failing. Close in `after`, and put log checks in a final `test()` of the suite.

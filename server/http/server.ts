@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { type AppDeps, createRequestHandler } from './app.ts';
+import type { Services } from '../domain/services.ts';
+import { createRequestHandler } from './app.ts';
 
 export interface RunningServer {
   readonly server: Server;
@@ -9,25 +10,26 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
-export async function startServer(deps: AppDeps): Promise<RunningServer> {
-  const server = createServer(createRequestHandler(deps));
+export async function startServer(services: Services): Promise<RunningServer> {
+  const server = createServer(createRequestHandler(services));
   // Slow-loris protection; large uploads arrive as many small chunk requests.
   server.headersTimeout = 20_000;
   server.requestTimeout = 120_000;
 
+  const { host, port } = services.config;
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(deps.config.port, deps.config.host, () => {
+    server.listen(port, host, () => {
       server.off('error', reject);
       resolve();
     });
   });
 
-  const { address, port } = server.address() as AddressInfo;
-  const host = address.includes(':') ? `[${address}]` : address;
+  const { address, port: boundPort } = server.address() as AddressInfo;
+  const urlHost = address.includes(':') ? `[${address}]` : address;
   return {
     server,
-    url: `http://${host}:${port}`,
+    url: `http://${urlHost}:${boundPort}`,
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));

@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { isAbsolute } from 'node:path';
 import { describe, test } from 'node:test';
-import { ConfigError, loadConfig, parsePort } from '../../../server/config.ts';
+import { ConfigError, type Env, loadConfig, parsePort } from '../../../server/config.ts';
+
+const GiB = 1024 ** 3;
+
+function rejects(env: Env, pattern: RegExp): void {
+  assert.throws(
+    () => loadConfig(env),
+    (err: unknown) => err instanceof ConfigError && pattern.test(err.message),
+  );
+}
 
 describe('parsePort', () => {
   test('accepts 0..65535', () => {
@@ -11,25 +20,96 @@ describe('parsePort', () => {
   });
 
   for (const bad of ['', '-1', '65536', '80a', '1e3', ' 80', '999999']) {
-    test(`rejects ${JSON.stringify(bad)}`, () => {
-      assert.throws(() => parsePort(bad), ConfigError);
-    });
+    test(`rejects ${JSON.stringify(bad)}`, () => assert.throws(() => parsePort(bad), RangeError));
   }
 });
 
 describe('loadConfig', () => {
-  test('defaults bind to loopback with absolute paths', () => {
-    const config = loadConfig({});
-    assert.equal(config.host, '127.0.0.1');
-    assert.equal(config.port, 8080);
-    assert.ok(isAbsolute(config.dataDir));
-    assert.ok(config.webDir.endsWith('/web/dist'));
+  test('defaults match implementation_plan.md §6', () => {
+    const c = loadConfig({});
+    assert.equal(c.host, '127.0.0.1');
+    assert.equal(c.port, 8080);
+    assert.ok(isAbsolute(c.dataDir));
+    assert.ok(c.webDir.endsWith('/web/dist'));
+    assert.equal(c.logLevel, 'info');
+    assert.deepEqual(c.trustedProxies, ['127.0.0.1/32', '::1/128', '172.16.0.0/12']);
+    assert.equal(c.kdfIterations, 600_000);
+    assert.equal(c.powDifficulty, 20);
+    assert.equal(c.ticketTtlMs, 6 * 3_600_000);
+    assert.equal(c.burnGraceMs, 5 * 60_000);
+    assert.equal(c.partialIdleMs, 3_600_000);
+    assert.deepEqual(c.limits, {
+      maxFileBytes: GiB,
+      maxDropBytes: 2 * GiB,
+      maxDropFiles: 50,
+      keyDailyBytes: 5 * GiB,
+      keyLiveBytes: 5 * GiB,
+      maxTotalBytes: 20 * GiB,
+      minFreeBytes: 5 * GiB,
+      minFreePercent: 10,
+    });
+    assert.deepEqual(c.ttl, {
+      choicesSeconds: [3600, 86_400, 3 * 86_400, 7 * 86_400],
+      defaultSeconds: 86_400,
+      maxSeconds: 7 * 86_400,
+    });
+    assert.deepEqual(c.rates, {
+      sessionsPerIpHour: 30,
+      uploadsPerIpHour: 200,
+      activeUploadsPerIp: 4,
+    });
+    assert.equal(c.blobFallbackWarnBytes, 256 * 1024 ** 2);
   });
 
-  test('reads DD_* overrides', () => {
-    const config = loadConfig({ DD_HOST: '0.0.0.0', DD_PORT: '9000', DD_DATA_DIR: '/srv/dd' });
-    assert.equal(config.host, '0.0.0.0');
-    assert.equal(config.port, 9000);
-    assert.equal(config.dataDir, '/srv/dd');
+  test('reads overrides with units', () => {
+    const c = loadConfig({
+      DD_HOST: '0.0.0.0',
+      DD_PORT: '9000',
+      DD_DATA_DIR: '/srv/dd',
+      DD_MAX_FILE_BYTES: '500MiB',
+      DD_MAX_TOTAL_BYTES: '100GB',
+      DD_TTL_CHOICES: '30m, 2h',
+      DD_DEFAULT_TTL: '2h',
+      DD_MAX_TTL: '2h',
+      DD_TICKET_TTL: '90m',
+      DD_TRUSTED_PROXIES: '',
+      DD_LOG_LEVEL: 'debug',
+    });
+    assert.equal(c.host, '0.0.0.0');
+    assert.equal(c.port, 9000);
+    assert.equal(c.dataDir, '/srv/dd');
+    assert.equal(c.limits.maxFileBytes, 500 * 1024 ** 2);
+    assert.equal(c.limits.maxTotalBytes, 100e9);
+    assert.deepEqual(c.ttl.choicesSeconds, [1800, 7200]);
+    assert.equal(c.ticketTtlMs, 90 * 60_000);
+    assert.deepEqual(c.trustedProxies, []);
+    assert.equal(c.logLevel, 'debug');
+  });
+
+  test('unknown DD_* variables fail fast (typo protection)', () => {
+    rejects({ DD_MAX_FILE_SIZE: '1GiB' }, /unknown setting\(s\): DD_MAX_FILE_SIZE/);
+    assert.doesNotThrow(() => loadConfig({ HOME: '/root', PATH: '/bin' }));
+  });
+
+  test('bad values name the variable', () => {
+    rejects({ DD_PORT: 'http' }, /^DD_PORT:/);
+    rejects({ DD_MAX_FILE_BYTES: 'lots' }, /^DD_MAX_FILE_BYTES:/);
+    rejects({ DD_MAX_FILE_BYTES: '0' }, /^DD_MAX_FILE_BYTES:/);
+    rejects({ DD_TICKET_TTL: '6' }, /^DD_TICKET_TTL: duration needs a unit/);
+    rejects({ DD_TTL_CHOICES: '1h,30s' }, /^DD_TTL_CHOICES:/);
+    rejects({ DD_POW_DIFFICULTY: '41' }, /^DD_POW_DIFFICULTY:/);
+    rejects({ DD_KDF_ITERATIONS: '1000' }, /^DD_KDF_ITERATIONS:/);
+    rejects({ DD_MIN_FREE_PERCENT: '100' }, /^DD_MIN_FREE_PERCENT:/);
+    rejects({ DD_LOG_LEVEL: 'verbose' }, /^DD_LOG_LEVEL:/);
+    rejects({ DD_TRUSTED_PROXIES: '10.0.0.0/33' }, /^DD_TRUSTED_PROXIES:/);
+  });
+
+  test('contradictory settings are rejected', () => {
+    rejects({ DD_MAX_FILE_BYTES: '3GiB' }, /DD_MAX_FILE_BYTES exceeds DD_MAX_DROP_BYTES/);
+    rejects({ DD_MAX_DROP_BYTES: '30GiB' }, /DD_MAX_DROP_BYTES exceeds DD_MAX_TOTAL_BYTES/);
+    rejects({ DD_KEY_DAILY_BYTES: '100MiB' }, /per-key quota/);
+    rejects({ DD_TTL_CHOICES: '1h,1h' }, /duplicates/);
+    rejects({ DD_TTL_CHOICES: '1h,14d' }, /above DD_MAX_TTL/);
+    rejects({ DD_DEFAULT_TTL: '2h' }, /DD_DEFAULT_TTL must be one of DD_TTL_CHOICES/);
   });
 });

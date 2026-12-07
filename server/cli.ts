@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { ConfigError, loadConfig } from './config.ts';
+import { InstanceError } from './domain/instance.ts';
+import { createServices } from './domain/services.ts';
 import { startServer } from './http/server.ts';
+import { systemClock } from './lib/clock.ts';
 import { createLogger } from './lib/logger.ts';
 import { VERSION } from './lib/version.ts';
 
@@ -13,9 +16,10 @@ Commands:
 `;
 
 async function serve(): Promise<number> {
-  const logger = createLogger();
   const config = loadConfig();
-  const running = await startServer({ config, logger, version: VERSION });
+  const logger = createLogger(undefined, config.logLevel);
+  const services = await createServices({ config, logger, clock: systemClock, version: VERSION });
+  const running = await startServer(services);
   logger.info('server.started', { url: running.url, version: VERSION });
 
   let stopping = false;
@@ -59,6 +63,8 @@ main(process.argv.slice(2)).then(
   (err: unknown) => {
     if (err instanceof ConfigError) {
       process.stderr.write(`Configuration error: ${err.message}\n`);
+    } else if (err instanceof InstanceError) {
+      process.stderr.write(`Refusing to start: ${err.message}\n`);
     } else {
       process.stderr.write(`Fatal: ${err instanceof Error ? err.stack : String(err)}\n`);
     }

@@ -1,5 +1,6 @@
 import type { ServerResponse } from 'node:http';
-import type { ErrorBody, ErrorCode } from '../../shared/contract.ts';
+import { ERROR_STATUS, type ErrorBody, type ErrorCode } from '../../shared/contract.ts';
+import type { ApiError } from '../domain/errors.ts';
 
 export function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
@@ -11,12 +12,14 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(payload);
 }
 
-export function sendError(
-  res: ServerResponse,
-  status: number,
-  code: ErrorCode,
-  message: string,
-): void {
+export function sendError(res: ServerResponse, code: ErrorCode, message: string): void {
   const body: ErrorBody = { error: { code, message } };
-  sendJson(res, status, body);
+  sendJson(res, ERROR_STATUS[code], body);
+}
+
+export function sendApiError(res: ServerResponse, err: ApiError): void {
+  if (err.retryAfterSeconds !== undefined) {
+    res.setHeader('Retry-After', String(err.retryAfterSeconds));
+  }
+  sendError(res, err.code, err.message);
 }

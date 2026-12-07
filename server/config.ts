@@ -1,11 +1,45 @@
 import { resolve } from 'node:path';
+import { MAX_KDF_ITERATIONS, MIN_KDF_ITERATIONS } from '../shared/contract.ts';
+import { parseCidrList } from './lib/ip.ts';
+import type { LogLevel } from './lib/logger.ts';
+import { parseBytes, parseDuration } from './lib/units.ts';
 
-/** Runtime configuration, read once from `DD_*` environment variables. Grows in M2. */
+/** Runtime configuration from `DD_*` environment variables (implementation_plan.md §6). */
 export interface Config {
   readonly host: string;
   readonly port: number;
   readonly dataDir: string;
   readonly webDir: string;
+  readonly logLevel: LogLevel;
+  /** CIDRs whose `X-Real-IP` header is trusted. */
+  readonly trustedProxies: readonly string[];
+  /** Used only when a new instance is created; an existing instance keeps its own value. */
+  readonly kdfIterations: number;
+  readonly powDifficulty: number;
+  readonly ticketTtlMs: number;
+  readonly burnGraceMs: number;
+  readonly partialIdleMs: number;
+  readonly limits: {
+    readonly maxFileBytes: number;
+    readonly maxDropBytes: number;
+    readonly maxDropFiles: number;
+    readonly keyDailyBytes: number;
+    readonly keyLiveBytes: number;
+    readonly maxTotalBytes: number;
+    readonly minFreeBytes: number;
+    readonly minFreePercent: number;
+  };
+  readonly ttl: {
+    readonly choicesSeconds: readonly number[];
+    readonly defaultSeconds: number;
+    readonly maxSeconds: number;
+  };
+  readonly rates: {
+    readonly sessionsPerIpHour: number;
+    readonly uploadsPerIpHour: number;
+    readonly activeUploadsPerIp: number;
+  };
+  readonly blobFallbackWarnBytes: number;
 }
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -16,23 +50,150 @@ export class ConfigError extends Error {
 
 const projectRoot = resolve(import.meta.dirname, '..');
 
+const DEFAULTS = {
+  DD_HOST: '127.0.0.1',
+  DD_PORT: '8080',
+  DD_DATA_DIR: 'data',
+  DD_WEB_DIR: 'web/dist',
+  DD_LOG_LEVEL: 'info',
+  DD_TRUSTED_PROXIES: '127.0.0.1/32, ::1/128, 172.16.0.0/12',
+  DD_KDF_ITERATIONS: '600000',
+  DD_POW_DIFFICULTY: '20',
+  DD_TICKET_TTL: '6h',
+  DD_BURN_GRACE: '5m',
+  DD_PARTIAL_IDLE: '1h',
+  DD_MAX_FILE_BYTES: '1GiB',
+  DD_MAX_DROP_BYTES: '2GiB',
+  DD_MAX_DROP_FILES: '50',
+  DD_KEY_DAILY_BYTES: '5GiB',
+  DD_KEY_LIVE_BYTES: '5GiB',
+  DD_MAX_TOTAL_BYTES: '20GiB',
+  DD_MIN_FREE_BYTES: '5GiB',
+  DD_MIN_FREE_PERCENT: '10',
+  DD_TTL_CHOICES: '1h,1d,3d,7d',
+  DD_DEFAULT_TTL: '1d',
+  DD_MAX_TTL: '7d',
+  DD_SESSIONS_PER_IP_HOUR: '30',
+  DD_UPLOADS_PER_IP_HOUR: '200',
+  DD_ACTIVE_UPLOADS_PER_IP: '4',
+  DD_BLOB_FALLBACK_WARN_BYTES: '256MiB',
+} as const;
+
+type Key = keyof typeof DEFAULTS;
+const KNOWN_KEYS: ReadonlySet<string> = new Set(Object.keys(DEFAULTS));
+const LOG_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error'];
+
 export function loadConfig(env: Env = process.env): Config {
-  return {
-    host: env.DD_HOST ?? '127.0.0.1',
-    port: parsePort(env.DD_PORT ?? '8080'),
-    dataDir: resolve(projectRoot, env.DD_DATA_DIR ?? 'data'),
-    webDir: resolve(projectRoot, env.DD_WEB_DIR ?? 'web/dist'),
+  const unknown = Object.keys(env).filter((k) => k.startsWith('DD_') && !KNOWN_KEYS.has(k));
+  if (unknown.length > 0) {
+    throw new ConfigError(`unknown setting(s): ${unknown.sort().join(', ')} (typo?)`);
+  }
+
+  const raw = (key: Key): string => env[key] ?? DEFAULTS[key];
+  const field = <T>(key: Key, parse: (text: string) => T): T => {
+    try {
+      return parse(raw(key));
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new ConfigError(`${key}: ${reason}`);
+    }
   };
+  const int = (min: number, max: number) => (text: string) => {
+    if (!/^\d+$/.test(text.trim())) throw new RangeError(`must be an integer, got "${text}"`);
+    const n = Number(text);
+    if (n < min || n > max) throw new RangeError(`must be between ${min} and ${max}, got ${n}`);
+    return n;
+  };
+  const bytes = (min: number) => (text: string) => {
+    const n = parseBytes(text);
+    if (n < min) throw new RangeError(`must be at least ${min} bytes`);
+    return n;
+  };
+  const duration = (minMs: number) => (text: string) => {
+    const ms = parseDuration(text);
+    if (ms < minMs) throw new RangeError(`must be at least ${minMs} ms`);
+    return ms;
+  };
+  const seconds = (text: string) => {
+    const ms = parseDuration(text);
+    if (ms < 60_000 || ms % 1000 !== 0) throw new RangeError(`must be whole seconds, at least 1m`);
+    return ms / 1000;
+  };
+
+  const config: Config = {
+    host: raw('DD_HOST'),
+    port: field('DD_PORT', parsePort),
+    dataDir: resolve(projectRoot, raw('DD_DATA_DIR')),
+    webDir: resolve(projectRoot, raw('DD_WEB_DIR')),
+    logLevel: field('DD_LOG_LEVEL', (t) => {
+      if (!(LOG_LEVELS as readonly string[]).includes(t)) {
+        throw new RangeError(`must be one of ${LOG_LEVELS.join(', ')}`);
+      }
+      return t as LogLevel;
+    }),
+    trustedProxies: field('DD_TRUSTED_PROXIES', parseCidrList),
+    kdfIterations: field('DD_KDF_ITERATIONS', int(MIN_KDF_ITERATIONS, MAX_KDF_ITERATIONS)),
+    powDifficulty: field('DD_POW_DIFFICULTY', int(0, 40)),
+    ticketTtlMs: field('DD_TICKET_TTL', duration(60_000)),
+    burnGraceMs: field('DD_BURN_GRACE', duration(0)),
+    partialIdleMs: field('DD_PARTIAL_IDLE', duration(60_000)),
+    limits: {
+      maxFileBytes: field('DD_MAX_FILE_BYTES', bytes(1)),
+      maxDropBytes: field('DD_MAX_DROP_BYTES', bytes(1)),
+      maxDropFiles: field('DD_MAX_DROP_FILES', int(1, 10_000)),
+      keyDailyBytes: field('DD_KEY_DAILY_BYTES', bytes(1)),
+      keyLiveBytes: field('DD_KEY_LIVE_BYTES', bytes(1)),
+      maxTotalBytes: field('DD_MAX_TOTAL_BYTES', bytes(1)),
+      minFreeBytes: field('DD_MIN_FREE_BYTES', bytes(0)),
+      minFreePercent: field('DD_MIN_FREE_PERCENT', int(0, 99)),
+    },
+    ttl: {
+      choicesSeconds: field('DD_TTL_CHOICES', (t) => t.split(',').map((c) => seconds(c))),
+      defaultSeconds: field('DD_DEFAULT_TTL', seconds),
+      maxSeconds: field('DD_MAX_TTL', seconds),
+    },
+    rates: {
+      sessionsPerIpHour: field('DD_SESSIONS_PER_IP_HOUR', int(1, 1_000_000)),
+      uploadsPerIpHour: field('DD_UPLOADS_PER_IP_HOUR', int(1, 1_000_000)),
+      activeUploadsPerIp: field('DD_ACTIVE_UPLOADS_PER_IP', int(1, 1000)),
+    },
+    blobFallbackWarnBytes: field('DD_BLOB_FALLBACK_WARN_BYTES', bytes(0)),
+  };
+  checkConsistency(config);
+  return config;
+}
+
+function checkConsistency(c: Config): void {
+  const { limits, ttl } = c;
+  const fail = (message: string): never => {
+    throw new ConfigError(message);
+  };
+  if (limits.maxFileBytes > limits.maxDropBytes) {
+    fail('DD_MAX_FILE_BYTES exceeds DD_MAX_DROP_BYTES');
+  }
+  if (limits.maxDropBytes > limits.maxTotalBytes) {
+    fail('DD_MAX_DROP_BYTES exceeds DD_MAX_TOTAL_BYTES');
+  }
+  if (limits.maxFileBytes > limits.keyDailyBytes || limits.maxFileBytes > limits.keyLiveBytes) {
+    fail(
+      'DD_MAX_FILE_BYTES exceeds a per-key quota, so a maximum-size file could never be uploaded',
+    );
+  }
+  if (new Set(ttl.choicesSeconds).size !== ttl.choicesSeconds.length) {
+    fail('DD_TTL_CHOICES contains duplicates');
+  }
+  if (ttl.choicesSeconds.some((s) => s > ttl.maxSeconds)) {
+    fail('DD_TTL_CHOICES contains a value above DD_MAX_TTL');
+  }
+  if (!ttl.choicesSeconds.includes(ttl.defaultSeconds)) {
+    fail('DD_DEFAULT_TTL must be one of DD_TTL_CHOICES');
+  }
 }
 
 /** Accepts 0 (ephemeral, used by tests) through 65535. */
 export function parsePort(raw: string): number {
-  if (!/^\d{1,5}$/.test(raw)) {
-    throw new ConfigError(`DD_PORT must be an integer between 0 and 65535, got "${raw}"`);
+  if (!/^\d{1,5}$/.test(raw) || Number(raw) > 65535) {
+    throw new RangeError(`must be an integer between 0 and 65535, got "${raw}"`);
   }
-  const port = Number(raw);
-  if (port > 65535) {
-    throw new ConfigError(`DD_PORT must be an integer between 0 and 65535, got "${raw}"`);
-  }
-  return port;
+  return Number(raw);
 }

@@ -9,7 +9,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 
 - [x] M0 — Conventions & scaffold (AGENTS.md, tooling, smoke tests)
 - [x] M1 — Shared contract & web crypto core
-- [ ] M2 — Server foundation: config, storage, index, PoW, sessions
+- [x] M2 — Server foundation: config, storage, index, PoW, sessions
 - [ ] M3 — Upload keys & CLI (hot reload, expiry, quotas, purge, stats)
 - [ ] M4 — Upload pipeline & quota enforcement
 - [ ] M5 — Download, claim/burn, delete, sweeper
@@ -120,17 +120,25 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 
 ```
 /data
-├─ instance.json          {formatVersion, kdfSalt, serverSecret, createdAt}       (0600, created on first start)
+├─ instance.json          {formatVersion, kdfSalt, kdfIterations, serverSecret, createdAt}  (0600, created on first start)
 ├─ keys.json              CLI-owned: [{id, label, sha256, createdAt, expiresAt?, quota:{dailyBytes?, liveBytes?}, revokedAt?, purge?}]
 ├─ key-usage.json         server-owned: {keyId: {totalBytes, hourly24h[], lastUsedDay}}  (flushed ≤ 60 s)
 └─ drops/<dropKey>/
-   ├─ <fileId>.json       {state, size, cipherSize, chunkCount, fileSalt, meta, burn, createdAt, expiresAt, claimedAt?, keyId}
+   ├─ <fileId>.json       {v:1, id, size, fileSalt, meta, burn, createdAt, expiresAt, claimedAt|null, keyId}  (published files only)
    ├─ <fileId>.bin        published ciphertext
    └─ <fileId>.part       upload in progress (chunks written at offset i × (4 MiB + 16))
 ```
 
 - Every JSON write goes to a temp file, then fsync, then rename. Each data file has a single writer: `keys.json` is written by the CLI and `key-usage.json` by the server. Purges requested via the CLI are carried out by the server on reload.
-- At startup the server scans `drops/` and rebuilds the index (bytes per drop, per key and globally). It deletes `.part` files (upload sessions are memory-only), orphaned `.bin` files without a record, and expired files.
+- A record exists only for a **published** file, so it has no state field. Ciphertext size and chunk count follow from `size` (`shared/layout.ts`). Publish order is `.part` → fsync → rename to `.bin` → atomic write of `.json`.
+- At startup the server scans `drops/` and rebuilds the index (bytes per drop, per key and globally). The scan doubles as crash recovery. It deletes:
+  - `.part` and temp files (upload sessions are memory-only);
+  - `.bin` files without a record, and records without a `.bin`;
+  - records that fail strict validation (including an `id` that doesn't match the file name);
+  - records whose `.bin` has the wrong size;
+  - expired files, burn files claimed longer ago than the grace period, and drop folders left empty.
+
+  Entries it doesn't recognise are counted and left alone. `instance.json` stores `kdfIterations`, because changing `DD_KDF_ITERATIONS` later must not change existing drops' keys: the server keeps the stored value and logs a warning.
 - **Sweeper**, every 60 s: deletes expired files, burn files claimed more than 5 min ago, partial uploads idle for over 1 h, files of keys revoked with `--purge`, and empty drop folders. It also flushes `key-usage.json`.
 
 ---
@@ -146,14 +154,17 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 | `DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`           | 5 GiB / 10                           | Refuse new uploads below max(of both). Re-checked every 64 MiB written; an upload that crosses the floor is aborted |
 | `DD_TTL_CHOICES` / `DD_DEFAULT_TTL` / `DD_MAX_TTL`    | 1h,1d,3d,7d / 1d / 7d                | Expiry presets                                                                                                      |
 | `DD_BURN_GRACE` / `DD_PARTIAL_IDLE`                   | 5m / 1h                              |                                                                                                                     |
-| `DD_SESSIONS_PER_IP_HOUR`                             | 30                                   | Opening drops (the password-guessing surface)                                                                       |
+| `DD_SESSIONS_PER_IP_HOUR`                             | 30                                   | Opening drops (the password-guessing surface). PoW challenges get 4× this budget. IPv6 clients share one per /64    |
 | `DD_UPLOADS_PER_IP_HOUR` / `DD_ACTIVE_UPLOADS_PER_IP` | 200 / 4                              | File inits / concurrent uploads                                                                                     |
 | `DD_POW_DIFFICULTY`                                   | 20 bits                              | About 1 s on a mid-range phone; tuned in M8                                                                         |
 | `DD_TICKET_TTL`                                       | 6h                                   |                                                                                                                     |
 | `DD_KDF_ITERATIONS`                                   | 600000                               | Fixed per instance once data exists                                                                                 |
 | `DD_TRUSTED_PROXIES`                                  | 127.0.0.1/32, ::1/128, 172.16.0.0/12 | `X-Real-IP` is honoured only from these                                                                             |
 | `DD_HOST` / `DD_PORT` / `DD_DATA_DIR`                 | 127.0.0.1 / 8080 / ./data            | (Docker: 0.0.0.0, published on host 127.0.0.1 only)                                                                 |
+| `DD_WEB_DIR` / `DD_LOG_LEVEL`                         | ./web/dist / info                    | Static UI files / `debug`, `info`, `warn`, `error`                                                                  |
 | `DD_BLOB_FALLBACK_WARN_BYTES`                         | 256 MiB                              | Client warns before an in-memory download                                                                           |
+
+Sizes take `KB`/`MB`/`GB`/`TB` (decimal) or `KiB`/`MiB`/`GiB`/`TiB`; a bare number means bytes. Durations need a unit: `ms`, `s`, `m`, `h` or `d`. Startup fails on an unknown `DD_*` variable (a likely typo), on any unparsable value, and on contradictions: file > drop > total, file > per-key quota, a duplicate TTL or one above `DD_MAX_TTL`, or a default TTL that isn't among the choices.
 
 Space is **reserved when an upload starts**: the declared size counts against the drop, key and global quotas until the upload completes or is released. Quota checks are synchronous on Node's single thread, so two concurrent uploads can't overshoot.
 
@@ -165,13 +176,13 @@ Space is **reserved when an upload starts**: the declared size counts against th
 dead-drop/
 ├─ AGENTS.md · README.md · implementation_plan.md
 ├─ package.json · tsconfig.json (+ tsconfig.web.json) · biome.json · playwright.config.ts
-├─ shared/                 contract.ts (types, routes, error codes, format constants), units.ts
+├─ shared/                 contract.ts (types, routes, error codes, format constants), encoding.ts, layout.ts
 ├─ server/
 │  ├─ cli.ts               entry: `dead-drop serve | keys add|list|revoke`
 │  ├─ config.ts            env parsing + validation
 │  ├─ domain/              business logic, no HTTP: store, index, quotas, keys, pow, tickets, uploads, sweeper
 │  ├─ http/                router, handlers, middleware (rate limit, headers, errors, static files)
-│  └─ lib/                 atomic fs, statfs, clock (injectable), logger, ip/cidr
+│  └─ lib/                 atomic fs, statfs, clock (injectable), logger, ip/cidr, units (size/duration parsing)
 ├─ web/
 │  ├─ index.html · styles.css
 │  ├─ src/core/            business logic, no DOM: crypto, password, sha256, pow, api client, upload, download, session

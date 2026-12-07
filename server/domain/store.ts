@@ -1,0 +1,276 @@
+/**
+ * File store: the filesystem is the source of truth, mirrored by an in-memory index that is
+ * rebuilt at startup. The rebuild doubles as crash recovery (implementation_plan.md §5).
+ *
+ * Publish order (M4): fsync .part → rename to .bin → atomically write .json. So:
+ *  - .part or temp files at startup are abandoned uploads or writes → deleted;
+ *  - .bin without .json crashed before the client got a success → deleted;
+ *  - .json without .bin, unparsable, or with a .bin of the wrong size is corrupt → deleted.
+ */
+import { mkdir, readdir, rmdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { DropUsage, FileInfo } from '../../shared/contract.ts';
+import { cipherSize } from '../../shared/layout.ts';
+import { readJsonFile, removeFile, TEMP_MARKER } from '../lib/atomic-fs.ts';
+import type { Clock } from '../lib/clock.ts';
+import type { Logger } from '../lib/logger.ts';
+import { DROPS_DIR } from './instance.ts';
+import { type FileRecord, parseFileRecord, toFileInfo } from './records.ts';
+import { DROP_KEY_PATTERN } from './secrets.ts';
+
+export type RemovalReason =
+  | 'partial'
+  | 'temp'
+  | 'orphanBin'
+  | 'orphanRecord'
+  | 'corrupt'
+  | 'sizeMismatch'
+  | 'expired'
+  | 'burned'
+  | 'emptyDrop';
+
+export interface RebuildReport {
+  readonly drops: number;
+  readonly files: number;
+  readonly bytes: number;
+  readonly removed: Readonly<Record<RemovalReason, number>>;
+  /** Entries we don't recognise; left untouched. */
+  readonly ignored: number;
+}
+
+export interface Totals {
+  readonly files: number;
+  /** Plaintext bytes (user-facing quotas). */
+  readonly bytes: number;
+  /** Ciphertext bytes (actual disk usage). */
+  readonly cipherBytes: number;
+}
+
+interface Usage {
+  files: number;
+  bytes: number;
+}
+
+export interface StoreOptions {
+  readonly clock: Clock;
+  readonly logger: Logger;
+  readonly burnGraceMs: number;
+}
+
+export interface FilePaths {
+  readonly record: string;
+  readonly bin: string;
+  readonly part: string;
+}
+
+const FILE_NAME = /^([A-Za-z0-9_-]{22})\.(json|bin|part)$/;
+
+export class Store {
+  readonly dropsDir: string;
+  private readonly options: StoreOptions;
+  private readonly drops = new Map<string, Map<string, FileRecord>>();
+  private readonly dropUsage = new Map<string, Usage>();
+  private readonly keyUsage = new Map<string, Usage>();
+  private total: Usage & { cipherBytes: number } = { files: 0, bytes: 0, cipherBytes: 0 };
+
+  private constructor(dataDir: string, options: StoreOptions) {
+    this.dropsDir = join(dataDir, DROPS_DIR);
+    this.options = options;
+  }
+
+  static async open(
+    dataDir: string,
+    options: StoreOptions,
+  ): Promise<{ store: Store; report: RebuildReport }> {
+    const store = new Store(dataDir, options);
+    const report = await store.rebuild();
+    return { store, report };
+  }
+
+  paths(dropKey: string, fileId: string): FilePaths {
+    const dir = join(this.dropsDir, dropKey);
+    return {
+      record: join(dir, `${fileId}.json`),
+      bin: join(dir, `${fileId}.bin`),
+      part: join(dir, `${fileId}.part`),
+    };
+  }
+
+  /** Visible files of a drop (expired ones are hidden even before the sweeper removes them). */
+  listFiles(dropKey: string): FileInfo[] {
+    const now = this.options.clock.now();
+    const files = [...(this.drops.get(dropKey)?.values() ?? [])].filter((r) => r.expiresAt > now);
+    files.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+    return files.map(toFileInfo);
+  }
+
+  usage(dropKey: string): DropUsage {
+    const files = this.listFiles(dropKey);
+    return { files: files.length, bytes: files.reduce((sum, f) => sum + f.size, 0) };
+  }
+
+  /** Indexed usage of a drop including not-yet-swept expired files (quota accounting). */
+  dropQuotaUsage(dropKey: string): Readonly<Usage> {
+    return this.dropUsage.get(dropKey) ?? { files: 0, bytes: 0 };
+  }
+
+  keyQuotaUsage(keyId: string): Readonly<Usage> {
+    return this.keyUsage.get(keyId) ?? { files: 0, bytes: 0 };
+  }
+
+  totals(): Totals {
+    return { ...this.total };
+  }
+
+  getRecord(dropKey: string, fileId: string): FileRecord | undefined {
+    return this.drops.get(dropKey)?.get(fileId);
+  }
+
+  /** Index bookkeeping only; callers own the files on disk. */
+  addRecord(dropKey: string, record: FileRecord): void {
+    let files = this.drops.get(dropKey);
+    if (!files) {
+      files = new Map();
+      this.drops.set(dropKey, files);
+    }
+    if (files.has(record.id)) throw new Error('duplicate file id');
+    files.set(record.id, record);
+    this.adjust(dropKey, record, +1);
+  }
+
+  removeRecord(dropKey: string, fileId: string): FileRecord | undefined {
+    const files = this.drops.get(dropKey);
+    const record = files?.get(fileId);
+    if (!files || !record) return undefined;
+    files.delete(fileId);
+    if (files.size === 0) this.drops.delete(dropKey);
+    this.adjust(dropKey, record, -1);
+    return record;
+  }
+
+  private adjust(dropKey: string, record: FileRecord, sign: 1 | -1): void {
+    const bump = (map: Map<string, Usage>, key: string): void => {
+      const usage = map.get(key) ?? { files: 0, bytes: 0 };
+      usage.files += sign;
+      usage.bytes += sign * record.size;
+      if (usage.files === 0) map.delete(key);
+      else map.set(key, usage);
+    };
+    bump(this.dropUsage, dropKey);
+    bump(this.keyUsage, record.keyId);
+    this.total.files += sign;
+    this.total.bytes += sign * record.size;
+    this.total.cipherBytes += sign * cipherSize(record.size);
+  }
+
+  private async rebuild(): Promise<RebuildReport> {
+    const { clock, logger, burnGraceMs } = this.options;
+    const now = clock.now();
+    const removed: Record<RemovalReason, number> = {
+      partial: 0,
+      temp: 0,
+      orphanBin: 0,
+      orphanRecord: 0,
+      corrupt: 0,
+      sizeMismatch: 0,
+      expired: 0,
+      burned: 0,
+      emptyDrop: 0,
+    };
+    let ignored = 0;
+
+    await mkdir(this.dropsDir, { recursive: true, mode: 0o700 });
+    for (const entry of await readdir(this.dropsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !DROP_KEY_PATTERN.test(entry.name)) {
+        ignored++;
+        continue;
+      }
+      const dropKey = entry.name;
+      const dir = join(this.dropsDir, dropKey);
+      const records = new Set<string>();
+      const bins = new Set<string>();
+
+      for (const name of await readdir(dir)) {
+        const path = join(dir, name);
+        if (name.includes(TEMP_MARKER)) {
+          await removeFile(path);
+          removed.temp++;
+          continue;
+        }
+        const match = FILE_NAME.exec(name);
+        if (!match) {
+          ignored++;
+          continue;
+        }
+        const [, id = '', ext] = match;
+        if (ext === 'part') {
+          await removeFile(path);
+          removed.partial++;
+        } else if (ext === 'json') {
+          records.add(id);
+        } else {
+          bins.add(id);
+        }
+      }
+
+      for (const id of records) {
+        const { record: recordPath, bin: binPath } = this.paths(dropKey, id);
+        const drop = async (reason: RemovalReason): Promise<void> => {
+          await removeFile(recordPath);
+          await removeFile(binPath);
+          removed[reason]++;
+        };
+        let record: FileRecord | null = null;
+        try {
+          record = parseFileRecord(await readJsonFile(recordPath), id);
+        } catch {
+          record = null;
+        }
+        bins.delete(id);
+        if (record === null) {
+          await drop('corrupt');
+          continue;
+        }
+        let binSize: number;
+        try {
+          binSize = (await stat(binPath)).size;
+        } catch {
+          await removeFile(recordPath);
+          removed.orphanRecord++;
+          continue;
+        }
+        if (binSize !== cipherSize(record.size)) await drop('sizeMismatch');
+        else if (record.expiresAt <= now) await drop('expired');
+        else if (record.claimedAt !== null && record.claimedAt + burnGraceMs <= now)
+          await drop('burned');
+        else this.addRecord(dropKey, record);
+      }
+
+      for (const id of bins) {
+        await removeFile(this.paths(dropKey, id).bin);
+        removed.orphanBin++;
+      }
+
+      if ((await readdir(dir)).length === 0) {
+        await rmdir(dir);
+        removed.emptyDrop++;
+      }
+    }
+
+    const report: RebuildReport = {
+      drops: this.drops.size,
+      files: this.total.files,
+      bytes: this.total.bytes,
+      removed,
+      ignored,
+    };
+    logger.info('store.rebuilt', {
+      drops: report.drops,
+      files: report.files,
+      bytes: report.bytes,
+      ignored,
+      ...removed,
+    });
+    return report;
+  }
+}
