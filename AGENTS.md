@@ -105,6 +105,15 @@ deploy/            nginx / systemd / compose examples (M8)
   codes to text in `strings.ts`; it never shows raw server messages for known codes.
 - The server is the only writer of data files, except `keys.json`, which only the CLI writes. Writes are
   atomic: temp file, fsync, rename.
+- **Crypto format v1 is frozen.** Constants in the "Crypto format v1" block of `shared/contract.ts`, the
+  layout in `shared/layout.ts` and the derivations in `web/src/core/crypto.ts` are pinned by golden vectors
+  computed independently with node:crypto (`test/unit/web/crypto.test.ts`). Changing them strands every
+  existing drop. That would need a new `FORMAT_VERSION` and a migration plan.
+- Decode base64url **only** with `base64urlDecode` from `shared/encoding.ts`, which is strict. Never use
+  `Buffer.from(x, 'base64url')`: it silently skips invalid characters, so different strings can map to the
+  same bytes.
+- Passwords reach key derivation only as `CanonicalPassword` (from `checkPassword`). The type is branded,
+  so a raw string doesn't compile.
 
 ## Testing conventions
 
@@ -126,3 +135,9 @@ deploy/            nginx / systemd / compose examples (M8)
 - Node type stripping doesn't run on files inside `node_modules`, and it requires erasable syntax (see above).
 - `fetch()` normalises `/../` in URLs before sending, so use `rawRequest()` to test traversal.
 - Biome also formats Markdown, including realigning table columns. Run `npm run format` after editing docs.
+- Under `@types/node` without the DOM lib, `CryptoKey` and `SubtleCrypto` are values, not types. In core, use
+  the `WebCryptoKey` alias from `web/src/core/crypto.ts`, which resolves under both libs.
+- WebCrypto `BufferSource` parameters need `Uint8Array<ArrayBuffer>`, which is the `Bytes` type in
+  `shared/encoding.ts`. Wrap Node `Buffer`s with `new Uint8Array(buf)` before passing them in.
+- Before trusting a new security test, mutate the code it guards (flip a flag, drop an AAD field) and check
+  that the test fails.

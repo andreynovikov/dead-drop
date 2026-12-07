@@ -8,7 +8,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 ## Progress
 
 - [x] M0 — Conventions & scaffold (AGENTS.md, tooling, smoke tests)
-- [ ] M1 — Shared contract & web crypto core
+- [x] M1 — Shared contract & web crypto core
 - [ ] M2 — Server foundation: config, storage, index, PoW, sessions
 - [ ] M3 — Upload keys & CLI (hot reload, expiry, quotas, purge, stats)
 - [ ] M4 — Upload pipeline & quota enforcement
@@ -85,28 +85,32 @@ meta      = AES-GCM(metaKey, iv = random 12 B, aad = "dd1-meta" ‖ fileSalt,
 
 The server stores `dropKey = HMAC-SHA256(instance.serverSecret, lookupId)` as the folder name, so leaked folder names can't be matched to passwords without the secret.
 
+**Proof of work:** `seed = SHA-256(UTF-8(token))`, `digest = SHA-256(seed ‖ u64be(nonce))` with `0 ≤ nonce ≤ 2^53−1`. The solution is valid when the digest has at least `difficulty` leading zero bits. Since 40 bytes fit in one SHA-256 block, the client's pure-TS solver costs one compression per attempt.
+
+The format is frozen by golden vectors computed independently with node:crypto (`test/unit/web/crypto.test.ts`). The chunk size is part of format v1, not a server setting.
+
 ---
 
 ## 4. HTTP API v1 (types and error codes live in `shared/contract.ts`)
 
-| Method & path                               | Auth           | Purpose                                                                                       |
-| ------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------- |
-| `GET /api/v1/config`                        | —              | Version, KDF params + salt, chunk size, limits, TTL choices, PoW difficulty, `uploadsEnabled` |
-| `POST /api/v1/pow`                          | —              | Issue a stateless, HMAC-signed challenge (2 min, single use)                                  |
-| `POST /api/v1/session`                      | PoW in body    | `{lookupId, pow}` → `{ticket, expiresAt, files[], usage}`                                     |
-| `GET /api/v1/files`                         | ticket         | Refresh the listing: encrypted meta, sizes, expiry, burn flag, claimed state                  |
-| `POST /api/v1/keys/check`                   | `X-Upload-Key` | Validate a key before sending bytes → remaining quotas                                        |
-| `POST /api/v1/uploads`                      | ticket + key   | `{size, chunkCount, fileSalt, meta, ttl, burn}` → reserve quota → `{uploadId, fileId}`        |
-| `PUT /api/v1/uploads/{uploadId}/chunks/{i}` | ticket         | Raw ciphertext chunk; exact length is validated; idempotent re-PUT                            |
-| `POST /api/v1/uploads/{uploadId}/complete`  | ticket + key   | All chunks present → atomically publish the file                                              |
-| `DELETE /api/v1/uploads/{uploadId}`         | ticket         | Cancel and release the reservation                                                            |
-| `GET /api/v1/files/{fileId}/chunks/{i}`     | ticket         | Ciphertext chunk; `no-store`. Chunk 0 returns 410 once a burn file is claimed                 |
-| `POST /api/v1/files/{fileId}/claim`         | ticket         | The downloader confirms full decryption → burn files are deleted after a 5 min grace          |
-| `DELETE /api/v1/files/{fileId}`             | ticket + key   | Manual delete                                                                                 |
-| `DELETE /api/v1/files`                      | ticket + key   | Delete everything in the drop                                                                 |
-| `GET /healthz`                              | —              | Liveness                                                                                      |
+| Method & path                               | Auth           | Purpose                                                                                           |
+| ------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/config`                        | —              | Version, format version, KDF params + salt, limits, TTL choices, PoW difficulty, `uploadsEnabled` |
+| `POST /api/v1/pow`                          | —              | Issue a stateless, HMAC-signed challenge (2 min, single use)                                      |
+| `POST /api/v1/session`                      | PoW in body    | `{lookupId, pow}` → `{ticket, expiresAt, files[], usage}`                                         |
+| `GET /api/v1/files`                         | ticket         | Refresh the listing: encrypted meta, sizes, expiry, burn flag, claimed state                      |
+| `POST /api/v1/keys/check`                   | `X-Upload-Key` | Validate a key before sending bytes → remaining quotas                                            |
+| `POST /api/v1/uploads`                      | ticket + key   | `{size, chunkCount, fileSalt, meta, ttlSeconds, burn}` → reserve quota → `{uploadId, fileId}`     |
+| `PUT /api/v1/uploads/{uploadId}/chunks/{i}` | ticket         | Raw ciphertext chunk; exact length is validated; idempotent re-PUT                                |
+| `POST /api/v1/uploads/{uploadId}/complete`  | ticket + key   | All chunks present → atomically publish the file                                                  |
+| `DELETE /api/v1/uploads/{uploadId}`         | ticket         | Cancel and release the reservation                                                                |
+| `GET /api/v1/files/{fileId}/chunks/{i}`     | ticket         | Ciphertext chunk; `no-store`. Chunk 0 returns 410 once a burn file is claimed                     |
+| `POST /api/v1/files/{fileId}/claim`         | ticket         | The downloader confirms full decryption → burn files are deleted after a 5 min grace              |
+| `DELETE /api/v1/files/{fileId}`             | ticket + key   | Manual delete                                                                                     |
+| `DELETE /api/v1/files`                      | ticket + key   | Delete everything in the drop                                                                     |
+| `GET /healthz`                              | —              | Liveness                                                                                          |
 
-Errors use one envelope, `{ "error": { "code": "QUOTA_DROP_BYTES", "message": "…" } }`, with stable codes: `RATE_LIMITED` (+`Retry-After`), `POW_INVALID`, `TICKET_INVALID`, `UPLOADS_DISABLED`, `KEY_REQUIRED`, `KEY_INVALID`, `KEY_EXPIRED`, `QUOTA_FILE_SIZE`, `QUOTA_DROP_BYTES`, `QUOTA_DROP_FILES`, `QUOTA_KEY_DAILY`, `QUOTA_KEY_LIVE`, `QUOTA_GLOBAL`, `DISK_LOW`, `BAD_CHUNK`, `NOT_FOUND`, `GONE`, `TTL_INVALID`, `PAYLOAD_TOO_LARGE`.
+Errors use one envelope, `{ "error": { "code": "QUOTA_DROP_BYTES", "message": "…" } }`, with stable codes: `RATE_LIMITED` (+`Retry-After`), `POW_INVALID`, `TICKET_INVALID`, `UPLOADS_DISABLED`, `KEY_REQUIRED`, `KEY_INVALID`, `KEY_EXPIRED`, `QUOTA_FILE_SIZE`, `QUOTA_DROP_BYTES`, `QUOTA_DROP_FILES`, `QUOTA_KEY_DAILY`, `QUOTA_KEY_LIVE`, `QUOTA_GLOBAL`, `DISK_LOW`, `BAD_CHUNK`, `UPLOAD_INCOMPLETE`, `BAD_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `GONE`, `TTL_INVALID`, `PAYLOAD_TOO_LARGE`, `INTERNAL`. `shared/contract.ts` (`ERROR_STATUS`) maps each code to its HTTP status. All timestamps are epoch milliseconds.
 
 The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline script, `frame-ancestors 'none'`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin`, and `Cache-Control: no-store` on all `/api`. HSTS is set in nginx.
 
