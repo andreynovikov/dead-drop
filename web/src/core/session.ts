@@ -1,0 +1,116 @@
+/**
+ * An open drop: the keys derived from its password plus a session ticket. Opening runs the slow
+ * key derivation and the proof of work in parallel. When the ticket expires, `withTicket` quietly
+ * opens a new session (one new proof of work, no new key derivation) and retries once.
+ */
+import type {
+  DropUsage,
+  FileInfo,
+  FilesResponse,
+  PowSolution,
+  PublicConfig,
+  SessionResponse,
+} from '../../../shared/contract.ts';
+import { base64urlDecode } from '../../../shared/encoding.ts';
+import { type ApiClient, ApiClientError } from './api.ts';
+import { type DropKeys, deriveDropKeys } from './crypto.ts';
+import type { CanonicalPassword } from './password.ts';
+import { solvePow } from './pow.ts';
+
+/** Solves a challenge; the UI passes one that runs in a Web Worker. */
+export type PowSolver = (
+  token: string,
+  difficulty: number,
+  signal?: AbortSignal,
+) => Promise<number>;
+
+export const solvePowInline: PowSolver = (token, difficulty, signal) =>
+  solvePow(token, difficulty, signal ? { signal } : {});
+
+export interface OpenDropOptions {
+  readonly solvePow?: PowSolver;
+  readonly signal?: AbortSignal;
+}
+
+async function solveChallenge(
+  api: ApiClient,
+  solve: PowSolver,
+  signal: AbortSignal | undefined,
+): Promise<PowSolution> {
+  const { token, difficulty } = await api.pow(signal);
+  return { token, nonce: await solve(token, difficulty, signal) };
+}
+
+export class DropSession {
+  readonly api: ApiClient;
+  readonly keys: DropKeys;
+  private readonly solve: PowSolver;
+  private current: SessionResponse;
+  private renewing: Promise<void> | undefined;
+
+  private constructor(api: ApiClient, keys: DropKeys, response: SessionResponse, solve: PowSolver) {
+    this.api = api;
+    this.keys = keys;
+    this.current = response;
+    this.solve = solve;
+  }
+
+  static async open(
+    api: ApiClient,
+    config: PublicConfig,
+    password: CanonicalPassword,
+    options: OpenDropOptions = {},
+  ): Promise<DropSession> {
+    const solve = options.solvePow ?? solvePowInline;
+    const [keys, pow] = await Promise.all([
+      deriveDropKeys(password, {
+        iterations: config.kdf.iterations,
+        salt: base64urlDecode(config.kdf.salt),
+      }),
+      solveChallenge(api, solve, options.signal),
+    ]);
+    const response = await api.session({ lookupId: keys.lookupId, pow }, options.signal);
+    return new DropSession(api, keys, response, solve);
+  }
+
+  get ticket(): string {
+    return this.current.ticket;
+  }
+
+  get files(): readonly FileInfo[] {
+    return this.current.files;
+  }
+
+  get usage(): DropUsage {
+    return this.current.usage;
+  }
+
+  /** Opens a fresh session for the same drop. Concurrent callers share one renewal. */
+  renew(signal?: AbortSignal): Promise<void> {
+    this.renewing ??= (async () => {
+      const pow = await solveChallenge(this.api, this.solve, signal);
+      this.current = await this.api.session({ lookupId: this.keys.lookupId, pow }, signal);
+    })().finally(() => {
+      this.renewing = undefined;
+    });
+    return this.renewing;
+  }
+
+  /** Runs `call` with the ticket; on TICKET_INVALID renews once (unless already done) and retries. */
+  async withTicket<T>(call: (ticket: string) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const used = this.ticket;
+    try {
+      return await call(used);
+    } catch (err) {
+      if (!(err instanceof ApiClientError) || err.code !== 'TICKET_INVALID') throw err;
+      if (this.ticket === used) await this.renew(signal);
+      return call(this.ticket);
+    }
+  }
+
+  async refresh(signal?: AbortSignal): Promise<FilesResponse> {
+    const response = await this.withTicket((ticket) => this.api.files(ticket, signal), signal);
+    this.current = { ...this.current, files: response.files, usage: response.usage };
+    return response;
+  }
+}

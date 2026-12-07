@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Env, loadConfig } from '../../server/config.ts';
 import { createServices, type Services } from '../../server/domain/services.ts';
+import type { StatDisk } from '../../server/domain/uploads.ts';
 import { type RunningServer, startServer } from '../../server/http/server.ts';
 import type { Clock } from '../../server/lib/clock.ts';
 import { createLogger, type Logger } from '../../server/lib/logger.ts';
@@ -15,6 +16,8 @@ export interface TestServer extends RunningServer {
   readonly logs: Record<string, unknown>[];
   /** All log output as one string, for "never logs X" assertions. */
   logText(): string;
+  /** Stops the server but keeps the data dir (to restart on it with `dataDir`). */
+  stop(): Promise<void>;
 }
 
 export interface TestServerOptions {
@@ -25,10 +28,19 @@ export interface TestServerOptions {
   readonly setup?: (dataDir: string) => Promise<void>;
   /** keys.json poll interval; fast by default so tests don't wait on hot reload. */
   readonly keysPollMs?: number;
+  /** Free-space source; defaults to plenty of space so tests don't depend on the real disk. */
+  readonly statDisk?: StatDisk;
+  readonly diskRecheckBytes?: number;
+  /** Start on an existing data dir (a restart) instead of a fresh one. */
+  readonly dataDir?: string;
 }
+
+/** 1 TiB free out of 2: never the limiting factor unless a test says so. */
+export const plentyOfDisk: StatDisk = async () => ({ free: 2 ** 40, total: 2 ** 41 });
 
 /** Real server on an ephemeral port with a throwaway data dir and fast test defaults. */
 export async function startTestServer(options: TestServerOptions = {}): Promise<TestServer> {
+  if (options.dataDir) return launch(options.dataDir, options);
   const dataDir = await mkdtemp(join(tmpdir(), 'dead-drop-test-'));
   try {
     return await launch(dataDir, options);
@@ -58,6 +70,8 @@ async function launch(dataDir: string, options: TestServerOptions): Promise<Test
     clock: options.clock ?? { now: () => Date.now() },
     version: '0.0.0-test',
     keysPollMs: options.keysPollMs ?? 50,
+    statDisk: options.statDisk ?? plentyOfDisk,
+    diskRecheckBytes: options.diskRecheckBytes,
   });
   let running: RunningServer;
   try {
@@ -72,6 +86,10 @@ async function launch(dataDir: string, options: TestServerOptions): Promise<Test
     services,
     logs,
     logText: () => logs.map((l) => JSON.stringify(l)).join('\n'),
+    stop: async () => {
+      await running.close();
+      await services.close();
+    },
     close: async () => {
       await running.close();
       await services.close();
@@ -92,7 +110,7 @@ export function rawRequest(
   method: string,
   path: string,
   headers: Record<string, string> = {},
-  body?: string,
+  body?: string | Uint8Array,
 ): Promise<RawResponse> {
   const { hostname, port } = new URL(baseUrl);
   return new Promise((resolve, reject) => {

@@ -4,8 +4,11 @@
  */
 import type { IncomingMessage } from 'node:http';
 import {
+  type CompleteUploadResponse,
+  type CreateUploadResponse,
   type FilesResponse,
   FORMAT_VERSION,
+  ID_PATTERN,
   KDF_NAME,
   type KeyCheckResponse,
   LOOKUP_ID_PATTERN,
@@ -15,20 +18,26 @@ import {
   UPLOAD_KEY_HEADER,
 } from '../../shared/contract.ts';
 import { base64urlDecode } from '../../shared/encoding.ts';
+import { chunkCount } from '../../shared/layout.ts';
 import { ApiError } from '../domain/errors.ts';
 import type { RateLimiter } from '../domain/rate-limit.ts';
+import { isValidFileSalt, isValidMeta } from '../domain/records.ts';
 import type { Services } from '../domain/services.ts';
 import { rateLimitKey } from '../lib/ip.ts';
 import { readJsonBody } from './body.ts';
-import { sendJson } from './respond.ts';
+import { sendJson, sendNoContent } from './respond.ts';
 import { Router } from './router.ts';
-import { asObject, intField, objectField, stringField } from './validate.ts';
+import { asObject, boolField, intField, objectField, stringField } from './validate.ts';
 
 const SMALL_BODY_BYTES = 4096;
+/** Upload init: mostly the encrypted metadata (≤ META_MAX_ENCODED_LENGTH). */
+const UPLOAD_INIT_BODY_BYTES = 8192;
+const MIN_TTL_SECONDS = 60;
 const MAX_POW_TOKEN_LENGTH = 512;
 
 export function createApiRouter(services: Services): Router {
-  const { config, instance, logger, store, keys, keyUsage, pow, tickets, limiters } = services;
+  const { config, instance, logger, store, keys, keyUsage, uploads, pow, tickets, limiters } =
+    services;
 
   const enforce = (limiter: RateLimiter, ip: string, bucket: string): void => {
     const result = limiter.take(rateLimitKey(ip));
@@ -47,6 +56,13 @@ export function createApiRouter(services: Services): Router {
     if (!match?.[1])
       throw new ApiError('TICKET_INVALID', 'Missing session ticket; open the drop first');
     return tickets.verify(match[1]);
+  };
+
+  /** Upload IDs are random; anything else can't be one, so it's simply unknown. */
+  const uploadIdParam = (params: Readonly<Record<string, string>>): string => {
+    const id = params.uploadId ?? '';
+    if (!ID_PATTERN.test(id)) throw new ApiError('NOT_FOUND', 'Unknown or finished upload');
+    return id;
   };
 
   const publicConfig: Omit<PublicConfig, 'uploadsEnabled'> = {
@@ -110,6 +126,77 @@ export function createApiRouter(services: Services): Router {
         expiresAt: key.expiresAt ?? null,
       };
       sendJson(res, 200, response);
+    })
+
+    .add('POST', ROUTES.uploads, async ({ req, res, ip }) => {
+      const client = rateLimitKey(ip);
+      enforce(limiters.uploads, ip, 'uploads');
+      const dropKey = requireDrop(req);
+      const key = keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
+      const body = asObject(await readJsonBody(req, UPLOAD_INIT_BODY_BYTES));
+      const size = intField(body, 'size', 0, Number.MAX_SAFE_INTEGER);
+      if (intField(body, 'chunkCount', 1, Number.MAX_SAFE_INTEGER) !== chunkCount(size)) {
+        throw new ApiError('BAD_REQUEST', '"chunkCount" does not match "size"');
+      }
+      const fileSalt = body.fileSalt;
+      if (!isValidFileSalt(fileSalt)) throw new ApiError('BAD_REQUEST', '"fileSalt" is invalid');
+      const meta = body.meta;
+      if (!isValidMeta(meta)) throw new ApiError('BAD_REQUEST', '"meta" is invalid');
+      const ttlSeconds = body.ttlSeconds;
+      if (
+        typeof ttlSeconds !== 'number' ||
+        !Number.isInteger(ttlSeconds) ||
+        ttlSeconds < MIN_TTL_SECONDS ||
+        ttlSeconds > config.ttl.maxSeconds
+      ) {
+        throw new ApiError(
+          'TTL_INVALID',
+          `"ttlSeconds" must be a whole number from ${MIN_TTL_SECONDS} to ${config.ttl.maxSeconds}`,
+        );
+      }
+      const burn = boolField(body, 'burn');
+      const created: CreateUploadResponse = await uploads.begin({
+        dropKey,
+        keyId: key.id,
+        client,
+        size,
+        fileSalt,
+        meta,
+        ttlSeconds,
+        burn,
+      });
+      sendJson(res, 200, created);
+    })
+
+    .add('PUT', ROUTES.uploadChunk(':uploadId', ':index'), async ({ req, res, params }) => {
+      const dropKey = requireDrop(req);
+      const uploadId = uploadIdParam(params);
+      const indexText = params.index ?? '';
+      if (!/^\d{1,9}$/.test(indexText)) throw new ApiError('BAD_CHUNK', 'Invalid chunk index');
+      const lengthText = req.headers['content-length'] ?? '';
+      if (!/^\d{1,10}$/.test(lengthText)) {
+        throw new ApiError('BAD_CHUNK', 'Chunks need a Content-Length header');
+      }
+      await uploads.writeChunk(dropKey, uploadId, Number(indexText), Number(lengthText), req);
+      sendNoContent(res);
+    })
+
+    .add('POST', ROUTES.uploadComplete(':uploadId'), async ({ req, res, params }) => {
+      const dropKey = requireDrop(req);
+      const header = req.headers[UPLOAD_KEY_HEADER];
+      const file = await uploads.complete(
+        dropKey,
+        uploadIdParam(params),
+        typeof header === 'string' ? header : undefined,
+      );
+      const response: CompleteUploadResponse = { file };
+      sendJson(res, 200, response);
+    })
+
+    .add('DELETE', ROUTES.upload(':uploadId'), async ({ req, res, params }) => {
+      const dropKey = requireDrop(req);
+      await uploads.cancel(dropKey, uploadIdParam(params));
+      sendNoContent(res);
     })
 
     .add('GET', ROUTES.files, ({ req, res }) => {

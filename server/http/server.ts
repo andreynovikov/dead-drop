@@ -12,9 +12,10 @@ export interface RunningServer {
 
 export async function startServer(services: Services): Promise<RunningServer> {
   const server = createServer(createRequestHandler(services));
-  // Slow-loris protection; large uploads arrive as many small chunk requests.
+  // Slow-loris protection for headers. Bodies are at most one 4 MiB chunk, which takes ~130 s at
+  // 256 kbit/s, so a whole request may take up to 5 minutes.
   server.headersTimeout = 20_000;
-  server.requestTimeout = 120_000;
+  server.requestTimeout = 300_000;
 
   const { host, port } = services.config;
   await new Promise<void>((resolve, reject) => {

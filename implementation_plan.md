@@ -11,7 +11,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M1 — Shared contract & web crypto core
 - [x] M2 — Server foundation: config, storage, index, PoW, sessions
 - [x] M3 — Upload keys & CLI (hot reload, expiry, quotas, purge, stats)
-- [ ] M4 — Upload pipeline & quota enforcement
+- [x] M4 — Upload pipeline & quota enforcement
 - [ ] M5 — Download, claim/burn, delete, sweeper
 - [ ] M6 — UI: unlock view & upload
 - [ ] M7 — UI: download (SW streaming + Blob fallback), delete, download all
@@ -59,6 +59,9 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - **Key errors:** with no usable key, every check gets `UPLOADS_DISABLED`. Otherwise a missing key gets `KEY_REQUIRED`, an unknown or revoked key gets `KEY_INVALID` (they are indistinguishable), and an expired key gets `KEY_EXPIRED`.
 - **keys.json hot reload:** the server watches the data directory rather than the file, because the CLI renames a temp file over `keys.json` and a watch on the file reports that unreliably. It reloads 100 ms after the last event, so an editor's multi-step save is read once. It also polls every 2 s regardless, because watchers miss changes on Docker Desktop bind mounts and network filesystems (and fail when inotify watches run out), and a revoke must never depend on an event arriving.
 - **CLI runs take a lock** (`keys.json.lock`, holding the PID; a dead process's lock is taken over), so two concurrent runs can't lose a revoke.
+- **Quota accounting:** every quota counts the declared **plaintext** size, including `DD_MAX_TOTAL_BYTES`; the ciphertext overhead (16 B per 4 MiB) is left to the disk floor. The daily key quota counts completed uploads plus uploads in progress, so a cancelled upload costs nothing. The disk floor counts the ciphertext that uploads in progress have yet to write.
+- **Upload rules:** `ttlSeconds` may be any whole number from 60 to `DD_MAX_TTL` (the presets are the UI's choice), and expiry runs from completion. A chunk PUT must declare a `Content-Length` equal to the chunk's exact ciphertext length. Each chunk PUT and the completion re-check the upload key, so a key revoked or expired mid-upload aborts the upload and frees its space. Completion needs the key that started the upload. An upload accepts at most 4 writes per chunk in total (first try + 3 retries) and is cancelled after that. Upload sessions live in memory only. A request may take up to 5 min (a 4 MiB chunk at 256 kbit/s).
+- **Upload client:** retries network failures and 5xx responses except 507 (a full disk won't empty in seconds), waiting 0.5 s, 1 s, 2 s (±25 % jitter). A failed or cancelled upload is released with a best-effort `DELETE`. On `TICKET_INVALID` it opens a new session once (concurrent requests share the renewal) and retries.
 - **Git:** `git init` in M0, one commit per milestone, no remote unless you add one.
 
 ---
@@ -105,8 +108,8 @@ The format is frozen by golden vectors computed independently with node:crypto (
 | `GET /api/v1/files`                         | ticket         | Refresh the listing: encrypted meta, sizes, expiry, burn flag, claimed state                      |
 | `POST /api/v1/keys/check`                   | `X-Upload-Key` | Validate a key before sending bytes → `{ok, remainingDailyBytes, remainingLiveBytes, expiresAt}`  |
 | `POST /api/v1/uploads`                      | ticket + key   | `{size, chunkCount, fileSalt, meta, ttlSeconds, burn}` → reserve quota → `{uploadId, fileId}`     |
-| `PUT /api/v1/uploads/{uploadId}/chunks/{i}` | ticket         | Raw ciphertext chunk; exact length is validated; idempotent re-PUT                                |
-| `POST /api/v1/uploads/{uploadId}/complete`  | ticket + key   | All chunks present → atomically publish the file                                                  |
+| `PUT /api/v1/uploads/{uploadId}/chunks/{i}` | ticket         | Raw ciphertext chunk; `Content-Length` must be its exact length; idempotent re-PUT                |
+| `POST /api/v1/uploads/{uploadId}/complete`  | ticket + key   | All chunks present, same key as at init → atomically publish the file                             |
 | `DELETE /api/v1/uploads/{uploadId}`         | ticket         | Cancel and release the reservation                                                                |
 | `GET /api/v1/files/{fileId}/chunks/{i}`     | ticket         | Ciphertext chunk; `no-store`. Chunk 0 returns 410 once a burn file is claimed                     |
 | `POST /api/v1/files/{fileId}/claim`         | ticket         | The downloader confirms full decryption → burn files are deleted after a 5 min grace              |
@@ -171,7 +174,7 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 
 Sizes take `KB`/`MB`/`GB`/`TB` (decimal) or `KiB`/`MiB`/`GiB`/`TiB`; a bare number means bytes. Durations need a unit: `ms`, `s`, `m`, `h` or `d`. Startup fails on an unknown `DD_*` variable (a likely typo), on any unparsable value, and on contradictions: file > drop > total, file > per-key quota, a duplicate TTL or one above `DD_MAX_TTL`, or a default TTL that isn't among the choices.
 
-Space is **reserved when an upload starts**: the declared size counts against the drop, key and global quotas until the upload completes or is released. Quota checks are synchronous on Node's single thread, so two concurrent uploads can't overshoot.
+Space is **reserved when an upload starts**: the declared size counts against the drop, key and global quotas until the upload completes or is released. Quota checks and the reservation run in one synchronous block on Node's single thread, so two concurrent uploads can't overshoot. An upload is released when it is cancelled, idle for `DD_PARTIAL_IDLE`, stopped by the disk floor or its key, or lost in a restart.
 
 ---
 
@@ -247,7 +250,7 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 
 - Server: init with reservation (checking file, drop bytes, drop files, key daily, key live, global, disk floor via injectable statfs, and active uploads per IP); chunk PUT (exact length, offset write, idempotent); complete; cancel; idle purge; abort when the disk floor is crossed mid-upload; a key revoked mid-upload makes complete fail.
 - `web/src/core/upload.ts`: file → chunk → encrypt → PUT with 3 concurrent chunks, 3 retries with backoff, progress events, cancellation, transparent session renewal.
-- **Tests:** an integration round trip (core client in Node uploads, lists, decrypts meta); each quota code at its exact boundary; two concurrent uploads racing the global cap; the disk floor via a statfs stub; an abandoned upload purged; a server restart mid-upload → clean failure and space released.
+- **Tests:** an integration round trip (core client in Node uploads, lists, decrypts meta); each quota code at its exact boundary; two concurrent uploads racing the global cap; the disk floor via a statfs stub; an abandoned upload purged; a server restart mid-upload → clean failure and space released. Also: keys revoked, expired or purged mid-upload; chunk and init validation; and the client under an instrumented `fetch` (lost replies, 5xx, giving up, cancellation, concurrency, shared ticket renewal).
 
 ### M5 — Download, claim/burn, delete, sweeper
 

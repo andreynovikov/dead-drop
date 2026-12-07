@@ -1,0 +1,184 @@
+/**
+ * Typed client for API v1 (shared/contract.ts). It needs nothing but `fetch`, so the same code
+ * runs in the browser and drives the real server from Node tests.
+ */
+import {
+  type CompleteUploadResponse,
+  type CreateUploadRequest,
+  type CreateUploadResponse,
+  ERROR_CODES,
+  type ErrorCode,
+  type FilesResponse,
+  type KeyCheckResponse,
+  type PowChallenge,
+  type PublicConfig,
+  ROUTES,
+  type SessionRequest,
+  type SessionResponse,
+  UPLOAD_KEY_HEADER,
+} from '../../../shared/contract.ts';
+import type { Bytes } from '../../../shared/encoding.ts';
+
+/** Server error codes, plus NETWORK (no response) and UNEXPECTED (a response we can't read). */
+export type ClientErrorCode = ErrorCode | 'NETWORK' | 'UNEXPECTED';
+
+export class ApiClientError extends Error {
+  override readonly name = 'ApiClientError';
+  readonly code: ClientErrorCode;
+  /** HTTP status; 0 when no response arrived. */
+  readonly status: number;
+  readonly retryAfterSeconds: number | undefined;
+
+  constructor(code: ClientErrorCode, status: number, message: string, retryAfterSeconds?: number) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+
+  /** Worth retrying unchanged: the network, or a transient server-side failure (not a full disk). */
+  get retryable(): boolean {
+    if (this.code === 'NETWORK' || this.code === 'INTERNAL') return true;
+    return this.code === 'UNEXPECTED' && this.status >= 500 && this.status !== 507;
+  }
+}
+
+export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
+
+export interface ApiClientOptions {
+  /** Origin to prefix paths with; empty in the browser (same origin). */
+  readonly baseUrl?: string;
+  readonly fetch?: Fetch;
+}
+
+interface RequestOptions {
+  readonly ticket?: string;
+  readonly key?: string;
+  readonly json?: unknown;
+  readonly bytes?: Bytes;
+  readonly signal?: AbortSignal | undefined;
+}
+
+const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
+
+export class ApiClient {
+  private readonly baseUrl: string;
+  private readonly fetchFn: Fetch;
+
+  constructor(options: ApiClientOptions = {}) {
+    this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
+    this.fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
+  }
+
+  config(signal?: AbortSignal): Promise<PublicConfig> {
+    return this.request('GET', ROUTES.config, { signal });
+  }
+
+  pow(signal?: AbortSignal): Promise<PowChallenge> {
+    return this.request('POST', ROUTES.pow, { signal });
+  }
+
+  session(body: SessionRequest, signal?: AbortSignal): Promise<SessionResponse> {
+    return this.request('POST', ROUTES.session, { json: body, signal });
+  }
+
+  files(ticket: string, signal?: AbortSignal): Promise<FilesResponse> {
+    return this.request('GET', ROUTES.files, { ticket, signal });
+  }
+
+  checkKey(key: string, signal?: AbortSignal): Promise<KeyCheckResponse> {
+    return this.request('POST', ROUTES.keyCheck, { key, signal });
+  }
+
+  createUpload(
+    ticket: string,
+    key: string,
+    body: CreateUploadRequest,
+    signal?: AbortSignal,
+  ): Promise<CreateUploadResponse> {
+    return this.request('POST', ROUTES.uploads, { ticket, key, json: body, signal });
+  }
+
+  putChunk(
+    ticket: string,
+    uploadId: string,
+    index: number,
+    data: Bytes,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return this.request('PUT', ROUTES.uploadChunk(uploadId, index), {
+      ticket,
+      bytes: data,
+      signal,
+    });
+  }
+
+  completeUpload(
+    ticket: string,
+    key: string,
+    uploadId: string,
+    signal?: AbortSignal,
+  ): Promise<CompleteUploadResponse> {
+    return this.request('POST', ROUTES.uploadComplete(uploadId), { ticket, key, signal });
+  }
+
+  cancelUpload(ticket: string, uploadId: string, signal?: AbortSignal): Promise<void> {
+    return this.request('DELETE', ROUTES.upload(uploadId), { ticket, signal });
+  }
+
+  private async request<T>(method: string, path: string, options: RequestOptions): Promise<T> {
+    const headers: Record<string, string> = {};
+    let body: string | Bytes | undefined;
+    if (options.ticket !== undefined) headers.authorization = `Bearer ${options.ticket}`;
+    if (options.key !== undefined) headers[UPLOAD_KEY_HEADER] = options.key;
+    if (options.json !== undefined) {
+      headers['content-type'] = 'application/json';
+      body = JSON.stringify(options.json);
+    } else if (options.bytes !== undefined) {
+      headers['content-type'] = 'application/octet-stream';
+      body = options.bytes;
+    }
+
+    let res: Response;
+    let text: string;
+    try {
+      res = await this.fetchFn(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body,
+        signal: options.signal,
+      });
+      text = await res.text();
+    } catch (err) {
+      if (options.signal?.aborted) throw options.signal.reason;
+      throw new ApiClientError('NETWORK', 0, err instanceof Error ? err.message : 'network error');
+    }
+    if (!res.ok) throw errorFrom(res, text);
+    if (text === '') return undefined as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new ApiClientError('UNEXPECTED', res.status, 'The server sent an unreadable response');
+    }
+  }
+}
+
+function errorFrom(res: Response, text: string): ApiClientError {
+  const retryAfter = Number(res.headers.get('retry-after') ?? Number.NaN);
+  const retryAfterSeconds = Number.isFinite(retryAfter) ? retryAfter : undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === 'object' && parsed !== null && 'error' in parsed) {
+      const { error } = parsed as { error: unknown };
+      if (typeof error === 'object' && error !== null && 'code' in error && 'message' in error) {
+        const { code, message } = error as { code: unknown; message: unknown };
+        if (typeof code === 'string' && KNOWN_CODES.has(code) && typeof message === 'string') {
+          return new ApiClientError(code as ErrorCode, res.status, message, retryAfterSeconds);
+        }
+      }
+    }
+  } catch {
+    // not JSON (e.g. a proxy's error page)
+  }
+  return new ApiClientError('UNEXPECTED', res.status, `HTTP ${res.status}`, retryAfterSeconds);
+}

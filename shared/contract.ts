@@ -65,11 +65,13 @@ export const ROUTES = {
   keyCheck: `${API_PREFIX}/keys/check`,
   uploads: `${API_PREFIX}/uploads`,
   upload: (uploadId: string) => `${API_PREFIX}/uploads/${uploadId}`,
-  uploadChunk: (uploadId: string, index: number) =>
+  // `index` may be a `:index` placeholder when the server registers the route.
+  uploadChunk: (uploadId: string, index: number | string) =>
     `${API_PREFIX}/uploads/${uploadId}/chunks/${index}`,
   uploadComplete: (uploadId: string) => `${API_PREFIX}/uploads/${uploadId}/complete`,
   file: (fileId: string) => `${API_PREFIX}/files/${fileId}`,
-  fileChunk: (fileId: string, index: number) => `${API_PREFIX}/files/${fileId}/chunks/${index}`,
+  fileChunk: (fileId: string, index: number | string) =>
+    `${API_PREFIX}/files/${fileId}/chunks/${index}`,
   fileClaim: (fileId: string) => `${API_PREFIX}/files/${fileId}/claim`,
 } as const;
 

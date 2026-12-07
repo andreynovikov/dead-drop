@@ -69,7 +69,7 @@ web/
 test/
   unit/            node:test unit tests, mirroring source folders
   integration/     Real server on an ephemeral port + temp data dir; from M4 driven by web/src/core in Node
-  helpers/         Test utilities (test server, raw HTTP, boundary checker)
+  helpers/         Test utilities (test server, raw HTTP, drop/upload driver, boundary checker)
 e2e/               Playwright specs
 scripts/           build-web.ts, dev.ts
 deploy/            nginx / systemd / compose examples (M8)
@@ -130,6 +130,12 @@ deploy/            nginx / systemd / compose examples (M8)
   data dir, captured logs. Pass `clock: new TestClock()` (`test/helpers/clock.ts`) to test expiry, and seed
   data on disk in `setup` so it goes through the index rebuild. Use `rawRequest()` when the exact path bytes
   matter (`fetch` normalises `..`).
+- `startTestServer()` reports plenty of free disk unless you pass a `statDisk` stub (`diskRecheckBytes`
+  shortens the mid-upload re-check). `stop()` keeps the data dir; start again with `dataDir` to test a restart.
+- `test/helpers/drops.ts` drives the server as the browser does. `openDrop()` derives keys and opens a session
+  through `web/src/core`. `begin`/`sendChunks`/`complete`/`publish` upload random bytes of the right length
+  (fast, and the server can't tell). `rejectsWith(call, code)` checks the code and its contract status, and
+  `assertLogsFree()` is the standard logs check.
 - `test/helpers/fixtures.ts` holds `sampleRecord()`, `writeDropFile()` (published files on disk, including
   corrupt variants), `writeInstanceFile()` (seeding drops/ without it trips the orphan protection) and
   `captureLogger()`. `test/helpers/cli.ts` runs `keys` commands in-process (`runKeys`, `addKeyWithCli`).

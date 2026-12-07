@@ -1,4 +1,5 @@
 /** Wires the domain services together. Everything the HTTP layer needs hangs off `Services`. */
+import { statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Config } from '../config.ts';
 import type { Clock } from '../lib/clock.ts';
@@ -12,6 +13,7 @@ import { RateLimiter } from './rate-limit.ts';
 import { ServerSecrets } from './secrets.ts';
 import { Store } from './store.ts';
 import { TicketService } from './tickets.ts';
+import { type StatDisk, UploadService } from './uploads.ts';
 
 /** Challenges are cheap to hand out but each lets a client attempt one session. */
 const POW_ISSUES_PER_SESSION = 4;
@@ -28,12 +30,14 @@ export interface Services {
   readonly store: Store;
   readonly keys: KeyStore;
   readonly keyUsage: KeyUsage;
+  readonly uploads: UploadService;
   readonly pow: PowService;
   readonly tickets: TicketService;
   readonly limiters: {
     readonly session: RateLimiter;
     readonly pow: RateLimiter;
     readonly keyCheck: RateLimiter;
+    readonly uploads: RateLimiter;
   };
   /** Stops background timers and flushes key usage. Call after the HTTP server has closed. */
   close(): Promise<void>;
@@ -47,7 +51,15 @@ export interface ServiceOptions {
   /** Overrides for tests; production uses the defaults. */
   readonly keysPollMs?: number;
   readonly usageFlushMs?: number;
+  readonly statDisk?: StatDisk;
+  readonly diskRecheckBytes?: number;
 }
+
+/** Free and total bytes of the filesystem holding `path`. */
+export const statDisk: StatDisk = async (path) => {
+  const s = await statfs(path);
+  return { free: s.bavail * s.bsize, total: s.blocks * s.bsize };
+};
 
 export async function createServices(options: ServiceOptions): Promise<Services> {
   const { config, logger, clock } = options;
@@ -68,11 +80,23 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     logger,
     onPurge: async (keyIds) => {
       for (const keyId of keyIds) {
+        const aborted = await uploads.abortKey(keyId);
         const { files, bytes } = await store.purgeKey(keyId);
-        if (files > 0) logger.info('keys.purged', { keyId, files, bytes });
+        if (files > 0 || aborted > 0) logger.info('keys.purged', { keyId, files, bytes, aborted });
       }
     },
   });
+  const uploads = new UploadService({
+    config,
+    clock,
+    logger,
+    store,
+    keys,
+    keyUsage,
+    statDisk: options.statDisk ?? statDisk,
+    diskRecheckBytes: options.diskRecheckBytes,
+  });
+  uploads.start();
   await keys.reload();
   keys.start(options.keysPollMs ?? KEYS_POLL_MS);
   const flushTimer = setInterval(
@@ -92,15 +116,18 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     store,
     keys,
     keyUsage,
+    uploads,
     pow: new PowService(secrets.powKey, config.powDifficulty, clock),
     tickets: new TicketService(secrets.ticketKey, config.ticketTtlMs, clock),
     limiters: {
       session: new RateLimiter(perHour, clock),
       pow: new RateLimiter(perHour * POW_ISSUES_PER_SESSION, clock),
       keyCheck: new RateLimiter(perHour * KEY_CHECKS_PER_SESSION, clock),
+      uploads: new RateLimiter(config.rates.uploadsPerIpHour, clock),
     },
     close: async () => {
       keys.stop();
+      uploads.stop();
       clearInterval(flushTimer);
       await keyUsage.flush();
     },

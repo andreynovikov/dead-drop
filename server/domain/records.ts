@@ -40,6 +40,21 @@ function isDecodable(text: unknown, length?: number): boolean {
   }
 }
 
+/** A per-file salt as clients send it: base64url of FILE_SALT_BYTES. */
+export function isValidFileSalt(text: unknown): text is string {
+  return isDecodable(text, FILE_SALT_BYTES);
+}
+
+/** Encrypted metadata as clients send it: base64url of iv ‖ AES-GCM output, within bounds. */
+export function isValidMeta(text: unknown): text is string {
+  return (
+    typeof text === 'string' &&
+    text.length >= META_MIN_ENCODED_LENGTH &&
+    text.length <= META_MAX_ENCODED_LENGTH &&
+    isDecodable(text)
+  );
+}
+
 const isTime = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
@@ -54,11 +69,8 @@ export function parseFileRecord(value: unknown, expectedId: string): FileRecord 
     typeof o.size === 'number' &&
     Number.isSafeInteger(o.size) &&
     o.size >= 0 &&
-    isDecodable(o.fileSalt, FILE_SALT_BYTES) &&
-    typeof o.meta === 'string' &&
-    o.meta.length >= META_MIN_ENCODED_LENGTH &&
-    o.meta.length <= META_MAX_ENCODED_LENGTH &&
-    isDecodable(o.meta) &&
+    isValidFileSalt(o.fileSalt) &&
+    isValidMeta(o.meta) &&
     typeof o.burn === 'boolean' &&
     isTime(o.createdAt) &&
     isTime(o.expiresAt) &&
