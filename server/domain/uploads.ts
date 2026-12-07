@@ -10,13 +10,13 @@
  * concurrent uploads can't both squeeze into the last free space.
  */
 import { randomBytes } from 'node:crypto';
-import { mkdir, open, rename, stat } from 'node:fs/promises';
+import { type FileHandle, mkdir, open, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { type ErrorCode, type FileInfo, ID_BYTES } from '../../shared/contract.ts';
 import { base64urlEncode } from '../../shared/encoding.ts';
 import { chunkCount, cipherChunkOffset, cipherChunkSize, cipherSize } from '../../shared/layout.ts';
 import type { Config } from '../config.ts';
-import { removeFile, writeFileAtomic } from '../lib/atomic-fs.ts';
+import { isNotFound, removeFile, writeFileAtomic } from '../lib/atomic-fs.ts';
 import type { Clock } from '../lib/clock.ts';
 import type { Logger } from '../lib/logger.ts';
 import { ApiError } from './errors.ts';
@@ -35,7 +35,6 @@ export type StatDisk = (path: string) => Promise<DiskSpace>;
 
 /** Free space is re-checked after this many bytes have been written (by all uploads). */
 export const DISK_RECHECK_BYTES = 64 * 1024 * 1024;
-const SWEEP_INTERVAL_MS = 60_000;
 /** Each chunk may be sent this many times (first try + client retries) before we give up. */
 const MAX_WRITES_PER_CHUNK = 4;
 
@@ -85,6 +84,22 @@ const sum = (uploads: readonly Upload[], pick: (u: Upload) => number): number =>
 
 const newId = (): string => base64urlEncode(randomBytes(ID_BYTES));
 
+/**
+ * Creates the upload's file, and its drop folder if needed. The sweeper may remove an empty drop
+ * folder between the mkdir and the open (it checks for uploads first, but rmdir is async); the
+ * second attempt then recreates it.
+ */
+async function createPart(path: string): Promise<FileHandle> {
+  for (let attempt = 1; ; attempt++) {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    try {
+      return await open(path, 'wx', 0o600);
+    } catch (err) {
+      if (attempt >= 2 || !isNotFound(err)) throw err;
+    }
+  }
+}
+
 function isNoSpace(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOSPC';
 }
@@ -94,7 +109,6 @@ export class UploadService {
   private readonly uploads = new Map<string, Upload>();
   private readonly perClient = new Map<string, number>();
   private bytesSinceDiskCheck = 0;
-  private timer: NodeJS.Timeout | undefined;
 
   constructor(options: UploadServiceOptions) {
     this.options = options;
@@ -105,16 +119,10 @@ export class UploadService {
     return this.uploads.size;
   }
 
-  start(): void {
-    this.stop();
-    const interval = Math.min(SWEEP_INTERVAL_MS, this.options.config.partialIdleMs);
-    this.timer = setInterval(() => void this.sweepIdle(), interval);
-    this.timer.unref();
-  }
-
-  stop(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
+  /** Whether an upload into this drop is in progress (its folder must not be removed). */
+  hasDrop(dropKey: string): boolean {
+    for (const upload of this.uploads.values()) if (upload.request.dropKey === dropKey) return true;
+    return false;
   }
 
   async begin(
@@ -147,8 +155,7 @@ export class UploadService {
     // ── end of synchronous block ──
 
     try {
-      await mkdir(dirname(upload.partPath), { recursive: true, mode: 0o700 });
-      const handle = await open(upload.partPath, 'wx', 0o600);
+      const handle = await createPart(upload.partPath);
       try {
         await handle.truncate(upload.cipherSize); // sparse: occupies space only as chunks arrive
       } finally {
@@ -300,7 +307,7 @@ export class UploadService {
     return doomed.length;
   }
 
-  /** Aborts uploads with no activity for DD_PARTIAL_IDLE. Runs on a timer; callable from tests. */
+  /** Aborts uploads with no activity for DD_PARTIAL_IDLE (called by the sweeper). */
   async sweepIdle(): Promise<number> {
     const cutoff = this.options.clock.now() - this.options.config.partialIdleMs;
     const idle = [...this.uploads.values()].filter(

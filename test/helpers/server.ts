@@ -31,6 +31,8 @@ export interface TestServerOptions {
   /** Free-space source; defaults to plenty of space so tests don't depend on the real disk. */
   readonly statDisk?: StatDisk;
   readonly diskRecheckBytes?: number;
+  /** Sweeper interval; by default far beyond any test, so tests run the sweeper explicitly. */
+  readonly sweepIntervalMs?: number;
   /** Start on an existing data dir (a restart) instead of a fresh one. */
   readonly dataDir?: string;
 }
@@ -72,6 +74,7 @@ async function launch(dataDir: string, options: TestServerOptions): Promise<Test
     keysPollMs: options.keysPollMs ?? 50,
     statDisk: options.statDisk ?? plentyOfDisk,
     diskRecheckBytes: options.diskRecheckBytes,
+    sweepIntervalMs: options.sweepIntervalMs ?? 3_600_000,
   });
   let running: RunningServer;
   try {

@@ -7,7 +7,6 @@
 import type { FileInfo } from '../../../shared/contract.ts';
 import { base64urlEncode } from '../../../shared/encoding.ts';
 import { chunkCount, plainChunkSize } from '../../../shared/layout.ts';
-import { ApiClientError } from './api.ts';
 import {
   deriveFileKey,
   encryptBlobChunk,
@@ -15,10 +14,10 @@ import {
   fileMetaFrom,
   newFileSalt,
 } from './crypto.ts';
+import { linkedController, type RetryPolicy, withRetries } from './retry.ts';
 import type { DropSession } from './session.ts';
 
 export const UPLOAD_CONCURRENCY = 3;
-export const UPLOAD_RETRIES = 3;
 
 /** A File (browsers and Node have it); only Blob reads plus name and date are used. */
 export type UploadSource = Blob & { readonly name: string; readonly lastModified: number };
@@ -29,22 +28,13 @@ export interface UploadProgress {
   readonly totalBytes: number;
 }
 
-export interface UploadOptions {
+export interface UploadOptions extends RetryPolicy {
   readonly key: string;
   readonly ttlSeconds: number;
   readonly burn: boolean;
   readonly signal?: AbortSignal;
   readonly onProgress?: (progress: UploadProgress) => void;
   readonly concurrency?: number;
-  /** Retries per chunk after the first attempt. */
-  readonly retries?: number;
-  /** Delay before retry number `attempt` (1-based). */
-  readonly retryDelayMs?: (attempt: number) => number;
-}
-
-/** 0.5 s, 1 s, 2 s … with ±25 % jitter so many clients don't retry in lockstep. */
-export function backoffDelay(attempt: number): number {
-  return 500 * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5);
 }
 
 export async function uploadFile(
@@ -80,13 +70,8 @@ export async function uploadFile(
     outer,
   );
 
-  // Our own controller: a failing chunk stops its siblings even if the caller never aborts.
-  const inner = new AbortController();
-  const forward = () => inner.abort(outer?.reason);
-  outer?.addEventListener('abort', forward, { once: true });
+  const { controller: inner, dispose } = linkedController(outer);
   const { signal } = inner;
-  const retries = options.retries ?? UPLOAD_RETRIES;
-  const delay = options.retryDelayMs ?? backoffDelay;
 
   try {
     let next = 0;
@@ -104,8 +89,7 @@ export async function uploadFile(
               (ticket) => api.putChunk(ticket, uploadId, index, data, signal),
               signal,
             ),
-          retries,
-          delay,
+          options,
           signal,
         );
         sent += plainChunkSize(file.size, index);
@@ -125,41 +109,6 @@ export async function uploadFile(
     await session.withTicket((ticket) => api.cancelUpload(ticket, uploadId)).catch(() => undefined);
     throw outer?.aborted ? outer.reason : err;
   } finally {
-    outer?.removeEventListener('abort', forward);
+    dispose();
   }
-}
-
-async function withRetries<T>(
-  attempt: () => Promise<T>,
-  retries: number,
-  delay: (attempt: number) => number,
-  signal: AbortSignal,
-): Promise<T> {
-  for (let failures = 0; ; failures++) {
-    try {
-      return await attempt();
-    } catch (err) {
-      const retryable = err instanceof ApiClientError && err.retryable;
-      if (signal.aborted || !retryable || failures >= retries) throw err;
-      await sleep(delay(failures + 1), signal);
-    }
-  }
-}
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 }

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Config } from '../config.ts';
 import type { Clock } from '../lib/clock.ts';
 import type { Logger } from '../lib/logger.ts';
+import { FileService } from './files.ts';
 import { type Instance, loadOrCreateInstance } from './instance.ts';
 import { KEYS_POLL_MS, KeyStore } from './key-store.ts';
 import { KeyUsage, USAGE_FLUSH_MS } from './key-usage.ts';
@@ -12,6 +13,7 @@ import { PowService } from './pow.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { ServerSecrets } from './secrets.ts';
 import { Store } from './store.ts';
+import { SWEEP_INTERVAL_MS, Sweeper } from './sweeper.ts';
 import { TicketService } from './tickets.ts';
 import { type StatDisk, UploadService } from './uploads.ts';
 
@@ -31,6 +33,8 @@ export interface Services {
   readonly keys: KeyStore;
   readonly keyUsage: KeyUsage;
   readonly uploads: UploadService;
+  readonly files: FileService;
+  readonly sweeper: Sweeper;
   readonly pow: PowService;
   readonly tickets: TicketService;
   readonly limiters: {
@@ -53,6 +57,7 @@ export interface ServiceOptions {
   readonly usageFlushMs?: number;
   readonly statDisk?: StatDisk;
   readonly diskRecheckBytes?: number;
+  readonly sweepIntervalMs?: number;
 }
 
 /** Free and total bytes of the filesystem holding `path`. */
@@ -96,7 +101,8 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     statDisk: options.statDisk ?? statDisk,
     diskRecheckBytes: options.diskRecheckBytes,
   });
-  uploads.start();
+  const files = new FileService({ store, clock, logger, burnGraceMs: config.burnGraceMs });
+  const sweeper = new Sweeper({ store, uploads, keys, clock, logger });
   await keys.reload();
   keys.start(options.keysPollMs ?? KEYS_POLL_MS);
   const flushTimer = setInterval(
@@ -104,6 +110,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     options.usageFlushMs ?? USAGE_FLUSH_MS,
   );
   flushTimer.unref();
+  sweeper.start(options.sweepIntervalMs ?? SWEEP_INTERVAL_MS);
 
   const perHour = config.rates.sessionsPerIpHour;
   return {
@@ -117,6 +124,8 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     keys,
     keyUsage,
     uploads,
+    files,
+    sweeper,
     pow: new PowService(secrets.powKey, config.powDifficulty, clock),
     tickets: new TicketService(secrets.ticketKey, config.ticketTtlMs, clock),
     limiters: {
@@ -127,7 +136,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     },
     close: async () => {
       keys.stop();
-      uploads.stop();
+      sweeper.stop();
       clearInterval(flushTimer);
       await keyUsage.flush();
     },

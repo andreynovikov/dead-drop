@@ -11,7 +11,13 @@ import { mkdir, readdir, rmdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DropUsage, FileInfo } from '../../shared/contract.ts';
 import { cipherSize } from '../../shared/layout.ts';
-import { isNotFound, readJsonFile, removeFile, TEMP_MARKER } from '../lib/atomic-fs.ts';
+import {
+  isNotFound,
+  readJsonFile,
+  removeFile,
+  TEMP_MARKER,
+  writeFileAtomic,
+} from '../lib/atomic-fs.ts';
 import type { Clock } from '../lib/clock.ts';
 import type { Logger } from '../lib/logger.ts';
 import { DROPS_DIR } from './instance.ts';
@@ -116,6 +122,8 @@ export class Store {
   private readonly dropUsage = new Map<string, Usage>();
   private readonly keyUsage = new Map<string, Usage>();
   private total: Usage & { cipherBytes: number } = { files: 0, bytes: 0, cipherBytes: 0 };
+  /** Tail of the queue of claim/delete operations per file (see `exclusive`). */
+  private readonly queues = new Map<string, Promise<unknown>>();
 
   private constructor(dataDir: string, options: StoreOptions) {
     this.dropsDir = join(dataDir, DROPS_DIR);
@@ -140,10 +148,21 @@ export class Store {
     };
   }
 
-  /** Visible files of a drop (expired ones are hidden even before the sweeper removes them). */
+  /**
+   * Whether a file can still be listed and downloaded: not expired, and not a burn file whose
+   * grace period after the claim has run out. The sweeper deletes the rest within a minute.
+   */
+  isAvailable(record: FileRecord, now: number): boolean {
+    if (record.expiresAt <= now) return false;
+    return record.claimedAt === null || record.claimedAt + this.options.burnGraceMs > now;
+  }
+
+  /** Visible files of a drop (unavailable ones are hidden even before the sweeper runs). */
   listFiles(dropKey: string): FileInfo[] {
     const now = this.options.clock.now();
-    const files = [...(this.drops.get(dropKey)?.values() ?? [])].filter((r) => r.expiresAt > now);
+    const files = [...(this.drops.get(dropKey)?.values() ?? [])].filter((r) =>
+      this.isAvailable(r, now),
+    );
     files.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
     return files.map(toFileInfo);
   }
@@ -182,6 +201,20 @@ export class Store {
     this.adjust(dropKey, record, +1);
   }
 
+  /** Every indexed file of a drop, available or not. */
+  recordsOf(dropKey: string): FileRecord[] {
+    return [...(this.drops.get(dropKey)?.values() ?? [])];
+  }
+
+  /** A snapshot of every indexed file (for the sweeper). */
+  allRecords(): { readonly dropKey: string; readonly record: FileRecord }[] {
+    const all: { dropKey: string; record: FileRecord }[] = [];
+    for (const [dropKey, files] of this.drops) {
+      for (const record of files.values()) all.push({ dropKey, record });
+    }
+    return all;
+  }
+
   /** Every indexed file uploaded with `keyId`. */
   filesOfKey(keyId: string): { readonly dropKey: string; readonly record: FileRecord }[] {
     const found: { dropKey: string; record: FileRecord }[] = [];
@@ -197,13 +230,56 @@ export class Store {
    * between leaves an orphan .bin, which the next rebuild deletes. Empty drop folders are left to
    * the sweeper and the rebuild, so this never races an upload creating a file in the same drop.
    */
-  async deleteFile(dropKey: string, fileId: string): Promise<FileRecord | undefined> {
-    const record = this.removeRecord(dropKey, fileId);
-    if (!record) return undefined;
-    const { record: recordPath, bin } = this.paths(dropKey, fileId);
-    await removeFile(recordPath);
-    await removeFile(bin);
-    return record;
+  deleteFile(dropKey: string, fileId: string): Promise<FileRecord | undefined> {
+    return this.exclusive(dropKey, fileId, async () => {
+      const record = this.removeRecord(dropKey, fileId);
+      if (!record) return undefined;
+      const { record: recordPath, bin } = this.paths(dropKey, fileId);
+      await removeFile(recordPath);
+      await removeFile(bin);
+      return record;
+    });
+  }
+
+  /**
+   * Marks a burn file as downloaded (persisted, so the deadline survives a restart). Idempotent:
+   * a file claimed already keeps its first claim time. Undefined if the file is gone.
+   */
+  claim(dropKey: string, fileId: string, now: number): Promise<FileRecord | undefined> {
+    return this.exclusive(dropKey, fileId, async () => {
+      const record = this.getRecord(dropKey, fileId);
+      if (!record?.burn || record.claimedAt !== null) return record;
+      const claimed: FileRecord = { ...record, claimedAt: now };
+      await writeFileAtomic(this.paths(dropKey, fileId).record, JSON.stringify(claimed));
+      this.drops.get(dropKey)?.set(fileId, claimed); // same size: usage is unchanged
+      return claimed;
+    });
+  }
+
+  /**
+   * Removes drop folders that hold no files. `busy` says whether an upload is about to create a
+   * file in that drop; such folders are left alone (and an upload that loses the race anyway
+   * recreates its folder). Unknown leftovers make rmdir fail, which keeps the folder.
+   */
+  async removeEmptyDrops(busy: (dropKey: string) => boolean): Promise<number> {
+    let removed = 0;
+    let names: string[];
+    try {
+      names = await readdir(this.dropsDir);
+    } catch (err) {
+      if (isNotFound(err)) return 0;
+      throw err;
+    }
+    for (const dropKey of names) {
+      if (!DROP_KEY_PATTERN.test(dropKey) || this.drops.has(dropKey) || busy(dropKey)) continue;
+      try {
+        await rmdir(join(this.dropsDir, dropKey));
+        removed++;
+      } catch {
+        // not empty, not a directory, or gone already
+      }
+    }
+    return removed;
   }
 
   /** Deletes every file of a key revoked with --purge. */
@@ -227,6 +303,23 @@ export class Store {
     if (files.size === 0) this.drops.delete(dropKey);
     this.adjust(dropKey, record, -1);
     return record;
+  }
+
+  /**
+   * Runs claim and delete operations on one file one after another, so a claim's record write
+   * can't resurrect a file that a delete just removed.
+   */
+  private async exclusive<T>(dropKey: string, fileId: string, run: () => Promise<T>): Promise<T> {
+    const id = `${dropKey}/${fileId}`;
+    const previous = this.queues.get(id) ?? Promise.resolve();
+    const result = previous.then(run);
+    const tail = result.catch(() => undefined);
+    this.queues.set(id, tail);
+    try {
+      return await result;
+    } finally {
+      if (this.queues.get(id) === tail) this.queues.delete(id);
+    }
   }
 
   private adjust(dropKey: string, record: FileRecord, sign: 1 | -1): void {

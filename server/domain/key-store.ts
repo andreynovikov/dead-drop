@@ -11,7 +11,7 @@ import { basename, dirname } from 'node:path';
 import { UPLOAD_KEY_HEADER } from '../../shared/contract.ts';
 import { isNotFound } from '../lib/atomic-fs.ts';
 import type { Clock } from '../lib/clock.ts';
-import type { Logger } from '../lib/logger.ts';
+import { errorCode, type Logger } from '../lib/logger.ts';
 import { ApiError } from './errors.ts';
 import {
   EMPTY_KEYS_FILE,
@@ -87,6 +87,11 @@ export class KeyStore {
 
   get(id: string): KeyRecord | undefined {
     return this.byId.get(id);
+  }
+
+  /** IDs of keys revoked with --purge (the sweeper retries their purge until nothing is left). */
+  purgeKeyIds(): string[] {
+    return [...this.byId.values()].filter((k) => k.purge).map((k) => k.id);
   }
 
   /** Uploads are enabled while at least one key is usable (decision 9: none → disabled). */
@@ -198,11 +203,4 @@ export class KeyStore {
     for (const k of file.keys) count[keyStatus(k, now)]++;
     this.options.logger.info('keys.loaded', { total: file.keys.length, ...count });
   }
-}
-
-function errorCode(err: unknown): string {
-  if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {
-    return err.code;
-  }
-  return err instanceof Error ? err.name : 'unknown';
 }

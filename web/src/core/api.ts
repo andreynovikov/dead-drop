@@ -3,9 +3,11 @@
  * runs in the browser and drives the real server from Node tests.
  */
 import {
+  type ClaimResponse,
   type CompleteUploadResponse,
   type CreateUploadRequest,
   type CreateUploadResponse,
+  type DeleteAllResponse,
   ERROR_CODES,
   type ErrorCode,
   type FilesResponse,
@@ -57,6 +59,8 @@ interface RequestOptions {
   readonly json?: unknown;
   readonly bytes?: Bytes;
   readonly signal?: AbortSignal | undefined;
+  /** Resolve to the raw response body instead of parsed JSON. */
+  readonly binary?: boolean;
 }
 
 const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
@@ -126,6 +130,23 @@ export class ApiClient {
     return this.request('DELETE', ROUTES.upload(uploadId), { ticket, signal });
   }
 
+  /** One ciphertext chunk of a published file. */
+  getChunk(ticket: string, fileId: string, index: number, signal?: AbortSignal): Promise<Bytes> {
+    return this.request('GET', ROUTES.fileChunk(fileId, index), { ticket, signal, binary: true });
+  }
+
+  claim(ticket: string, fileId: string, signal?: AbortSignal): Promise<ClaimResponse> {
+    return this.request('POST', ROUTES.fileClaim(fileId), { ticket, signal });
+  }
+
+  deleteFile(ticket: string, key: string, fileId: string, signal?: AbortSignal): Promise<void> {
+    return this.request('DELETE', ROUTES.file(fileId), { ticket, key, signal });
+  }
+
+  deleteAll(ticket: string, key: string, signal?: AbortSignal): Promise<DeleteAllResponse> {
+    return this.request('DELETE', ROUTES.files, { ticket, key, signal });
+  }
+
   private async request<T>(method: string, path: string, options: RequestOptions): Promise<T> {
     const headers: Record<string, string> = {};
     let body: string | Bytes | undefined;
@@ -140,7 +161,8 @@ export class ApiClient {
     }
 
     let res: Response;
-    let text: string;
+    let text = '';
+    let raw: Bytes | undefined;
     try {
       res = await this.fetchFn(`${this.baseUrl}${path}`, {
         method,
@@ -148,12 +170,15 @@ export class ApiClient {
         body,
         signal: options.signal,
       });
-      text = await res.text();
+      // Reading the body is part of the try: a connection cut mid-body is a network error.
+      if (res.ok && options.binary) raw = new Uint8Array(await res.arrayBuffer());
+      else text = await res.text();
     } catch (err) {
       if (options.signal?.aborted) throw options.signal.reason;
       throw new ApiClientError('NETWORK', 0, err instanceof Error ? err.message : 'network error');
     }
     if (!res.ok) throw errorFrom(res, text);
+    if (raw !== undefined) return raw as T;
     if (text === '') return undefined as T;
     try {
       return JSON.parse(text) as T;

@@ -3,9 +3,12 @@
  * else; validation failures and domain errors surface as ApiError → JSON error envelope.
  */
 import type { IncomingMessage } from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import {
+  type ClaimResponse,
   type CompleteUploadResponse,
   type CreateUploadResponse,
+  type DeleteAllResponse,
   type FilesResponse,
   FORMAT_VERSION,
   ID_PATTERN,
@@ -36,8 +39,19 @@ const MIN_TTL_SECONDS = 60;
 const MAX_POW_TOKEN_LENGTH = 512;
 
 export function createApiRouter(services: Services): Router {
-  const { config, instance, logger, store, keys, keyUsage, uploads, pow, tickets, limiters } =
-    services;
+  const {
+    config,
+    instance,
+    logger,
+    store,
+    keys,
+    keyUsage,
+    uploads,
+    files,
+    pow,
+    tickets,
+    limiters,
+  } = services;
 
   const enforce = (limiter: RateLimiter, ip: string, bucket: string): void => {
     const result = limiter.take(rateLimitKey(ip));
@@ -63,6 +77,19 @@ export function createApiRouter(services: Services): Router {
     const id = params.uploadId ?? '';
     if (!ID_PATTERN.test(id)) throw new ApiError('NOT_FOUND', 'Unknown or finished upload');
     return id;
+  };
+
+  const fileIdParam = (params: Readonly<Record<string, string>>): string => {
+    const id = params.fileId ?? '';
+    if (!ID_PATTERN.test(id)) throw new ApiError('NOT_FOUND', 'No such file');
+    return id;
+  };
+
+  /** Plain decimal digits only: no signs, exponents, hex or leading-space tricks. */
+  const chunkIndexParam = (params: Readonly<Record<string, string>>): number => {
+    const text = params.index ?? '';
+    if (!/^\d{1,9}$/.test(text)) throw new ApiError('BAD_CHUNK', 'Invalid chunk index');
+    return Number(text);
   };
 
   const publicConfig: Omit<PublicConfig, 'uploadsEnabled'> = {
@@ -171,13 +198,12 @@ export function createApiRouter(services: Services): Router {
     .add('PUT', ROUTES.uploadChunk(':uploadId', ':index'), async ({ req, res, params }) => {
       const dropKey = requireDrop(req);
       const uploadId = uploadIdParam(params);
-      const indexText = params.index ?? '';
-      if (!/^\d{1,9}$/.test(indexText)) throw new ApiError('BAD_CHUNK', 'Invalid chunk index');
+      const index = chunkIndexParam(params);
       const lengthText = req.headers['content-length'] ?? '';
       if (!/^\d{1,10}$/.test(lengthText)) {
         throw new ApiError('BAD_CHUNK', 'Chunks need a Content-Length header');
       }
-      await uploads.writeChunk(dropKey, uploadId, Number(indexText), Number(lengthText), req);
+      await uploads.writeChunk(dropKey, uploadId, index, Number(lengthText), req);
       sendNoContent(res);
     })
 
@@ -206,5 +232,43 @@ export function createApiRouter(services: Services): Router {
         usage: store.usage(dropKey),
       };
       sendJson(res, 200, response);
+    })
+
+    .add('DELETE', ROUTES.files, async ({ req, res }) => {
+      const dropKey = requireDrop(req);
+      keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
+      const response: DeleteAllResponse = { deleted: await files.deleteAll(dropKey) };
+      sendJson(res, 200, response);
+    })
+
+    .add('GET', ROUTES.fileChunk(':fileId', ':index'), async ({ req, res, params }) => {
+      const dropKey = requireDrop(req);
+      const fileId = fileIdParam(params);
+      const { stream, length } = await files.openChunk(dropKey, fileId, chunkIndexParam(params));
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': length,
+        'Cache-Control': 'no-store',
+      });
+      try {
+        await pipeline(stream, res);
+      } catch {
+        // The client went away (or the read failed): the response is cut short and the client
+        // sees a network error, which it retries. Nothing to report.
+      }
+    })
+
+    .add('POST', ROUTES.fileClaim(':fileId'), async ({ req, res, params }) => {
+      const dropKey = requireDrop(req);
+      const response: ClaimResponse = await files.claim(dropKey, fileIdParam(params));
+      sendJson(res, 200, response);
+    })
+
+    .add('DELETE', ROUTES.file(':fileId'), async ({ req, res, params }) => {
+      const dropKey = requireDrop(req);
+      const fileId = fileIdParam(params);
+      keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
+      await files.delete(dropKey, fileId);
+      sendNoContent(res);
     });
 }

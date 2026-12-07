@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { ERROR_CODES, ROUTES, UPLOAD_KEY_HEADER } from '../../../shared/contract.ts';
 import { ApiClient, ApiClientError, type Fetch } from '../../../web/src/core/api.ts';
-import { backoffDelay } from '../../../web/src/core/upload.ts';
+import { backoffDelay } from '../../../web/src/core/retry.ts';
 
 interface Sent {
   readonly url: string;

@@ -108,6 +108,28 @@ export class DropSession {
     }
   }
 
+  /** Deletes one file (needs any valid upload key, decision 19). */
+  async deleteFile(key: string, fileId: string, signal?: AbortSignal): Promise<void> {
+    await this.withTicket((ticket) => this.api.deleteFile(ticket, key, fileId, signal), signal);
+    this.forget((f) => f.id === fileId);
+  }
+
+  /** Deletes every file in the drop; returns how many were deleted. */
+  async deleteAll(key: string, signal?: AbortSignal): Promise<number> {
+    const { deleted } = await this.withTicket(
+      (ticket) => this.api.deleteAll(ticket, key, signal),
+      signal,
+    );
+    this.forget(() => true);
+    return deleted;
+  }
+
+  private forget(match: (file: FileInfo) => boolean): void {
+    const files = this.current.files.filter((f) => !match(f));
+    const bytes = files.reduce((sum, f) => sum + f.size, 0);
+    this.current = { ...this.current, files, usage: { files: files.length, bytes } };
+  }
+
   async refresh(signal?: AbortSignal): Promise<FilesResponse> {
     const response = await this.withTicket((ticket) => this.api.files(ticket, signal), signal);
     this.current = { ...this.current, files: response.files, usage: response.usage };

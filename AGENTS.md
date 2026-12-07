@@ -69,7 +69,7 @@ web/
 test/
   unit/            node:test unit tests, mirroring source folders
   integration/     Real server on an ephemeral port + temp data dir; from M4 driven by web/src/core in Node
-  helpers/         Test utilities (test server, raw HTTP, drop/upload driver, boundary checker)
+  helpers/         Test utilities (test server, raw HTTP, drop/upload driver, instrumented fetch, boundaries)
 e2e/               Playwright specs
 scripts/           build-web.ts, dev.ts
 deploy/            nginx / systemd / compose examples (M8)
@@ -132,10 +132,17 @@ deploy/            nginx / systemd / compose examples (M8)
   matter (`fetch` normalises `..`).
 - `startTestServer()` reports plenty of free disk unless you pass a `statDisk` stub (`diskRecheckBytes`
   shortens the mid-upload re-check). `stop()` keeps the data dir; start again with `dataDir` to test a restart.
+  The sweeper's timer is set to an hour, so tests call `services.sweeper.run()` (pass `sweepIntervalMs` to
+  test the timer itself).
 - `test/helpers/drops.ts` drives the server as the browser does. `openDrop()` derives keys and opens a session
   through `web/src/core`. `begin`/`sendChunks`/`complete`/`publish` upload random bytes of the right length
   (fast, and the server can't tell). `rejectsWith(call, code)` checks the code and its contract status, and
   `assertLogsFree()` is the standard logs check.
+- `test/helpers/wire.ts` is an instrumented `fetch` for web/src/core: it records requests and can `hold` one
+  until a `gate()` opens, drop it, lose its reply or fake an error. Use it to put a transfer in a known state.
+- The plaintext canary (`test/integration/canary.test.ts`) scans the data dir and logs for marker names and
+  contents, the password and every derived key. Anything new the server stores or logs is covered by it; keep
+  it green rather than adding exceptions.
 - `test/helpers/fixtures.ts` holds `sampleRecord()`, `writeDropFile()` (published files on disk, including
   corrupt variants), `writeInstanceFile()` (seeding drops/ without it trips the orphan protection) and
   `captureLogger()`. `test/helpers/cli.ts` runs `keys` commands in-process (`runKeys`, `addKeyWithCli`).
@@ -161,5 +168,7 @@ deploy/            nginx / systemd / compose examples (M8)
   `shared/encoding.ts`. Wrap Node `Buffer`s with `new Uint8Array(buf)` before passing them in.
 - Before trusting a new security test, mutate the code it guards (flip a flag, drop an AAD field) and check
   that the test fails. Run the mutated test under `timeout`, and restore the file in a `trap`.
+- The store drops a file from its index before unlinking it, so after a delete or sweep, wait on the disk,
+  not on the counters, before asserting that files are gone.
 - Never assert inside an `after` hook ahead of `server.close()`. If the assertion fails, the server stays up and
   `node --test` hangs instead of failing. Close in `after`, and put log checks in a final `test()` of the suite.

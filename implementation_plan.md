@@ -12,7 +12,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M2 — Server foundation: config, storage, index, PoW, sessions
 - [x] M3 — Upload keys & CLI (hot reload, expiry, quotas, purge, stats)
 - [x] M4 — Upload pipeline & quota enforcement
-- [ ] M5 — Download, claim/burn, delete, sweeper
+- [x] M5 — Download, claim/burn, delete, sweeper
 - [ ] M6 — UI: unlock view & upload
 - [ ] M7 — UI: download (SW streaming + Blob fallback), delete, download all
 - [ ] M8 — Hardening, Docker, nginx, full E2E on the container
@@ -61,6 +61,9 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - **CLI runs take a lock** (`keys.json.lock`, holding the PID; a dead process's lock is taken over), so two concurrent runs can't lose a revoke.
 - **Quota accounting:** every quota counts the declared **plaintext** size, including `DD_MAX_TOTAL_BYTES`; the ciphertext overhead (16 B per 4 MiB) is left to the disk floor. The daily key quota counts completed uploads plus uploads in progress, so a cancelled upload costs nothing. The disk floor counts the ciphertext that uploads in progress have yet to write.
 - **Upload rules:** `ttlSeconds` may be any whole number from 60 to `DD_MAX_TTL` (the presets are the UI's choice), and expiry runs from completion. A chunk PUT must declare a `Content-Length` equal to the chunk's exact ciphertext length. Each chunk PUT and the completion re-check the upload key, so a key revoked or expired mid-upload aborts the upload and frees its space. Completion needs the key that started the upload. An upload accepts at most 4 writes per chunk in total (first try + 3 retries) and is cancelled after that. Upload sessions live in memory only. A request may take up to 5 min (a 4 MiB chunk at 256 kbit/s).
+- **Burn and expiry:** a claim needs no key, is idempotent (the first claim time stands) and is a no-op for keep files. Once a burn file is claimed, chunk 0 is `GONE`, so no new download can start; the other chunks are served until the grace period ends, so downloads already under way can finish. Anyone holding the password can download before the claim anyway, so burn limits how long a file stays available, not who can read it. An expired file, or a burn file past its grace, is hidden and `GONE` at once; the sweeper then deletes it (`NOT_FOUND` from then on).
+- **Deleting:** "delete all" deletes the drop's published files (uploads in progress are not touched) and returns how many were still available.
+- **Download client:** fetches chunks in order with 2 more in flight, and checks that the encrypted metadata's size matches the listed size before fetching anything. It claims a burn file only after the last chunk was verified and the sink closed; a failed claim doesn't fail the download. "Download all" runs one file at a time and carries on past a file that fails.
 - **Upload client:** retries network failures and 5xx responses except 507 (a full disk won't empty in seconds), waiting 0.5 s, 1 s, 2 s (±25 % jitter). A failed or cancelled upload is released with a best-effort `DELETE`. On `TICKET_INVALID` it opens a new session once (concurrent requests share the renewal) and retries.
 - **Git:** `git init` in M0, one commit per milestone, no remote unless you add one.
 
@@ -111,10 +114,10 @@ The format is frozen by golden vectors computed independently with node:crypto (
 | `PUT /api/v1/uploads/{uploadId}/chunks/{i}` | ticket         | Raw ciphertext chunk; `Content-Length` must be its exact length; idempotent re-PUT                |
 | `POST /api/v1/uploads/{uploadId}/complete`  | ticket + key   | All chunks present, same key as at init → atomically publish the file                             |
 | `DELETE /api/v1/uploads/{uploadId}`         | ticket         | Cancel and release the reservation                                                                |
-| `GET /api/v1/files/{fileId}/chunks/{i}`     | ticket         | Ciphertext chunk; `no-store`. Chunk 0 returns 410 once a burn file is claimed                     |
+| `GET /api/v1/files/{fileId}/chunks/{i}`     | ticket         | Ciphertext chunk; `no-store`. 410 once expired; chunk 0 also 410 once a burn file is claimed      |
 | `POST /api/v1/files/{fileId}/claim`         | ticket         | The downloader confirms full decryption → burn files are deleted after a 5 min grace              |
 | `DELETE /api/v1/files/{fileId}`             | ticket + key   | Manual delete                                                                                     |
-| `DELETE /api/v1/files`                      | ticket + key   | Delete everything in the drop                                                                     |
+| `DELETE /api/v1/files`                      | ticket + key   | Delete every published file in the drop → `{deleted}`                                             |
 | `GET /healthz`                              | —              | Liveness                                                                                          |
 
 Errors use one envelope, `{ "error": { "code": "QUOTA_DROP_BYTES", "message": "…" } }`, with stable codes: `RATE_LIMITED` (+`Retry-After`), `POW_INVALID`, `TICKET_INVALID`, `UPLOADS_DISABLED`, `KEY_REQUIRED`, `KEY_INVALID`, `KEY_EXPIRED`, `QUOTA_FILE_SIZE`, `QUOTA_DROP_BYTES`, `QUOTA_DROP_FILES`, `QUOTA_KEY_DAILY`, `QUOTA_KEY_LIVE`, `QUOTA_GLOBAL`, `DISK_LOW`, `BAD_CHUNK`, `UPLOAD_INCOMPLETE`, `BAD_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `GONE`, `TTL_INVALID`, `PAYLOAD_TOO_LARGE`, `INTERNAL`. `shared/contract.ts` (`ERROR_STATUS`) maps each code to its HTTP status. All timestamps are epoch milliseconds.
@@ -147,7 +150,7 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
   - expired files, burn files claimed longer ago than the grace period, and drop folders left empty.
 
   Entries it doesn't recognise are counted and left alone. `instance.json` stores `kdfIterations`, because changing `DD_KDF_ITERATIONS` later must not change existing drops' keys: the server keeps the stored value and logs a warning.
-- **Sweeper**, every 60 s: deletes expired files, burn files claimed more than 5 min ago, partial uploads idle for over 1 h, files of keys revoked with `--purge`, and empty drop folders. It also flushes `key-usage.json`.
+- **Sweeper**, every 60 s: deletes expired files, burn files claimed more than 5 min ago, partial uploads idle for over 1 h, files of keys revoked with `--purge` (normally purged when `keys.json` is loaded; the sweeper finishes a purge that failed), and empty drop folders of drops with no upload in progress. `key-usage.json` is flushed by its own 60 s timer.
 
 ---
 
@@ -256,7 +259,7 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 
 - Server: chunk GET; claim (burn → 410 on new chunk-0 requests, deletion after the grace period; keep mode → no-op); `DELETE` file and all (key required); a sweeper for expiry, burn, partials and purges.
 - `web/src/core/download.ts`: chunk fetch → decrypt → sink interface (`StreamSink` | `BlobSink`); the final-chunk check; claim only after full verification; sequential download-all.
-- **Tests:** byte-exact round trips (0 B, 1 B, 4 MiB, 4 MiB+1, 9 MiB); burn (second downloader gets `GONE` after the claim, while an in-flight download finishes within the grace period); keep mode survives repeated downloads; deleting without a key → `KEY_REQUIRED`; expiry and sweeping via the injected clock; tampered ciphertext on disk → client error, no claim sent.
+- **Tests:** byte-exact round trips (0 B, 1 B, 4 MiB, 4 MiB+1, 9 MiB); burn (second downloader gets `GONE` after the claim, while an in-flight download finishes within the grace period); keep mode survives repeated downloads; deleting without a key → `KEY_REQUIRED`; expiry and sweeping via the injected clock; tampered ciphertext on disk → client error, no claim sent. Also: the chunk endpoint's edges, deletion during a download, expiry during a download, a claim surviving a restart, "download all", and the download client under an instrumented `fetch`.
 - **Plaintext canary test (integration):** upload, via the core client, files whose names and contents contain unique marker strings (ASCII and non-ASCII, small and multi-chunk). Then scan every file under the data dir, plus captured server stdout/stderr, and fail if any marker appears as raw UTF-8 bytes. Also assert that the password and the derived encryption keys never appear. This catches a silently broken encryption path, which happened to Gokapi.
 
 ### M6 — UI: unlock view & upload

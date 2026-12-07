@@ -6,84 +6,21 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { API_PREFIX, CHUNK_SIZE, type ErrorBody } from '../../shared/contract.ts';
-import { ApiClientError, type Fetch } from '../../web/src/core/api.ts';
+import { CHUNK_SIZE } from '../../shared/contract.ts';
+import { ApiClientError } from '../../web/src/core/api.ts';
 import { type UploadOptions, uploadFile } from '../../web/src/core/upload.ts';
 import { addKeyWithCli } from '../helpers/cli.ts';
 import { TestClock } from '../helpers/clock.ts';
 import { assertLogsFree, type Drop, dropSecrets, openDrop, partFiles } from '../helpers/drops.ts';
 import { startTestServer, type TestServer } from '../helpers/server.ts';
-
-interface Call {
-  readonly method: string;
-  /** Path below /api/v1, e.g. `/uploads/<id>/chunks/0`. */
-  readonly path: string;
-  /** 1 for the first request with this method and path, 2 for the first retry… */
-  readonly attempt: number;
-}
-
-/** What to do with a request: pass it on, fail it, fake a reply, or send it and lose the reply. */
-type Fault = undefined | 'network' | 'lost' | Response;
-
-class Wire {
-  readonly calls: Call[] = [];
-  maxInFlightPuts = 0;
-  /** Delay before each chunk PUT is passed on, so concurrent PUTs overlap visibly. */
-  putDelayMs = 0;
-  /** Holds a request back until the returned promise settles. */
-  hold: (call: Call) => Promise<void> | undefined = () => undefined;
-  fault: (call: Call) => Fault = () => undefined;
-  onResponse: (call: Call, res: Response) => void = () => undefined;
-  private inFlightPuts = 0;
-  private readonly attempts = new Map<string, number>();
-
-  readonly fetch: Fetch = async (url, init) => {
-    const method = init.method ?? 'GET';
-    const path = new URL(url).pathname.slice(API_PREFIX.length);
-    const id = `${method} ${path}`;
-    const attempt = (this.attempts.get(id) ?? 0) + 1;
-    this.attempts.set(id, attempt);
-    const call: Call = { method, path, attempt };
-    this.calls.push(call);
-    const isPut = method === 'PUT';
-    if (isPut) this.maxInFlightPuts = Math.max(this.maxInFlightPuts, ++this.inFlightPuts);
-    try {
-      if (isPut && this.putDelayMs > 0) await sleep(this.putDelayMs);
-      await this.hold(call);
-      const fault = this.fault(call);
-      if (fault === 'network') throw new TypeError('fetch failed');
-      if (fault instanceof Response) return fault;
-      const res = await fetch(url, init);
-      if (fault === 'lost') {
-        await res.arrayBuffer();
-        throw new TypeError('fetch failed');
-      }
-      this.onResponse(call, res);
-      return res;
-    } finally {
-      if (isPut) this.inFlightPuts--;
-    }
-  };
-
-  count(method: string, pattern: RegExp): number {
-    return this.calls.filter((c) => c.method === method && pattern.test(c.path)).length;
-  }
-}
-
-const CHUNK = /\/chunks\/(\d+)$/;
-const chunkOf = (call: Call): number | undefined => {
-  const match = CHUNK.exec(call.path);
-  return call.method === 'PUT' && match ? Number(match[1]) : undefined;
-};
-
-function errorReply(status: number, code: string): Response {
-  const body: ErrorBody = { error: { code: code as ErrorBody['error']['code'], message: code } };
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
+import {
+  CHUNK_PATH as CHUNK,
+  chunkOf,
+  errorReply,
+  type Fault,
+  gate,
+  Wire,
+} from '../helpers/wire.ts';
 
 function file(size: number): File {
   return new File([randomBytes(size)], 'payload.bin', { lastModified: 0 });
@@ -127,17 +64,17 @@ describe('the upload client', () => {
 
   test('keeps three chunks in flight (or as configured)', async () => {
     const { drop, wire } = await open();
-    wire.putDelayMs = 50;
+    wire.chunkDelayMs = 50;
     const size = 3 * CHUNK_SIZE + 1;
     const info = await uploadFile(drop.session, file(size), options());
     assert.equal(info.size, size);
     assert.equal(wire.count('PUT', CHUNK), 4);
-    assert.equal(wire.maxInFlightPuts, 3);
+    assert.equal(wire.maxInFlightChunks, 3);
 
     const serial = await open();
-    serial.wire.putDelayMs = 20;
+    serial.wire.chunkDelayMs = 20;
     await uploadFile(serial.drop.session, file(size), options({ concurrency: 1 }));
-    assert.equal(serial.wire.maxInFlightPuts, 1);
+    assert.equal(serial.wire.maxInFlightChunks, 1);
     await settled(drop);
     await settled(serial.drop);
   });
@@ -247,7 +184,7 @@ describe('the upload client', () => {
   test('an abort while a chunk is on the wire cancels that request too', async () => {
     const { drop, wire } = await open();
     const controller = new AbortController();
-    wire.putDelayMs = 30;
+    wire.chunkDelayMs = 30;
     wire.fault = (call) => {
       if (chunkOf(call) === 0) controller.abort();
       return undefined;
@@ -315,7 +252,7 @@ describe('ticket renewal during uploads', () => {
     const wire = new Wire();
     const drop = await openDrop(server, { fetch: wire.fetch });
     secrets.push(...dropSecrets(drop));
-    wire.putDelayMs = 20;
+    wire.chunkDelayMs = 20;
     wire.onResponse = (call) => {
       if (call.method === 'POST' && call.path === '/uploads') clock.advance(60_000);
     };
@@ -332,16 +269,13 @@ describe('ticket renewal during uploads', () => {
     const wire = new Wire();
     const drop = await openDrop(server, { fetch: wire.fetch });
     secrets.push(...dropSecrets(drop));
-    let renewed: () => void = () => undefined;
-    const renewal = new Promise<void>((resolve) => {
-      renewed = resolve;
-    });
+    const renewal = gate();
     wire.onResponse = (call) => {
       if (call.method === 'POST' && call.path === '/uploads') clock.advance(60_000);
-      if (call.method === 'POST' && call.path === '/session') setTimeout(renewed, 20);
+      if (call.method === 'POST' && call.path === '/session') setTimeout(renewal.open, 20);
     };
     // Chunk 2 leaves with the old ticket but only reaches the server once the renewal is done.
-    wire.hold = (call) => (chunkOf(call) === 2 && call.attempt === 1 ? renewal : undefined);
+    wire.hold = (call) => (chunkOf(call) === 2 && call.attempt === 1 ? renewal.opened : undefined);
     const size = 2 * CHUNK_SIZE + 1;
     const info = await uploadFile(drop.session, file(size), options());
     assert.equal(info.size, size);

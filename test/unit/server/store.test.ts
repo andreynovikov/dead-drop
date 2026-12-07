@@ -244,6 +244,76 @@ describe('Store', () => {
     assert.deepEqual(await scanKeyUsage(join(dataDir, 'missing'), now), new Map());
   });
 
+  test('burn files: available until the grace after the claim runs out', async () => {
+    const drop = newDropKey();
+    const now = clock.now();
+    const burn = sampleRecord(now, { burn: true });
+    const keep = sampleRecord(now);
+    await writeDropFile(dataDir, drop, burn);
+    await writeDropFile(dataDir, drop, keep);
+    const { store } = await open();
+
+    const claimed = await store.claim(drop, burn.id, now);
+    assert.equal(claimed?.claimedAt, now);
+    const onDisk = JSON.parse(await readFile(store.paths(drop, burn.id).record, 'utf8'));
+    assert.equal(onDisk.claimedAt, now, 'persisted');
+    clock.advance(1000);
+    assert.equal((await store.claim(drop, burn.id, clock.now()))?.claimedAt, now, 'idempotent');
+    assert.equal((await store.claim(drop, keep.id, clock.now()))?.claimedAt, null, 'keep: no-op');
+    assert.equal(await store.claim(drop, newFileId(), clock.now()), undefined);
+
+    const record = store.getRecord(drop, burn.id) as FileRecord;
+    assert.equal(store.isAvailable(record, now + GRACE - 1), true);
+    assert.equal(store.isAvailable(record, now + GRACE), false);
+    assert.deepEqual(
+      new Map(store.listFiles(drop).map((f) => [f.id, f.claimed])),
+      new Map([
+        [burn.id, true],
+        [keep.id, false],
+      ]),
+    );
+    clock.advance(GRACE);
+    assert.deepEqual(
+      store.listFiles(drop).map((f) => f.id),
+      [keep.id],
+    );
+    assert.equal(store.totals().files, 2, 'still counted until swept');
+  });
+
+  test('a claim racing a delete never resurrects the record', async () => {
+    const { store } = await open();
+    for (let i = 0; i < 20; i++) {
+      const drop = newDropKey();
+      const record = sampleRecord(clock.now(), { burn: true });
+      const { json, bin } = await writeDropFile(dataDir, drop, record);
+      store.addRecord(drop, record);
+      const [claimed, deleted] = await Promise.all([
+        store.claim(drop, record.id, clock.now()),
+        store.deleteFile(drop, record.id),
+      ]);
+      assert.equal(claimed?.claimedAt, clock.now(), 'the claim went first');
+      assert.equal(deleted?.id, record.id);
+      assert.deepEqual(await ls(drop), [], `round ${i}: ${json} / ${bin}`);
+      assert.equal(store.getRecord(drop, record.id), undefined);
+    }
+  });
+
+  test('removeEmptyDrops removes only empty folders of idle drops', async () => {
+    const [withFile, empty, busy, junk] = [newDropKey(), newDropKey(), newDropKey(), newDropKey()];
+    await writeDropFile(dataDir, withFile, sampleRecord(clock.now()));
+    const { store } = await open();
+    for (const drop of [empty, busy, junk]) {
+      await mkdir(join(dataDir, DROPS_DIR, drop), { recursive: true });
+    }
+    await writeFile(join(dataDir, DROPS_DIR, junk, 'notes.txt'), 'x');
+    await mkdir(join(dataDir, DROPS_DIR, 'not-a-drop-key'));
+
+    assert.equal(await store.removeEmptyDrops((drop) => drop === busy), 1);
+    const left = (await readdir(join(dataDir, DROPS_DIR))).sort();
+    assert.deepEqual(left, [withFile, busy, junk, 'not-a-drop-key'].sort());
+    assert.equal(await store.removeEmptyDrops(() => false), 1, 'busy no more');
+  });
+
   test('addRecord refuses duplicate IDs', async () => {
     const { store } = await open();
     const drop = newDropKey();
