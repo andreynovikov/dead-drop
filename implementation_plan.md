@@ -32,7 +32,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 | 7   | Access control     | **Per-IP rate limits + proof-of-work + a managed list of upload keys**, each revocable on its own.                                                                                                                |
 | 8   | Privacy            | **No IPs or drop IDs persisted or logged.** Rate-limit state lives in memory only. Secrets travel in headers and bodies, never in URLs.                                                                           |
 | 9   | Empty key list     | **Uploads disabled** (secure default). Downloads still work.                                                                                                                                                      |
-| 10  | Key management     | **CLI subcommand** (`dead-drop keys add/list/revoke`) editing `/data/keys.json`, **hot-reloaded** (≤ 2 s). Only SHA-256 hashes of keys are stored.                                                                |
+| 10  | Key management     | **CLI subcommand** (`dead-drop keys add/list/revoke`) editing `/data/keys.json`, **hot-reloaded** (a watcher applies changes in ~0.1 s; a poll guarantees ≤ 2 s). Only SHA-256 hashes of keys are stored.         |
 | 11  | Key features       | **Revoke with `--purge`**, **optional expiry date**, **per-key quotas** (24 h volume + live bytes), **usage stats** in `keys list`.                                                                               |
 | 12  | Key in UI          | An "Upload key" field, **remembered in localStorage** by default, with a "Forget key" link. Sent only on upload/delete calls.                                                                                     |
 | 13  | After download     | **Uploader chooses per batch; "delete after first download" is on by default.** Burn happens after the downloader's browser confirms full decryption (5 min grace). Expiry is the backstop.                       |
@@ -57,6 +57,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - **Malformed `keys.json`** (for example after a bad hand edit): the server keeps the last good key set and logs an error. Parsing is strict (unknown fields are typos, so they're errors), and a deleted `keys.json` means no keys.
 - **Upload keys** look like `ddk_` + 43 base64url characters (256 bits). The CLI prints a key once, on stdout, with everything else on stderr, so `KEY=$(dead-drop keys add alice)` captures just the key. A label is unique among unrevoked keys, ignoring case. `revoke` takes a label or an ID. Running `revoke --purge` on an already-revoked key adds the purge. `--expires` takes `YYYY-MM-DD` (valid through that day, UTC), an ISO timestamp with a time zone, or a duration such as `30d`.
 - **Key errors:** with no usable key, every check gets `UPLOADS_DISABLED`. Otherwise a missing key gets `KEY_REQUIRED`, an unknown or revoked key gets `KEY_INVALID` (they are indistinguishable), and an expired key gets `KEY_EXPIRED`.
+- **keys.json hot reload:** the server watches the data directory rather than the file, because the CLI renames a temp file over `keys.json` and a watch on the file reports that unreliably. It reloads 100 ms after the last event, so an editor's multi-step save is read once. It also polls every 2 s regardless, because watchers miss changes on Docker Desktop bind mounts and network filesystems (and fail when inotify watches run out), and a revoke must never depend on an event arriving.
 - **CLI runs take a lock** (`keys.json.lock`, holding the PID; a dead process's lock is taken over), so two concurrent runs can't lose a revoke.
 - **Git:** `git init` in M0, one commit per milestone, no remote unless you add one.
 
@@ -239,7 +240,7 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 ### M3 — Upload keys & CLI
 
 - `keys.json` schema; `dead-drop keys add <label> [--expires DATE] [--daily SIZE] [--live SIZE]` prints the key once; `keys list` shows stats; `keys revoke <label> [--purge]`.
-- Hot reload (poll every 2 s, keeping the last good set on parse errors); expiry; `uploadsEnabled`; `POST /keys/check`; `key-usage.json` persistence (rolling 24 h hourly buckets, last-used day).
+- Hot reload (a data-directory watcher, plus a 2 s poll as the safety net, keeping the last good set on parse errors); expiry; `uploadsEnabled`; `POST /keys/check`; `key-usage.json` persistence (rolling 24 h hourly buckets, last-used day).
 - **Tests:** CLI against a temp dir (add/list/revoke, duplicate labels, bad dates and sizes). Integration: with an empty key list uploads are disabled; a new key works within 3 s; a revoked or expired key is rejected; `--purge` removes that key's files and nobody else's; a malformed `keys.json` keeps the old keys.
 
 ### M4 — Upload pipeline & quotas

@@ -1,8 +1,13 @@
 /**
- * The server's view of keys.json: polled every couple of seconds (hot reload), and the last good
- * key set is kept if the file becomes unparsable (implementation_plan.md §1, technical defaults).
+ * The server's view of keys.json, hot-reloaded: a watcher on the data directory applies changes
+ * within ~0.1 s, and a poll every couple of seconds is the safety net where watching doesn't work
+ * (Docker Desktop bind mounts, network filesystems, exhausted inotify watches). Revocation must
+ * never depend on an event arriving. The last good key set is kept if the file becomes unparsable
+ * (implementation_plan.md §1).
  */
+import { type FSWatcher, watch as fsWatch } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
 import { UPLOAD_KEY_HEADER } from '../../shared/contract.ts';
 import { isNotFound } from '../lib/atomic-fs.ts';
 import type { Clock } from '../lib/clock.ts';
@@ -20,12 +25,16 @@ import {
 } from './keys.ts';
 
 export const KEYS_POLL_MS = 2000;
+/** Editors save in several steps; reload once the burst of events has been quiet this long. */
+export const KEYS_SETTLE_MS = 100;
 
 export interface KeyStoreOptions {
   readonly clock: Clock;
   readonly logger: Logger;
   /** Called after every successful load with the IDs of keys revoked with --purge. */
   readonly onPurge?: (keyIds: readonly string[]) => Promise<void>;
+  /** Injectable for tests (e.g. a watcher that fails). */
+  readonly watch?: typeof fsWatch;
 }
 
 const MISSING = Symbol('missing');
@@ -38,6 +47,8 @@ export class KeyStore {
   /** Raw content of the last file we looked at (good or bad), to skip unchanged polls. */
   private lastSeen: string | typeof MISSING | undefined;
   private timer: NodeJS.Timeout | undefined;
+  private watcher: FSWatcher | undefined;
+  private settle: NodeJS.Timeout | undefined;
   private loading: Promise<void> | undefined;
 
   constructor(path: string, options: KeyStoreOptions) {
@@ -63,11 +74,15 @@ export class KeyStore {
       if (!this.loading) void this.reload();
     }, pollMs);
     this.timer.unref();
+    this.startWatcher();
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = undefined;
+    this.closeWatcher();
   }
 
   get(id: string): KeyRecord | undefined {
@@ -98,6 +113,46 @@ export class KeyStore {
     if (!record || status === 'revoked') throw new ApiError('KEY_INVALID', 'Unknown upload key');
     if (status === 'expired') throw new ApiError('KEY_EXPIRED', 'This upload key has expired');
     return record;
+  }
+
+  /**
+   * Watches the directory, not the file: the CLI replaces keys.json by renaming a temp file over
+   * it, which a watch on the file itself reports unreliably.
+   */
+  private startWatcher(): void {
+    const name = basename(this.path);
+    try {
+      this.watcher = (this.options.watch ?? fsWatch)(
+        dirname(this.path),
+        { persistent: false },
+        (_event, changed) => {
+          // Some platforms don't report the name; then any change in the directory counts.
+          if (changed === null || changed === name) this.scheduleReload();
+        },
+      );
+      this.watcher.on('error', (err) => this.watchFailed(err));
+    } catch (err) {
+      this.watchFailed(err);
+    }
+  }
+
+  private scheduleReload(): void {
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = setTimeout(() => {
+      this.settle = undefined;
+      void this.reload();
+    }, KEYS_SETTLE_MS);
+    this.settle.unref();
+  }
+
+  private watchFailed(err: unknown): void {
+    this.options.logger.warn('keys.watch_failed', { error: errorCode(err), fallback: 'polling' });
+    this.closeWatcher();
+  }
+
+  private closeWatcher(): void {
+    this.watcher?.close();
+    this.watcher = undefined;
   }
 
   private async load(): Promise<void> {

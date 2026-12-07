@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import type { watch } from 'node:fs';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ApiError } from '../../../server/domain/errors.ts';
-import { KeyStore } from '../../../server/domain/key-store.ts';
+import { KEYS_SETTLE_MS, KeyStore } from '../../../server/domain/key-store.ts';
 import {
   addKey,
   EMPTY_KEYS_FILE,
@@ -13,6 +15,7 @@ import {
   revokeKey,
   serializeKeysFile,
 } from '../../../server/domain/keys.ts';
+import { writeFileAtomic } from '../../../server/lib/atomic-fs.ts';
 import type { ErrorCode } from '../../../shared/contract.ts';
 import { TestClock } from '../../helpers/clock.ts';
 import { captureLogger } from '../../helpers/fixtures.ts';
@@ -174,17 +177,86 @@ describe('KeyStore', () => {
     assert.equal(log.lines.at(-1)?.error, 'EIO');
   });
 
-  test('polling picks up changes until stopped', async () => {
+  test('polling picks up changes; stop() ends polling and watching', async () => {
     await store.reload();
     store.start(10);
     const alice = addKey(EMPTY_KEYS_FILE, { label: 'alice' }, clock.now());
     await write(alice.file);
     await waitFor(() => store.uploadsEnabled);
     store.stop();
-    await write(revokeKey(alice.file, 'alice', { purge: false }, clock.now()).file);
-    await sleep(50);
+    await writeFileAtomic(
+      path,
+      serializeKeysFile(revokeKey(alice.file, 'alice', { purge: false }, clock.now()).file),
+    );
+    await sleep(KEYS_SETTLE_MS * 3);
     assert.equal(store.uploadsEnabled, true, 'no reload after stop()');
     assert.deepEqual(events().filter((e) => e === 'keys.loaded').length, 2);
+  });
+
+  test('a watched change applies long before the next poll', async () => {
+    await store.reload();
+    store.start(60_000);
+    const alice = addKey(EMPTY_KEYS_FILE, { label: 'alice' }, clock.now());
+    // Exactly how the CLI writes: temp file, then rename over keys.json.
+    await writeFileAtomic(path, serializeKeysFile(alice.file));
+    await waitFor(() => store.uploadsEnabled, 1000);
+    const revoked = revokeKey(alice.file, 'alice', { purge: false }, clock.now()).file;
+    await writeFileAtomic(path, serializeKeysFile(revoked));
+    await waitFor(() => !store.uploadsEnabled, 1000);
+  });
+
+  test('a hand edit saved in several steps is read once, when complete', async () => {
+    const alice = addKey(EMPTY_KEYS_FILE, { label: 'alice' }, clock.now());
+    await write(alice.file);
+    await store.reload();
+    store.start(60_000);
+    const text = serializeKeysFile(addKey(alice.file, { label: 'bob' }, clock.now()).file);
+    const handle = await open(path, 'w'); // in place, like many editors
+    await handle.write(text.slice(0, 40));
+    await sleep(KEYS_SETTLE_MS / 5); // a pause, but well inside the settle window
+    await handle.write(text.slice(40));
+    await handle.close();
+    await waitFor(() => events().filter((e) => e === 'keys.loaded').length === 2, 1000);
+    assert.ok(!events().includes('keys.invalid'), 'the half-written file was never parsed');
+  });
+
+  test('if watching fails, polling still applies changes', async () => {
+    const throwing = (() => {
+      throw Object.assign(new Error('no inotify watches left'), { code: 'ENOSPC' });
+    }) as unknown as typeof watch;
+    const polled = new KeyStore(path, { clock, logger: log.logger, watch: throwing });
+    try {
+      polled.start(20);
+      const warning = log.lines.at(-1);
+      assert.equal(warning?.level, 'warn');
+      assert.equal(warning?.event, 'keys.watch_failed');
+      assert.equal(warning?.error, 'ENOSPC');
+      assert.equal(warning?.fallback, 'polling');
+      await write(addKey(EMPTY_KEYS_FILE, { label: 'alice' }, clock.now()).file);
+      await waitFor(() => polled.uploadsEnabled);
+    } finally {
+      polled.stop();
+    }
+  });
+
+  test('a watcher that errors later is closed, and polling carries on', async () => {
+    const fake = new FakeWatcher();
+    const polled = new KeyStore(path, {
+      clock,
+      logger: log.logger,
+      watch: (() => fake) as unknown as typeof watch,
+    });
+    try {
+      polled.start(20);
+      fake.emit('error', Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+      assert.equal(fake.closed, true);
+      assert.equal(log.lines.at(-1)?.event, 'keys.watch_failed');
+      assert.equal(log.lines.at(-1)?.error, 'EMFILE');
+      await write(addKey(EMPTY_KEYS_FILE, { label: 'alice' }, clock.now()).file);
+      await waitFor(() => polled.uploadsEnabled);
+    } finally {
+      polled.stop();
+    }
   });
 
   test('concurrent reloads see the latest file', async () => {
@@ -196,6 +268,13 @@ describe('KeyStore', () => {
     assert.equal(store.uploadsEnabled, false);
   });
 });
+
+class FakeWatcher extends EventEmitter {
+  closed = false;
+  close(): void {
+    this.closed = true;
+  }
+}
 
 function captureError(fn: () => unknown): ApiError {
   try {
