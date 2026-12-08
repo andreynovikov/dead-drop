@@ -127,6 +127,42 @@ describe('the sweeper', () => {
     }
   });
 
+  test('a key purged while the server was down: the restart deletes its files unread', async () => {
+    let [alice, mallory] = ['', ''];
+    const before = await startTestServer({
+      setup: async (dir) => {
+        alice = (await addKeyWithCli(dir, 'alice')).key;
+        mallory = (await addKeyWithCli(dir, 'mallory')).key;
+      },
+    });
+    let server = before;
+    try {
+      const drop = await openDrop(before);
+      const kept = await publish(drop, alice, 10, 3600);
+      const doomed = await publish(drop, mallory, 20, 3600);
+      await before.stop();
+      assert.equal((await runKeys(before.dataDir, ['revoke', 'mallory', '--purge'])).code, 0);
+      server = await startTestServer({ dataDir: before.dataDir });
+
+      const rebuilt = server.logs.find((l) => l.event === 'store.rebuilt');
+      assert.deepEqual([rebuilt?.files, rebuilt?.purged], [1, 1]);
+      const [keysAt = -1, filesAt = -1] = ['keys.loaded', 'store.rebuilt'].map((event) =>
+        server.logs.findIndex((l) => l.event === event),
+      );
+      assert.ok(keysAt !== -1 && keysAt < filesAt, 'the keys are read first');
+      assert.deepEqual(
+        (await readdir(join(server.dataDir, DROPS_DIR, drop.dropKey))).sort(),
+        [`${kept.id}.bin`, `${kept.id}.json`].sort(),
+      );
+      assert.equal(server.services.store.totals().bytes, 10);
+      for (const s of [before, server]) {
+        assertLogsFree(s, [alice, mallory, kept.id, doomed.id, ...dropSecrets(drop)]);
+      }
+    } finally {
+      await server.close(); // `before` itself if the restart never happened
+    }
+  });
+
   test('runs by itself on its interval; concurrent runs share one pass', async () => {
     const clock = new TestClock();
     let key = '';

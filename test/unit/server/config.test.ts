@@ -93,6 +93,7 @@ describe('loadConfig', () => {
       keyDailyBytes: 5 * GiB,
       keyLiveBytes: 5 * GiB,
       maxTotalBytes: 20 * GiB,
+      maxTotalFiles: 100_000,
       minFreeBytes: 5 * GiB,
       minFreePercent: 10,
     });
@@ -150,6 +151,7 @@ describe('loadConfig', () => {
     rejects({ DD_POW_DIFFICULTY: '41' }, /^DD_POW_DIFFICULTY:/);
     rejects({ DD_KDF_ITERATIONS: '1000' }, /^DD_KDF_ITERATIONS:/);
     rejects({ DD_MIN_FREE_PERCENT: '100' }, /^DD_MIN_FREE_PERCENT:/);
+    rejects({ DD_MAX_TOTAL_FILES: '0' }, /^DD_MAX_TOTAL_FILES:/);
     rejects({ DD_LOG_LEVEL: 'verbose' }, /^DD_LOG_LEVEL:/);
     rejects({ DD_TRUSTED_PROXIES: '10.0.0.0/33' }, /^DD_TRUSTED_PROXIES:/);
     rejects({ DD_BASE_PATH: 'drop' }, /^DD_BASE_PATH: must be "\/" or a path/);
@@ -158,6 +160,8 @@ describe('loadConfig', () => {
   test('contradictory settings are rejected', () => {
     rejects({ DD_MAX_FILE_BYTES: '3GiB' }, /DD_MAX_FILE_BYTES exceeds DD_MAX_DROP_BYTES/);
     rejects({ DD_MAX_DROP_BYTES: '30GiB' }, /DD_MAX_DROP_BYTES exceeds DD_MAX_TOTAL_BYTES/);
+    rejects({ DD_MAX_TOTAL_FILES: '49' }, /DD_MAX_DROP_FILES exceeds DD_MAX_TOTAL_FILES/);
+    assert.equal(loadConfig({ DD_MAX_TOTAL_FILES: '50' }).limits.maxTotalFiles, 50);
     rejects({ DD_KEY_DAILY_BYTES: '100MiB' }, /per-key quota/);
     rejects({ DD_TTL_CHOICES: '1h,1h' }, /duplicates/);
     rejects({ DD_TTL_CHOICES: '1h,14d' }, /above DD_MAX_TTL/);

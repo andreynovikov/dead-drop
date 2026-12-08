@@ -214,6 +214,22 @@ describe('quotas, each at its exact boundary', () => {
       },
     ));
 
+  test('QUOTA_GLOBAL: DD_MAX_TOTAL_FILES, uploads in progress included', () =>
+    scenario(
+      { env: { DD_MAX_TOTAL_FILES: '3', DD_MAX_DROP_FILES: '3' }, keys: { alice: [], bob: [] } },
+      async (ctx) => {
+        // Empty files: no byte quota sees them, so only the file count can stop them.
+        await ctx.publish(await ctx.open(), 0);
+        await ctx.publish(await ctx.open(), 0, 'bob');
+        const c = await ctx.open();
+        const { uploadId } = await ctx.begin(c, 0);
+        const err = await rejectsWith(ctx.begin(await ctx.open(), 0, 'bob'), 'QUOTA_GLOBAL');
+        assert.equal(err.status, 507);
+        await cancel(c, uploadId);
+        await ctx.begin(c, 0, 'bob');
+      },
+    ));
+
   test('two uploads racing for the last free space: exactly one wins', { timeout: 20_000 }, () => {
     // statfs is the only await before the quota check; hold both requests there until both
     // have arrived, so they really do check concurrently.
@@ -287,6 +303,25 @@ describe('disk floor', () => {
         space.set({ free: 1000 + cipherSize(50), total: 5000 });
         await rejectsWith(ctx.begin(drop, 51), 'DISK_LOW');
         await ctx.begin(drop, 50);
+      },
+    );
+  });
+
+  test('DISK_LOW when free inodes would drop below DD_MIN_FREE_PERCENT of them', () => {
+    // A 10 % floor of 1000 inodes is 100; a new upload takes two, one in progress one more.
+    const space = disk({ free: 2 ** 40, total: 2 ** 41, freeFiles: 102, totalFiles: 1000 });
+    return scenario(
+      { env: { DD_MIN_FREE_PERCENT: '10' }, server: { statDisk: space.stat } },
+      async (ctx) => {
+        const drop = await ctx.open();
+        const first = await ctx.begin(drop, 0);
+        await rejectsWith(ctx.begin(drop, 0), 'DISK_LOW');
+        space.set({ free: 2 ** 40, total: 2 ** 41, freeFiles: 103, totalFiles: 1000 });
+        await ctx.begin(drop, 0);
+        await cancel(drop, first.uploadId);
+        // A filesystem without inode counts (btrfs reports zeros) isn't checked.
+        space.set({ free: 2 ** 40, total: 2 ** 41, freeFiles: 0, totalFiles: 0 });
+        await ctx.begin(drop, 0);
       },
     );
   });

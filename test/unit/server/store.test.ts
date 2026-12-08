@@ -98,6 +98,7 @@ describe('Store', () => {
       sizeMismatch: 1,
       expired: 1,
       burned: 1,
+      purged: 0,
       emptyDrop: 1,
     });
     assert.equal(report.ignored, 3);
@@ -130,7 +131,7 @@ describe('Store', () => {
     const first = await open();
     const second = await open();
     assert.deepEqual(second.report, first.report);
-    assert.deepEqual(Object.values(second.report.removed), Array(9).fill(0));
+    assert.deepEqual(Object.values(second.report.removed), Array(10).fill(0));
   });
 
   test('listing, usage and totals', async () => {
@@ -198,6 +199,26 @@ describe('Store', () => {
     assert.deepEqual(await ls(drop), [`${kept.id}.bin`, `${kept.id}.json`].sort());
     assert.deepEqual(store.totals(), { files: 1, bytes: 10, cipherBytes: cipherSize(10) });
     assert.deepEqual(store.keyQuotaUsage('k1'), { files: 1, bytes: 10 });
+  });
+
+  test('rebuild deletes the files of purged keys instead of indexing them', async () => {
+    const [a, b] = [newDropKey(), newDropKey()];
+    const doomed = sampleRecord(clock.now(), { keyId: 'bad', size: 1 });
+    const other = sampleRecord(clock.now(), { keyId: 'good', size: 4 });
+    await writeDropFile(dataDir, a, doomed);
+    await writeDropFile(dataDir, b, other);
+    const { logger } = captureLogger();
+    const { store, report } = await Store.open(dataDir, {
+      clock,
+      logger,
+      burnGraceMs: GRACE,
+      purgedKey: (keyId) => keyId === 'bad',
+    });
+    assert.equal(report.removed.purged, 1);
+    assert.equal(report.removed.emptyDrop, 1);
+    assert.deepEqual(store.filesOfKey('bad'), []);
+    assert.deepEqual(store.totals(), { files: 1, bytes: 4, cipherBytes: cipherSize(4) });
+    assert.deepEqual(await readdir(join(dataDir, DROPS_DIR)), [b]);
   });
 
   test("purgeKey deletes that key's files in every drop, and nobody else's", async () => {

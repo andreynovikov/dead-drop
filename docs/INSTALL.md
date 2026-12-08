@@ -488,19 +488,21 @@ setting.
 
 ### 8.3 Storage limits
 
-| Setting               | Default | Meaning                                                                                                                                         |
-| --------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DD_MAX_FILE_BYTES`   | `1GiB`  | Largest file, measured before encryption.                                                                                                       |
-| `DD_MAX_DROP_BYTES`   | `2GiB`  | Most bytes one drop (one password) can hold.                                                                                                    |
-| `DD_MAX_DROP_FILES`   | `50`    | Most files one drop can hold (1–10,000).                                                                                                        |
-| `DD_MAX_TOTAL_BYTES`  | `20GiB` | Most bytes stored on the server in total, including uploads in progress.                                                                        |
-| `DD_MIN_FREE_BYTES`   | `5GiB`  | Refuse new uploads when free disk space would drop below the larger of this and…                                                                |
-| `DD_MIN_FREE_PERCENT` | `10`    | …this percentage of the disk (0–99). Checked when an upload starts and again every 64 MiB written; an upload that crosses the floor is stopped. |
-| `DD_KEY_DAILY_BYTES`  | `5GiB`  | Default per-key volume in any rolling 24 hours (uploads in progress count; cancelled ones don't). Overridable per key with `keys add --daily`.  |
-| `DD_KEY_LIVE_BYTES`   | `5GiB`  | Default per-key amount stored at once. Overridable per key with `keys add --live`.                                                              |
+| Setting               | Default  | Meaning                                                                                                                                                                                                                |
+| --------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_MAX_FILE_BYTES`   | `1GiB`   | Largest file, measured before encryption.                                                                                                                                                                              |
+| `DD_MAX_DROP_BYTES`   | `2GiB`   | Most bytes one drop (one password) can hold.                                                                                                                                                                           |
+| `DD_MAX_DROP_FILES`   | `50`     | Most files one drop can hold (1–10,000).                                                                                                                                                                               |
+| `DD_MAX_TOTAL_BYTES`  | `20GiB`  | Most bytes stored on the server in total, including uploads in progress.                                                                                                                                               |
+| `DD_MAX_TOTAL_FILES`  | `100000` | Most files stored on the server in total, including uploads in progress. Empty files cost no bytes, so this is what limits them; each file also takes up to ~5 KB of the server's memory.                              |
+| `DD_MIN_FREE_BYTES`   | `5GiB`   | Refuse new uploads when free disk space would drop below the larger of this and…                                                                                                                                       |
+| `DD_MIN_FREE_PERCENT` | `10`     | …this percentage of the disk (0–99). Checked when an upload starts and again every 64 MiB written; an upload that crosses the floor is stopped. New uploads also need this percentage of the filesystem's inodes free. |
+| `DD_KEY_DAILY_BYTES`  | `5GiB`   | Default per-key volume in any rolling 24 hours (uploads in progress count; cancelled ones don't). Overridable per key with `keys add --daily`.                                                                         |
+| `DD_KEY_LIVE_BYTES`   | `5GiB`   | Default per-key amount stored at once. Overridable per key with `keys add --live`.                                                                                                                                     |
 
 These must be consistent, or the server won't start: `DD_MAX_FILE_BYTES` ≤ `DD_MAX_DROP_BYTES` ≤
-`DD_MAX_TOTAL_BYTES`, and `DD_MAX_FILE_BYTES` must not exceed either per-key default. All quotas count file
+`DD_MAX_TOTAL_BYTES`, `DD_MAX_DROP_FILES` ≤ `DD_MAX_TOTAL_FILES`, and `DD_MAX_FILE_BYTES` must not exceed
+either per-key default. All quotas count file
 sizes before encryption; encryption adds 16 bytes per 4 MiB, which only the free-space floor accounts for.
 
 ### 8.4 Expiry and deletion
@@ -701,8 +703,8 @@ or the CLI ran as another user and the server can't read `keys.json`. Run the CL
 configuration error at startup, which the container then repeats on every restart.
 
 **"The server is running out of space" / "The server is full right now".** Free disk space fell below
-the floor (`DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`), or the stored total reached
-`DD_MAX_TOTAL_BYTES`. Files
+the floor (`DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`, of bytes or of inodes: `df -i` shows those), or the
+stored total reached `DD_MAX_TOTAL_BYTES` or `DD_MAX_TOTAL_FILES`. Files
 expire on their own; you can also raise the limits or add disk.
 
 **Where are the access logs?** There are none, on purpose: neither the app nor the shipped nginx config

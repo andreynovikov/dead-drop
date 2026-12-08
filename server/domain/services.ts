@@ -69,10 +69,15 @@ export interface ServiceOptions {
   readonly rateLogMs?: number;
 }
 
-/** Free and total bytes of the filesystem holding `path`. */
+/** Free and total bytes and inodes of the filesystem holding `path`. */
 export const statDisk: StatDisk = async (path) => {
   const s = await statfs(path);
-  return { free: s.bavail * s.bsize, total: s.blocks * s.bsize };
+  return {
+    free: s.bavail * s.bsize,
+    total: s.blocks * s.bsize,
+    freeFiles: s.ffree,
+    totalFiles: s.files,
+  };
 };
 
 export async function createServices(options: ServiceOptions): Promise<Services> {
@@ -83,16 +88,12 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     logger,
   });
   const secrets = new ServerSecrets(instance.serverSecret);
-  const { store } = await Store.open(config.dataDir, {
-    clock,
-    logger,
-    burnGraceMs: config.burnGraceMs,
-  });
-  const keyUsage = await KeyUsage.load(config.dataDir, { clock, logger });
+  let started = false;
   const keys = new KeyStore(join(config.dataDir, KEYS_FILE), {
     clock,
     logger,
     onPurge: async (keyIds) => {
+      if (!started) return; // the rebuild below deletes their files
       for (const keyId of keyIds) {
         const aborted = await uploads.abortKey(keyId);
         const { files, bytes } = await store.purgeKey(keyId);
@@ -100,6 +101,16 @@ export async function createServices(options: ServiceOptions): Promise<Services>
       }
     },
   });
+  // Keys first: the rebuild deletes the files of keys revoked with --purge instead of loading them.
+  await keys.reload();
+  const purged = new Set(keys.purgeKeyIds());
+  const { store } = await Store.open(config.dataDir, {
+    clock,
+    logger,
+    burnGraceMs: config.burnGraceMs,
+    purgedKey: (keyId) => purged.has(keyId),
+  });
+  const keyUsage = await KeyUsage.load(config.dataDir, { clock, logger });
   const uploads = new UploadService({
     config,
     clock,
@@ -112,7 +123,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
   });
   const files = new FileService({ store, clock, logger, burnGraceMs: config.burnGraceMs });
   const sweeper = new Sweeper({ store, uploads, keys, clock, logger });
-  await keys.reload();
+  started = true;
   keys.start(options.keysPollMs ?? KEYS_POLL_MS);
   const flushTimer = setInterval(
     () => void keyUsage.flush(),

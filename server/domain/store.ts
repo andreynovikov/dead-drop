@@ -33,6 +33,7 @@ export type RemovalReason =
   | 'sizeMismatch'
   | 'expired'
   | 'burned'
+  | 'purged'
   | 'emptyDrop';
 
 export interface RebuildReport {
@@ -61,6 +62,11 @@ export interface StoreOptions {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly burnGraceMs: number;
+  /**
+   * Whether a key was revoked with --purge: the rebuild deletes its files instead of indexing
+   * them, so a purge takes effect even when indexing everything is what keeps failing.
+   */
+  readonly purgedKey?: (keyId: string) => boolean;
 }
 
 export interface FilePaths {
@@ -338,7 +344,7 @@ export class Store {
   }
 
   private async rebuild(): Promise<RebuildReport> {
-    const { clock, logger, burnGraceMs } = this.options;
+    const { clock, logger, burnGraceMs, purgedKey } = this.options;
     const now = clock.now();
     const removed: Record<RemovalReason, number> = {
       partial: 0,
@@ -349,6 +355,7 @@ export class Store {
       sizeMismatch: 0,
       expired: 0,
       burned: 0,
+      purged: 0,
       emptyDrop: 0,
     };
     let ignored = 0;
@@ -417,6 +424,7 @@ export class Store {
         else if (record.expiresAt <= now) await drop('expired');
         else if (record.claimedAt !== null && record.claimedAt + burnGraceMs <= now)
           await drop('burned');
+        else if (purgedKey?.(record.keyId)) await drop('purged');
         else this.addRecord(dropKey, record);
       }
 

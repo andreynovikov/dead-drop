@@ -31,6 +31,8 @@ export interface Config {
     readonly keyDailyBytes: number;
     readonly keyLiveBytes: number;
     readonly maxTotalBytes: number;
+    /** Files stored in total, uploads in progress included: bounds the index and the inodes used. */
+    readonly maxTotalFiles: number;
     readonly minFreeBytes: number;
     readonly minFreePercent: number;
   };
@@ -74,6 +76,7 @@ const DEFAULTS = {
   DD_KEY_DAILY_BYTES: '5GiB',
   DD_KEY_LIVE_BYTES: '5GiB',
   DD_MAX_TOTAL_BYTES: '20GiB',
+  DD_MAX_TOTAL_FILES: '100000',
   DD_MIN_FREE_BYTES: '5GiB',
   DD_MIN_FREE_PERCENT: '10',
   DD_TTL_CHOICES: '1h,1d,3d,7d',
@@ -151,6 +154,7 @@ export function loadConfig(env: Env = process.env): Config {
       keyDailyBytes: field('DD_KEY_DAILY_BYTES', bytes(1)),
       keyLiveBytes: field('DD_KEY_LIVE_BYTES', bytes(1)),
       maxTotalBytes: field('DD_MAX_TOTAL_BYTES', bytes(1)),
+      maxTotalFiles: field('DD_MAX_TOTAL_FILES', int(1, 100_000_000)),
       minFreeBytes: field('DD_MIN_FREE_BYTES', bytes(0)),
       minFreePercent: field('DD_MIN_FREE_PERCENT', int(0, 99)),
     },
@@ -180,6 +184,9 @@ function checkConsistency(c: Config): void {
   }
   if (limits.maxDropBytes > limits.maxTotalBytes) {
     fail('DD_MAX_DROP_BYTES exceeds DD_MAX_TOTAL_BYTES');
+  }
+  if (limits.maxDropFiles > limits.maxTotalFiles) {
+    fail('DD_MAX_DROP_FILES exceeds DD_MAX_TOTAL_FILES');
   }
   if (limits.maxFileBytes > limits.keyDailyBytes || limits.maxFileBytes > limits.keyLiveBytes) {
     fail(

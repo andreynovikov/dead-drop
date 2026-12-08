@@ -30,6 +30,12 @@ import type { Store } from './store.ts';
 export interface DiskSpace {
   readonly free: number;
   readonly total: number;
+  /**
+   * Free and total inodes. Left out, or a total of 0 (btrfs reports no inode counts), skips the
+   * inode check.
+   */
+  readonly freeFiles?: number;
+  readonly totalFiles?: number;
 }
 export type StatDisk = (path: string) => Promise<DiskSpace>;
 
@@ -501,11 +507,19 @@ export class UploadService {
     if (size > room.liveBytes) {
       fail('QUOTA_KEY_LIVE', 'This upload key has too much stored already');
     }
-    if (store.totals().bytes + sum(inFlight, bytesOf) + size > limits.maxTotalBytes) {
+    const totals = store.totals();
+    if (totals.bytes + sum(inFlight, bytesOf) + size > limits.maxTotalBytes) {
       fail('QUOTA_GLOBAL', 'The server is full');
+    }
+    if (totals.files + inFlight.length + 1 > limits.maxTotalFiles) {
+      fail('QUOTA_GLOBAL', 'The server holds as many files as it may');
     }
     const pending = sum(inFlight, (u) => u.cipherSize - u.written);
     if (disk.free - pending - cipherSize(size) < this.diskFloor(disk)) {
+      fail('DISK_LOW', 'The server is low on disk space');
+    }
+    // Each upload in progress still needs an inode for its record; this one needs two.
+    if (this.inodesLow(disk, inFlight.length + 2)) {
       fail('DISK_LOW', 'The server is low on disk space');
     }
   }
@@ -513,6 +527,17 @@ export class UploadService {
   private diskFloor(disk: DiskSpace): number {
     const { minFreeBytes, minFreePercent } = this.options.config.limits;
     return Math.max(minFreeBytes, Math.ceil((disk.total * minFreePercent) / 100));
+  }
+
+  /**
+   * Whether taking `needed` inodes would leave fewer than DD_MIN_FREE_PERCENT of them free. Empty
+   * files cost the byte floor next to nothing, so it can't see the disk running out of inodes.
+   */
+  private inodesLow(disk: DiskSpace, needed: number): boolean {
+    const { freeFiles, totalFiles } = disk;
+    if (freeFiles === undefined || !totalFiles) return false;
+    const floor = Math.ceil((totalFiles * this.options.config.limits.minFreePercent) / 100);
+    return freeFiles - needed < floor;
   }
 
   /** Every DISK_RECHECK_BYTES written, statfs again; the upload that crosses the floor stops. */
