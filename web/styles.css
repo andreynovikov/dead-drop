@@ -833,6 +833,10 @@ body {
   color: var(--destructive);
 }
 
+.file-row[data-state="kept"] .file-status {
+  color: var(--muted-foreground);
+}
+
 .file-actions {
   flex: none;
   display: flex;

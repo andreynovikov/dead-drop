@@ -3,6 +3,7 @@ import { uploadKey } from './env.ts';
 import { expect, test } from './fixtures.ts';
 import {
   bytes,
+  dismissBurned,
   download,
   fileList,
   fileRow,
@@ -90,7 +91,7 @@ test('a burn file disappears from both lists after one download; a keep file sta
   await expect(
     page.getByText(`Downloaded “${burn.name}”. It was deleted from the drop.`),
   ).toBeVisible();
-  await expect(fileRow(page, burn.name)).toHaveCount(0);
+  await dismissBurned(page, burn.name);
 
   // The uploader's list loses it at its next refresh; the keep file stays in both.
   await uploader.getByRole('button', { name: 'Refresh the file list' }).click();
@@ -237,7 +238,7 @@ test('a name with a lone surrogate saves under a well-formed name, and only then
   await expect(
     page.getByText(`Downloaded “${shown}”. It was deleted from the drop.`),
   ).toBeVisible();
-  await expect(fileRow(page, shown)).toHaveCount(0);
+  await dismissBurned(page, shown);
 });
 
 test('a cancelled or tampered download saves nothing and never burns the file', async ({
@@ -318,7 +319,7 @@ test('a cancelled or tampered download saves nothing and never burns the file', 
   const third = await recipient(await page.context().newPage());
   const saved = await download(third, secret.name, { expectWarning: mode === 'blob' });
   expect(sha256(saved.bytes)).toBe(sha256(secret.buffer));
-  await expect(fileRow(third, secret.name)).toHaveCount(0);
+  await dismissBurned(third, secret.name);
   expect(started).toHaveLength(mode === 'stream' ? 3 : 1);
 });
 
@@ -466,5 +467,51 @@ test.describe('with service workers blocked', () => {
 
     const savedLarge = await download(page, large.name, { expectWarning: true });
     expect(sha256(savedLarge.bytes)).toBe(sha256(large.buffer));
+  });
+
+  test('a burned Blob download stays on the page: Save again saves it again, Dismiss drops it', async ({
+    page,
+    browser,
+    pageWatch,
+  }) => {
+    // The page can't know whether the browser saved a Blob (Safari's prompt, a dismissed share
+    // sheet), yet the file is burned right after: so the page keeps it (review M1).
+    const once = { name: 'once.txt', mimeType: 'text/plain', buffer: bytes(9_000, 5) };
+    const { page: uploader, password } = await uploaderWith(browser, pageWatch, [once], {
+      burn: true,
+    });
+    await openDrop(page, password);
+    await expect(page.locator('#app')).toHaveAttribute('data-download', 'blob');
+    const first = await download(page, once.name);
+    expect(sha256(first.bytes)).toBe(sha256(once.buffer));
+
+    const row = fileRow(page, once.name);
+    await expect(row).toHaveAttribute('data-state', 'kept');
+    await expect(row.getByText('Deleted from the drop.', { exact: false })).toBeVisible();
+    await expect(row.getByRole('button', { name: `Download ${once.name}` })).toBeHidden();
+    await expect(row.getByRole('button', { name: `Delete ${once.name}` })).toBeHidden();
+    await expect(row.getByText('expires in', { exact: false })).toHaveCount(0);
+    await pageWatch.screenshot(page, 'kept');
+    await uploader.getByRole('button', { name: 'Refresh the file list' }).click();
+    await expect(fileRow(uploader, once.name)).toHaveCount(0); // burned on the server
+
+    // Saved again from the page's copy: the server isn't asked.
+    const chunkRequests: string[] = [];
+    page.on('request', (req) => {
+      if (req.url().includes('/chunks/')) chunkRequests.push(req.url());
+    });
+    const again = page.waitForEvent('download');
+    await row.getByRole('button', { name: `Save ${once.name} again` }).click();
+    const second = await readDownload(await again);
+    expect(second.name).toBe(first.name);
+    expect(sha256(second.bytes)).toBe(sha256(once.buffer));
+    expect(chunkRequests).toEqual([]);
+
+    // A refresh keeps it; Dismiss lets it go.
+    await page.getByRole('button', { name: 'Refresh the file list' }).click();
+    await expect(row).toHaveAttribute('data-state', 'kept');
+    await row.getByRole('button', { name: `Dismiss ${once.name}` }).click();
+    await expect(row).toHaveCount(0);
+    await expect(page.getByText('No files yet.', { exact: false })).toBeVisible();
   });
 });

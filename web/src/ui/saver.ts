@@ -15,8 +15,12 @@ export type DownloadMode = 'stream' | 'blob';
 /** Revoking the URL too soon can break a download that is still being written. */
 const BLOB_URL_LIFETIME_MS = 60_000;
 
-/** Collects the file, then hands it to the browser as a download once every chunk is verified. */
-class SavingBlobSink extends BlobSink {
+/**
+ * Collects the file, then hands it to the browser as a download once every chunk is verified.
+ * The page can't tell whether the browser saved it (a dismissed prompt or share sheet looks the
+ * same), and the file is claimed right after, so the page keeps the Blob for `save()` again (review M1).
+ */
+export class SavingBlobSink extends BlobSink {
   private readonly name: string;
 
   constructor(name: string) {
@@ -27,6 +31,11 @@ class SavingBlobSink extends BlobSink {
 
   override async close(): Promise<void> {
     await super.close();
+    this.save();
+  }
+
+  /** Hands the collected file to the browser as a download (again). */
+  save(): void {
     const url = URL.createObjectURL(this.blob());
     const link = h('a', { href: url, download: this.name, hidden: '' });
     document.body.append(link);

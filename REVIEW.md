@@ -22,7 +22,7 @@ File references are `path:line` at `c139b29`.
 | ID  | Severity | Area                | Finding                                                                                    | Status                                              |
 | --- | -------- | ------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------- |
 | H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour | Partly fixed (2, 4); 1, 3, 5 open                   |
-| M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              | Fixed (fix 4 open)                                  |
+| M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              | Fixed                                               |
 | M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Fixed (2, 3, 4, recovery); 1 declined               |
 | M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Fixed                                               |
 | M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Fixed                                               |
@@ -105,14 +105,17 @@ client that resumes wants longer, so it depends on fix 1) and fix 5 (a wake lock
 
 ### M1. A burn file can be claimed although the browser saved nothing
 
-**Status:** fixes 1–3 done. The worker builds its response first and posts `started` only after `respondWith`,
-or `failed` (the page then saves through a Blob). `displayName` replaces lone surrogates with U+FFFD, so every
-name is well-formed. `PortSink.close()` waits for the pull that follows the last chunk, so a streamed file
-counts as saved only once the browser has taken all of it. A download the browser stops reading for 2 minutes
-fails unclaimed ("Your browser stopped saving the file…"). Tests: unit tests for lone surrogates, and an e2e
-download of a name with a lone surrogate, uploaded from Node as a modified client would. **Fix 4 (the Blob
-path claims right after `link.click()`) needs your decision:** keep it, add a "Save again" action, or confirm
-before burning.
+**Status:** Fixed. Fixes 1–3: the worker builds its response first and posts `started` only after
+`respondWith`, or `failed` (the page then saves through a Blob). `displayName` replaces lone surrogates with
+U+FFFD, so every name is well-formed. `PortSink.close()` waits for the pull that follows the last chunk, so a
+streamed file counts as saved only once the browser has taken all of it. A download the browser stops reading
+for 2 minutes fails unclaimed ("Your browser stopped saving the file…"). Tests: unit tests for lone
+surrogates, and an e2e download of a name with a lone surrogate, uploaded from Node as a modified client
+would. Fix 4, by decision "Save again": the Blob path still claims right after `link.click()`, but a burned
+file saved through a Blob stays in the list (state `kept`, only its size, "Deleted from the drop. A copy stays
+on this page until you dismiss it…") with "Save again", which saves the page's copy without asking the server,
+and Dismiss, which drops it. Kept rows are skipped by "Download all" and "Delete all" and survive refreshes.
+E2E on WebKit and on Chromium and Firefox with service workers blocked; checked by mutation.
 
 **Confirmed** for the trigger below (code, plus Node checks of `JSON.parse` and `encodeURIComponent`);
 other triggers **plausible**.

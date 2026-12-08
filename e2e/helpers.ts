@@ -88,6 +88,19 @@ export function fileRow(page: Page, name: string): Locator {
     .filter({ has: page.locator('.file-name').getByText(name, { exact: true }) });
 }
 
+/**
+ * After a burn file's download: its row leaves the list, or on the Blob path stays with "Save
+ * again" until dismissed (review M1); this dismisses it and waits until the row is gone.
+ */
+export async function dismissBurned(page: Page, name: string): Promise<void> {
+  const row = fileRow(page, name);
+  if ((await page.locator('#app').getAttribute('data-download')) === 'blob') {
+    await expect(row.getByRole('button', { name: `Save ${name} again` })).toBeVisible();
+    await row.getByRole('button', { name: `Dismiss ${name}` }).click();
+  }
+  await expect(row).toHaveCount(0);
+}
+
 /** Uploads `files` as one batch (burn on or off) and waits until every one is in the list. */
 export async function upload(
   page: Page,

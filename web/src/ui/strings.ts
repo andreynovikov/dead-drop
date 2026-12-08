@@ -75,6 +75,11 @@ export const strings = {
   downloadFile: (name: string) => `Download ${name}`,
   cancelDownload: (name: string) => `Cancel download: ${name}`,
   deleteFile: (name: string) => `Delete ${name}`,
+  saveAgainFile: (name: string) => `Save ${name} again`,
+  dismissFile: (name: string) => `Dismiss ${name}`,
+  saveAgain: 'Save again',
+  keptOnPage:
+    'Deleted from the drop. A copy stays on this page until you dismiss it, in case it wasn’t saved.',
   downloadAll: 'Download all',
   stopDownloads: 'Stop downloads',
   deleteAll: 'Delete all',

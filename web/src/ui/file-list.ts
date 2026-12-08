@@ -8,7 +8,7 @@
 import type { FileInfo } from '../../../shared/contract.ts';
 import { base64urlDecode } from '../../../shared/encoding.ts';
 import { decryptMeta, type FileMeta } from '../core/crypto.ts';
-import { downloadFile, type SinkFactory } from '../core/download.ts';
+import { type DownloadSink, downloadFile, type SinkFactory } from '../core/download.ts';
 import { displayName } from '../core/filename.ts';
 import { formatBytes } from '../core/format.ts';
 import type { DropSession } from '../core/session.ts';
@@ -16,6 +16,7 @@ import { uploadKeyFormat } from '../core/upload-key.ts';
 import { badge, button, confirmDialog, field, icons, progressBar, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { codeOf, isAbort, keyFormatProblem, messageFor } from './errors.ts';
+import { SavingBlobSink } from './saver.ts';
 import { strings } from './strings.ts';
 
 export interface FileListOptions {
@@ -43,12 +44,15 @@ export interface FileListView {
   destroy(): void;
 }
 
-type RowState = 'idle' | 'downloading' | 'done' | 'failed';
+/** `kept`: a burned file saved through a Blob, which the page keeps for "Save again" (review M1). */
+type RowState = 'idle' | 'downloading' | 'done' | 'failed' | 'kept';
 
 interface Row {
   file: FileInfo;
   label: string;
   controller: AbortController | undefined;
+  /** The file's Blob, kept after it burned until the user dismisses it. */
+  kept: SavingBlobSink | undefined;
   readonly el: HTMLLIElement;
   readonly name: HTMLElement;
   readonly details: HTMLElement;
@@ -57,6 +61,8 @@ interface Row {
   readonly download: HTMLButtonElement;
   readonly cancel: HTMLButtonElement;
   readonly remove: HTMLButtonElement | null;
+  readonly again: HTMLButtonElement;
+  readonly dismiss: HTMLButtonElement;
 }
 
 /** Errors meaning the file is gone: the list is out of date. */
@@ -94,6 +100,8 @@ export function fileListView(options: FileListOptions): FileListView {
     row.download.setAttribute('aria-label', strings.downloadFile(row.label));
     row.cancel.setAttribute('aria-label', strings.cancelDownload(row.label));
     row.remove?.setAttribute('aria-label', strings.deleteFile(row.label));
+    row.again.setAttribute('aria-label', strings.saveAgainFile(row.label));
+    row.dismiss.setAttribute('aria-label', strings.dismissFile(row.label));
   };
 
   // ── Rows ──
@@ -103,8 +111,11 @@ export function fileListView(options: FileListOptions): FileListView {
     if (state !== 'failed') delete row.el.dataset.error;
     row.status.textContent = text;
     row.progress.hidden = state !== 'downloading';
-    row.download.hidden = state === 'downloading';
+    row.download.hidden = state === 'downloading' || state === 'kept';
     row.cancel.hidden = state !== 'downloading';
+    if (row.remove) row.remove.hidden = state === 'kept';
+    row.again.hidden = state !== 'kept';
+    row.dismiss.hidden = state !== 'kept';
   };
 
   const renderDetails = (row: Row): void => {
@@ -125,6 +136,19 @@ export function fileListView(options: FileListOptions): FileListView {
       { variant: 'outline', size: 'sm', attrs: { 'data-action': 'download' } },
     );
     const cancel = button(icons.x(), { variant: 'ghost', size: 'icon' });
+    const again = button(
+      [icons.download(), h('span', { class: 'label-wide' }, strings.saveAgain)],
+      {
+        variant: 'outline',
+        size: 'sm',
+        attrs: { 'data-action': 'save-again' },
+      },
+    );
+    const dismiss = button(icons.x(), {
+      variant: 'ghost',
+      size: 'icon',
+      attrs: { 'data-action': 'dismiss', title: strings.dismiss },
+    });
     const remove = options.canDelete
       ? button(icons.trash(), {
           variant: 'ghost',
@@ -136,6 +160,7 @@ export function fileListView(options: FileListOptions): FileListView {
       file,
       label: '…',
       controller: undefined,
+      kept: undefined,
       name,
       details: h('p', { class: 'file-meta' }),
       progress: progressBar(strings.download),
@@ -143,17 +168,25 @@ export function fileListView(options: FileListOptions): FileListView {
       download,
       cancel,
       remove,
+      again,
+      dismiss,
       el: h('li', { class: 'file-row' }),
     };
     row.el.append(
       h('span', { class: 'file-icon' }, icons.file()),
       h('div', { class: 'file-main' }, name, row.details, row.progress, row.status),
-      h('div', { class: 'file-actions' }, download, cancel, remove),
+      h('div', { class: 'file-actions' }, download, cancel, again, remove, dismiss),
     );
     rowOf.set(row.el, row);
     download.addEventListener('click', () => void downloadRow(row));
     cancel.addEventListener('click', () => row.controller?.abort());
     remove?.addEventListener('click', () => void deleteRow(row));
+    again.addEventListener('click', () => row.kept?.save());
+    dismiss.addEventListener('click', () => {
+      row.kept = undefined; // the Blob goes with the row
+      forget(row);
+      update();
+    });
     setState(row, 'idle');
     void metaOf(file).then((meta) => setLabel(row, meta));
     return row;
@@ -162,13 +195,18 @@ export function fileListView(options: FileListOptions): FileListView {
   // ── Downloading ──
 
   const downloadRow = async (row: Row): Promise<void> => {
-    if (row.controller) return;
+    if (row.controller || row.kept) return;
     const controller = new AbortController();
     row.controller = controller;
     row.progress.value = 0;
     setState(row, 'downloading', strings.downloadStarting);
+    let sink: DownloadSink | undefined;
+    const openSink: SinkFactory = async (meta, file) => {
+      sink = await options.openSink(meta, file);
+      return sink;
+    };
     try {
-      const result = await downloadFile(session, row.file, options.openSink, {
+      const result = await downloadFile(session, row.file, openSink, {
         signal: controller.signal,
         onProgress: ({ receivedBytes, totalBytes }) => {
           row.progress.value = totalBytes === 0 ? 1 : receivedBytes / totalBytes;
@@ -177,7 +215,14 @@ export function fileListView(options: FileListOptions): FileListView {
       });
       setState(row, 'done', strings.downloaded);
       if (result.claimed) {
-        // Burned: it disappears from the list with the next refresh.
+        // Burned: it disappears from the list with the next refresh, unless the page saved it
+        // through a Blob. Then it stays, with "Save again", until dismissed.
+        if (sink instanceof SavingBlobSink) {
+          row.kept = sink;
+          setState(row, 'kept', strings.keptOnPage);
+          // No expiry or burn badge: it's gone from the drop.
+          setChildren(row.details, h('span', {}, formatBytes(row.file.size)));
+        }
         toast(strings.downloadedBurned(row.label), 'success');
         options.onChange();
       }
@@ -192,7 +237,7 @@ export function fileListView(options: FileListOptions): FileListView {
     } finally {
       row.controller = undefined;
       // The file left the list while it downloaded: its row stayed for the progress bar.
-      if (!session.files.some((f) => f.id === row.file.id && !f.claimed)) forget(row);
+      if (!row.kept && !session.files.some((f) => f.id === row.file.id && !f.claimed)) forget(row);
     }
   };
 
@@ -209,7 +254,7 @@ export function fileListView(options: FileListOptions): FileListView {
     // One file at a time (decision 20); a file that fails doesn't stop the others.
     for (const row of visibleRows()) {
       if (run.signal.aborted) break;
-      if (row.controller || !rows.has(row.file.id)) continue;
+      if (row.controller || row.kept || !rows.has(row.file.id)) continue;
       const stop = (): void => row.controller?.abort();
       run.signal.addEventListener('abort', stop);
       await downloadRow(row);
@@ -285,7 +330,7 @@ export function fileListView(options: FileListOptions): FileListView {
       })
     : null;
   deleteAll?.addEventListener('click', async () => {
-    const count = visibleRows().length;
+    const count = visibleRows().filter((row) => !row.kept).length;
     const prompt = keyPrompt();
     const confirmed = await confirmDialog({
       title: strings.deleteAllTitle,
@@ -329,7 +374,7 @@ export function fileListView(options: FileListOptions): FileListView {
     const files = session.files.filter((f) => !f.claimed).sort((a, b) => b.createdAt - a.createdAt);
     const ids = new Set(files.map((f) => f.id));
     for (const row of rows.values()) {
-      if (!ids.has(row.file.id) && !row.controller) forget(row);
+      if (!ids.has(row.file.id) && !row.controller && !row.kept) forget(row);
     }
     const ordered = files.map((file) => {
       let row = rows.get(file.id);
@@ -341,7 +386,8 @@ export function fileListView(options: FileListOptions): FileListView {
       renderDetails(row);
       return row.el;
     });
-    // Files that left the list mid-download stay at the end until their download ends.
+    // Files that left the list mid-download stay at the end until their download ends, and kept
+    // ones until they are dismissed.
     for (const row of rows.values()) if (!ids.has(row.file.id)) ordered.push(row.el);
     const current = [...list.children];
     if (current.length !== ordered.length || current.some((el, i) => el !== ordered[i])) {
