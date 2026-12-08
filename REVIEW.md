@@ -30,7 +30,7 @@ File references are `path:line` at `c139b29`.
 | M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Partly fixed (2); 1, 3 open                      |
 | M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Fixed                                            |
 | M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Open                                             |
-| M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Open                                             |
+| M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Fixed                                            |
 | M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Open                                             |
 | L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Fixed                                            |
 | L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Fixed                                            |
@@ -343,6 +343,15 @@ reverted to check that its test fails.
   floor or the cap is reached.
 
 ### M9. The trusted-proxy default is too broad and too narrow, and misconfiguration is silent
+
+**Status:** Fixed. The app warns once each, without naming an address: `proxy.untrusted` when `X-Real-IP`
+comes from a peer outside `DD_TRUSTED_PROXIES` (a proxy missing from the list, or the port reachable from
+outside), and `proxy.no_header` when a trusted peer sends none (every client then shares the proxy's limits).
+The Compose example now gives the app a network with a fixed subnet (`172.30.99.0/24`) and trusts only its
+gateway (`DD_TRUSTED_PROXIES: 172.30.99.1/32`), with a warning beside the `127.0.0.1:` port binding. Checked
+live with Docker: requests through the published port arrive from that gateway, so `X-Real-IP` counts, and a
+request without it logs `proxy.no_header`. Tests: `test/integration/proxy-warnings.test.ts`, checked by
+mutation; `docs/INSTALL.md` §6.5 and the README describe both.
 
 **Confirmed** (code); Docker's IPv6 relaying is from its documentation, not reproduced.
 

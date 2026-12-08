@@ -342,11 +342,17 @@ host in all three options: directly with systemd, and through Docker's bridge ga
 networks use `172.17.0.0/16` to `172.31.0.0/16` unless you changed Docker's address pools; on a host
 with many Docker networks, newer ones get `192.168.x.x` ranges, which aren't trusted by default).
 
+The Compose file (option A) narrows this: it gives the app a network with a fixed subnet,
+`172.30.99.0/24`, and trusts only its gateway, `172.30.99.1`, where nginx's connections arrive. If that
+subnet overlaps one of yours, `docker compose up` says so; change the subnet, the gateway and
+`DD_TRUSTED_PROXIES` together.
+
 If the proxy runs on another machine, or Docker uses other address ranges, set `DD_TRUSTED_PROXIES` to the
 proxy's address. If you get this wrong in the safe direction (not trusted), every visitor shares the
 proxy's address and therefore one set of rate limits. If you trust too much, anyone who can reach the app
 directly could pick their own address and dodge the limits. The app's port must stay unreachable from
-outside.
+outside. The app warns once in its log about either mistake: `proxy.no_header` when a trusted peer sends
+no `X-Real-IP`, and `proxy.untrusted` when an untrusted one does.
 
 ### 6.6 Other proxies
 

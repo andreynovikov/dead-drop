@@ -11,13 +11,18 @@ services:
     build: ..
     image: dead-drop:latest
     restart: unless-stopped
-    # Only nginx on this host reaches the app.
+    # Only nginx on this host reaches the app. Keep the 127.0.0.1: a bare "8080:8080" publishes
+    # the port to the world, and IPv6 clients would then arrive from the gateway, trusted.
     ports:
       - "127.0.0.1:8080:8080"
+    networks: [dead-drop]
     volumes:
       - dead-drop-data:/data
     environment:
       DD_LOG_LEVEL: info
+      # nginx's connections arrive from the network's gateway (below); trust nothing else, not
+      # even the other containers. Change both together.
+      DD_TRUSTED_PROXIES: 172.30.99.1/32
       # Under a path of an existing site (docs/INSTALL.md §6.8, deploy/nginx/dead-drop-path.*):
       # DD_BASE_PATH: /drop
       # DD_MAX_TOTAL_BYTES: 20GiB
@@ -36,3 +41,12 @@ services:
 
 volumes:
   dead-drop-data:
+
+# A fixed subnet, so the trusted gateway is known. If it overlaps one of yours, `up` says so:
+# pick another and change DD_TRUSTED_PROXIES with it.
+networks:
+  dead-drop:
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
+          gateway: 172.30.99.1

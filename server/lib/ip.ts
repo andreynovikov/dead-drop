@@ -38,6 +38,13 @@ function normalise(ip: string): string {
   return mapped?.[1] ?? ip.toLowerCase();
 }
 
+/** Whether the TCP peer is a trusted proxy, whose `X-Real-IP` counts. */
+export function isTrustedPeer(remoteAddress: string | undefined, trusted: BlockList): boolean {
+  const remote = normalise(remoteAddress ?? '');
+  const family = isIP(remote);
+  return family !== 0 && trusted.check(remote, family === 4 ? 'ipv4' : 'ipv6');
+}
+
 export function clientIp(
   remoteAddress: string | undefined,
   realIpHeader: string | readonly string[] | undefined,

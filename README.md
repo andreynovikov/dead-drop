@@ -137,7 +137,8 @@ the server's own failures: `http.unhandled` names the route and the error code (
 that gives up mid-upload is logged at `debug`. Refusals by the rate limits are logged once a minute per
 limit, with a count (`rate.limited`). A limit named `….overflow` (say `session.overflow`) means its table of
 100,000 clients was full of active ones, so new clients shared one budget: a sign of an attack from many
-addresses.
+addresses. `proxy.no_header` and `proxy.untrusted` warn, once each, that the
+trusted-proxy setting doesn't match how requests arrive (docs/INSTALL.md §6.5).
 `GET /healthz` (below `DD_BASE_PATH`, if set) answers `{"ok":true,"version":"…"}`; the Docker image uses
 it as its health check.
 

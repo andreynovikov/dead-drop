@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { API_PREFIX, HEALTH_PATH, type HealthResponse } from '../../shared/contract.ts';
 import { ApiError } from '../domain/errors.ts';
 import type { Services } from '../domain/services.ts';
-import { buildBlockList, clientIp } from '../lib/ip.ts';
+import { buildBlockList, clientIp, isTrustedPeer } from '../lib/ip.ts';
 import { errorCode } from '../lib/logger.ts';
 import { createApiRouter } from './api.ts';
 import { matchBasePath } from './base-path.ts';
@@ -19,6 +19,26 @@ export function createRequestHandler(services: Services): RequestHandler {
   const trustedProxies = buildBlockList(services.config.trustedProxies);
   const api = createApiRouter(services);
   const { basePath } = services.config;
+
+  /**
+   * Warns once each about the two ways a proxy setup fails silently (review M9). Neither line
+   * names an address.
+   */
+  const warned = new Set<string>();
+  const checkProxy = (req: IncomingMessage): void => {
+    const header = req.headers['x-real-ip'] !== undefined;
+    const trusted = isTrustedPeer(req.socket.remoteAddress, trustedProxies);
+    const event =
+      header && !trusted ? 'proxy.untrusted' : !header && trusted ? 'proxy.no_header' : '';
+    if (event === '' || warned.has(event)) return;
+    warned.add(event);
+    services.logger.warn(event, {
+      hint:
+        event === 'proxy.untrusted'
+          ? 'X-Real-IP from a peer outside DD_TRUSTED_PROXIES was ignored: add your proxy to it, or keep the port unreachable from outside'
+          : 'a trusted peer sent no X-Real-IP: clients behind it share one set of rate limits',
+    });
+  };
 
   /** `at.route` says what the request reached, for the log line if the handler throws. */
   const handle = async (
@@ -57,6 +77,7 @@ export function createRequestHandler(services: Services): RequestHandler {
       if (match.kind === 'method-not-allowed') return methodNotAllowed(res, match.allow);
       at.route = `${method} ${match.route}`;
       const ip = clientIp(req.socket.remoteAddress, req.headers['x-real-ip'], trustedProxies);
+      checkProxy(req);
       try {
         // Before any handler, so before any rate limit is charged.
         if (isCrossSite(req)) throw new ApiError('BAD_REQUEST', 'Cross-site requests are refused');
