@@ -57,7 +57,7 @@ function errorCode(reply: Reply): string | undefined {
 }
 
 async function challenge(server: TestServer, headers: Record<string, string> = {}) {
-  const reply = await call<PowChallenge>(server, ROUTES.pow, { method: 'POST', headers });
+  const reply = await call<PowChallenge>(server, ROUTES.pow, postJson({}, headers));
   assert.equal(reply.status, 200);
   return reply.body;
 }
@@ -348,7 +348,7 @@ describe('rate limits', () => {
     test('challenges have their own, larger budget', async () => {
       const ip = { 'x-real-ip': '198.51.100.20' };
       for (let i = 0; i < 12; i++) await challenge(server, ip);
-      const limited = await call(server, ROUTES.pow, { method: 'POST', headers: ip });
+      const limited = await call(server, ROUTES.pow, postJson({}, ip));
       assert.equal(limited.status, 429);
       assert.equal(limited.headers.get('retry-after'), '300');
     });

@@ -7,6 +7,7 @@ import { errorCode } from '../lib/logger.ts';
 import { createApiRouter } from './api.ts';
 import { matchBasePath } from './base-path.ts';
 import { applySecurityHeaders } from './headers.ts';
+import { isCrossSite } from './request-origin.ts';
 import { canonicalPath } from './request-target.ts';
 import { sendApiError, sendError, sendJson } from './respond.ts';
 import { serveStatic } from './static.ts';
@@ -57,6 +58,8 @@ export function createRequestHandler(services: Services): RequestHandler {
       at.route = `${method} ${match.route}`;
       const ip = clientIp(req.socket.remoteAddress, req.headers['x-real-ip'], trustedProxies);
       try {
+        // Before any handler, so before any rate limit is charged.
+        if (isCrossSite(req)) throw new ApiError('BAD_REQUEST', 'Cross-site requests are refused');
         await match.handler({ req, res, params: match.params, ip });
       } catch (err) {
         if (err instanceof ApiError) return sendApiError(res, err);

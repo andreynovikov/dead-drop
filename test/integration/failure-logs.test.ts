@@ -42,6 +42,8 @@ async function until(condition: () => boolean, what: string): Promise<void> {
   }
 }
 
+const JSON_TYPE = { 'content-type': 'application/json' };
+
 describe('failures in the log', () => {
   let server: TestServer;
   let key: string;
@@ -195,12 +197,12 @@ describe('refusals by the rate limits', () => {
   after(() => server.close());
 
   const ask = async (route: string): Promise<number> =>
-    (await fetch(`${server.url}${route}`, { method: 'POST' })).status;
+    (await fetch(`${server.url}${route}`, { method: 'POST', headers: JSON_TYPE })).status;
 
   test('are counted per bucket and logged once a flush, not once a refusal', async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 30; i++) statuses.push(await ask(ROUTES.pow));
-    // An empty body: the session bucket is charged before the body is read.
+    // An empty body: the session bucket is charged before the body is read (not the type).
     for (let i = 0; i < 3; i++) statuses.push(await ask(ROUTES.session));
     const refused = (from: number, to: number) =>
       statuses.slice(from, to).filter((status) => status === 429).length;

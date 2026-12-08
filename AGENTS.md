@@ -132,7 +132,9 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   so a raw string doesn't compile.
 - Domain code reports client-facing failures by throwing `ApiError(code, message)` (`server/domain/errors.ts`).
   Handlers read bodies only through `readJsonBody` (JSON content type, size cap) and check fields with
-  `server/http/validate.ts`. Rate limits run before the body is read.
+  `server/http/validate.ts`. Rate limits run before the body is read, but after the header checks a
+  cross-site page can't pass (`requireJsonType`, the ticket, the key header); `app.ts` refuses cross-site
+  API requests (`isCrossSite`) before any handler.
 - Signed tokens (`signToken`/`openToken` in `server/domain/secrets.ts`) carry a purpose prefix (`p1` PoW,
   `t1` ticket), and each purpose has its own HMAC subkey. Give a new token type a new prefix and a new subkey label.
 

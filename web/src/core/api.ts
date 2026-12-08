@@ -86,7 +86,8 @@ export class ApiClient {
   }
 
   pow(signal?: AbortSignal): Promise<PowChallenge> {
-    return this.request('POST', ROUTES.pow, { signal });
+    // An empty JSON body: the server wants the JSON type, which no cross-site page can send.
+    return this.request('POST', ROUTES.pow, { json: {}, signal });
   }
 
   session(body: SessionRequest, signal?: AbortSignal): Promise<SessionResponse> {

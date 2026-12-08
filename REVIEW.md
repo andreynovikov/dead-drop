@@ -33,7 +33,7 @@ File references are `path:line` at `c139b29`.
 | M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Open                                             |
 | M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Open                                             |
 | L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Fixed                                            |
-| L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Open                                             |
+| L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Fixed                                            |
 | L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Open                                             |
 | L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Open                                             |
 | L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Open                                             |
@@ -387,6 +387,15 @@ for 400s and for rate limits left untouched, checked by mutation.
   normalised pathname (this also covers `//` and dot segments). Optionally reject `\` in nginx too.
 
 ### L2. Other sites can drain a visitor's rate-limit buckets
+
+**Status:** Fixed. `server/http/app.ts` refuses every API request that a browser marks as coming from another
+site, before any handler runs: `Sec-Fetch-Site` other than `same-origin` or `none`, or, from browsers without
+it, an `Origin` whose hostname isn't the `Host`'s (`server/http/request-origin.ts`; the port is ignored
+because nginx passes `$host`). Before charging a limit, `/pow` and `/session` require the `application/json`
+type, `/keys/check` the key header, and `/uploads` the ticket, the key header and the JSON type: none of these
+can be sent without a CORS preflight. The client now posts `{}` to `/pow`. Tests:
+`test/integration/cross-site.test.ts` spends every budget's worth of refused requests and then opens a drop,
+checks the key and starts an upload within budgets of one; each guard was checked by mutation.
 
 **Confirmed** (code).
 

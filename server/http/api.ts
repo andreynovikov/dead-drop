@@ -27,7 +27,7 @@ import type { RateLimiter } from '../domain/rate-limit.ts';
 import { isValidFileSalt, isValidMeta } from '../domain/records.ts';
 import type { Services } from '../domain/services.ts';
 import { rateLimitKey } from '../lib/ip.ts';
-import { readJsonBody } from './body.ts';
+import { readJsonBody, requireJsonType } from './body.ts';
 import { sendJson, sendNoContent } from './respond.ts';
 import { Router } from './router.ts';
 import { asObject, boolField, intField, objectField, stringField } from './validate.ts';
@@ -42,6 +42,10 @@ export function createApiRouter(services: Services): Router {
   const { config, instance, logger, store, keys, uploads, files, pow, tickets, limiters, rateLog } =
     services;
 
+  /**
+   * Charges the client's budget. Routes first check what a page on another site can't send
+   * without a CORS preflight (a JSON type, a ticket, an upload key), so such a page can't spend it.
+   */
   const enforce = (limiter: RateLimiter, ip: string, bucket: string): void => {
     const result = limiter.take(rateLimitKey(ip));
     if (!result.ok) {
@@ -61,6 +65,11 @@ export function createApiRouter(services: Services): Router {
     if (!match?.[1])
       throw new ApiError('TICKET_INVALID', 'Missing session ticket; open the drop first');
     return tickets.verify(match[1]);
+  };
+
+  /** Without the header, the answer `keys.authorize` would give after the limit (it throws). */
+  const requireKeyHeader = (req: IncomingMessage): void => {
+    if (req.headers[UPLOAD_KEY_HEADER] === undefined) keys.authorize(undefined);
   };
 
   /** Upload IDs are random; anything else can't be one, so it's simply unknown. */
@@ -104,12 +113,14 @@ export function createApiRouter(services: Services): Router {
       sendJson(res, 200, body);
     })
 
-    .add('POST', ROUTES.pow, ({ res, ip }) => {
+    .add('POST', ROUTES.pow, ({ req, res, ip }) => {
+      requireJsonType(req);
       enforce(limiters.pow, ip, 'pow');
       sendJson(res, 200, pow.issue());
     })
 
     .add('POST', ROUTES.session, async ({ req, res, ip }) => {
+      requireJsonType(req);
       enforce(limiters.session, ip, 'session');
       const body = asObject(await readJsonBody(req, SMALL_BODY_BYTES));
       const lookupIdText = stringField(body, 'lookupId', { pattern: LOOKUP_ID_PATTERN });
@@ -133,6 +144,7 @@ export function createApiRouter(services: Services): Router {
     })
 
     .add('POST', ROUTES.keyCheck, ({ req, res, ip }) => {
+      requireKeyHeader(req);
       enforce(limiters.keyCheck, ip, 'keyCheck');
       const key = keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
       // Uploads in progress count: they hold their reservations until they finish or are released.
@@ -148,8 +160,10 @@ export function createApiRouter(services: Services): Router {
 
     .add('POST', ROUTES.uploads, async ({ req, res, ip }) => {
       const client = rateLimitKey(ip);
-      enforce(limiters.uploads, ip, 'uploads');
       const dropKey = requireDrop(req);
+      requireKeyHeader(req);
+      requireJsonType(req);
+      enforce(limiters.uploads, ip, 'uploads');
       const key = keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
       const body = asObject(await readJsonBody(req, UPLOAD_INIT_BODY_BYTES));
       const size = intField(body, 'size', 0, Number.MAX_SAFE_INTEGER);

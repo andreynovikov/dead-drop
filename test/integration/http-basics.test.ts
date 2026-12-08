@@ -5,6 +5,8 @@ import { after, before, describe, test } from 'node:test';
 import { KEEP_ALIVE_TIMEOUT_MS } from '../../server/http/server.ts';
 import { rawRequest, startTestServer, type TestServer } from '../helpers/server.ts';
 
+const JSON_TYPE = { 'content-type': 'application/json' };
+
 describe('HTTP basics', () => {
   let server: TestServer;
 
@@ -153,12 +155,12 @@ describe('non-canonical paths', () => {
   test('never reach the API, so they spend nothing from its rate limits', async () => {
     // Before, `/api\v1/pow` was served as `/api/v1/pow` (nginx had applied no API limits to it).
     for (let i = 0; i < 10; i++) {
-      assert.equal((await rawRequest(server.url, 'POST', '/api\\v1/pow')).status, 400);
+      assert.equal((await rawRequest(server.url, 'POST', '/api\\v1/pow', JSON_TYPE)).status, 400);
     }
     for (let i = 0; i < 4; i++) {
-      assert.equal((await rawRequest(server.url, 'POST', '/api/v1/pow')).status, 200);
+      assert.equal((await rawRequest(server.url, 'POST', '/api/v1/pow', JSON_TYPE)).status, 200);
     }
-    assert.equal((await rawRequest(server.url, 'POST', '/api/v1/pow')).status, 429);
+    assert.equal((await rawRequest(server.url, 'POST', '/api/v1/pow', JSON_TYPE)).status, 429);
   });
 });
 
