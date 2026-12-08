@@ -1,7 +1,8 @@
 /**
  * The upload area: upload key (remembered on this device, checked when it changes), expiry and
  * burn options for the next batch, a drop zone with a file picker, and a queue that uploads one
- * file at a time with per-file progress and cancel.
+ * file at a time with per-file progress and cancel. An upload that loses the network pauses and
+ * carries on where it stopped once the browser is back online, or on Retry (review H1).
  */
 import type { PublicConfig } from '../../../shared/contract.ts';
 import { ApiClientError } from '../core/api.ts';
@@ -15,6 +16,10 @@ import { h, uid } from './dom.ts';
 import { codeOf, keyFormatProblem, messageFor } from './errors.ts';
 import { forgetUploadKey, loadUploadKey, saveUploadKey } from './settings.ts';
 import { strings } from './strings.ts';
+import { holdWakeLock } from './wake-lock.ts';
+
+/** How often a paused upload tries again while the browser believes it is online. */
+const PAUSED_CHECK_MS = 30_000;
 
 /** Failures that are about the key rather than the file: shown on the key field too. */
 const KEY_ERRORS: ReadonlySet<string> = new Set([
@@ -24,7 +29,7 @@ const KEY_ERRORS: ReadonlySet<string> = new Set([
   'UPLOADS_DISABLED',
 ]);
 
-type ItemState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+type ItemState = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 
 interface QueueItem {
   readonly file: File;
@@ -36,6 +41,9 @@ interface QueueItem {
   readonly status: HTMLElement;
   readonly progress: HTMLProgressElement;
   readonly cancel: HTMLButtonElement;
+  readonly retry: HTMLButtonElement;
+  /** While paused: carry on now. */
+  resume: (() => void) | undefined;
   state: ItemState;
 }
 
@@ -242,7 +250,8 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     item.state = state;
     item.el.dataset.state = state;
     item.status.textContent = text;
-    item.cancel.hidden = state !== 'queued' && state !== 'running';
+    item.cancel.hidden = state !== 'queued' && state !== 'running' && state !== 'paused';
+    item.retry.hidden = state !== 'paused';
   };
 
   const makeItem = (file: File, key: string): QueueItem => {
@@ -254,6 +263,11 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
       size: 'icon',
       attrs: { 'aria-label': `${strings.cancelUpload}: ${name}` },
     });
+    const retry = button([icons.refresh(), strings.retry], {
+      variant: 'outline',
+      size: 'sm',
+      attrs: { 'aria-label': `${strings.retryUpload}: ${name}` },
+    });
     const el = h(
       'li',
       { class: 'upload-item' },
@@ -262,6 +276,7 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
         { class: 'upload-head' },
         h('p', { class: 'file-name', dir: 'auto' }, name),
         h('span', { class: 'file-size' }, formatBytes(file.size)),
+        retry,
         cancel,
       ),
       progress,
@@ -277,8 +292,11 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
       status,
       progress,
       cancel,
+      retry,
+      resume: undefined,
       state: 'queued',
     };
+    retry.addEventListener('click', () => item.resume?.());
     cancel.addEventListener('click', () => {
       if (item.state === 'queued') setState(item, 'cancelled', strings.uploadCancelled);
       item.controller.abort();
@@ -297,14 +315,44 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
   const pump = async (): Promise<void> => {
     if (running) return;
     running = true;
+    const release = holdWakeLock();
     try {
       for (let item = nextQueued(); item; item = nextQueued()) {
         await uploadOne(item);
       }
     } finally {
+      release();
       running = false;
     }
   };
+
+  /**
+   * The network is gone for longer than the retries last: wait until the browser is back online,
+   * the user presses Retry, or (in case no `online` event comes, as after a Wi-Fi to mobile
+   * handover) a periodic check while the browser believes it's online. Cancel ends the wait.
+   */
+  const pause = (item: QueueItem): Promise<void> =>
+    new Promise((resolve) => {
+      const { signal } = item.controller;
+      const cleanup = (): void => {
+        window.removeEventListener('online', resume);
+        signal.removeEventListener('abort', cleanup);
+        clearInterval(timer);
+        item.resume = undefined;
+      };
+      const resume = (): void => {
+        cleanup();
+        setState(item, 'running', strings.uploadResuming);
+        resolve();
+      };
+      const timer = setInterval(() => {
+        if (navigator.onLine) resume();
+      }, PAUSED_CHECK_MS);
+      window.addEventListener('online', resume);
+      signal.addEventListener('abort', cleanup, { once: true });
+      item.resume = resume;
+      setState(item, 'paused', strings.uploadPaused);
+    });
 
   const nextQueued = (): QueueItem | undefined => queue.find((i) => i.state === 'queued');
 
@@ -316,6 +364,7 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
         ttlSeconds: item.ttlSeconds,
         burn: item.burn,
         signal: item.controller.signal,
+        onStall: () => pause(item),
         onProgress: ({ sentBytes, totalBytes }) => {
           item.progress.value = totalBytes === 0 ? 0 : sentBytes / totalBytes;
           item.status.textContent = strings.uploadProgress(sentBytes, totalBytes);
@@ -354,7 +403,8 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     void pump();
   }
 
-  const busy = (): boolean => queue.some((i) => i.state === 'queued' || i.state === 'running');
+  const busy = (): boolean =>
+    queue.some((i) => i.state === 'queued' || i.state === 'running' || i.state === 'paused');
 
   // Start with the remembered key, checked right away.
   keyInput.value = loadUploadKey();

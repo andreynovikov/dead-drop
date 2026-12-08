@@ -1,12 +1,15 @@
 /**
  * Uploading one file: encrypt metadata, reserve the upload, then encrypt and PUT the chunks with a
- * few in flight at once, retrying transient failures with backoff, and complete. Any failure or
- * cancellation releases the server-side reservation (best effort; the server also purges idle
- * uploads). Memory stays bounded: each worker holds one chunk at a time.
+ * few in flight at once, retrying transient failures with backoff, and complete. When a failure
+ * outlasts the retries (the network is gone), the caller may pause the upload and resume it later
+ * (`onStall`, review H1). Any failure or cancellation releases the server-side reservation (best
+ * effort; the server also purges idle uploads). Memory stays bounded: each worker holds one chunk
+ * at a time.
  */
 import { type FileInfo, ID_BYTES } from '../../../shared/contract.ts';
 import { base64urlEncode } from '../../../shared/encoding.ts';
 import { chunkCount, plainChunkSize } from '../../../shared/layout.ts';
+import { ApiClientError } from './api.ts';
 import {
   deriveFileKey,
   encryptBlobChunk,
@@ -15,7 +18,7 @@ import {
   newFileSalt,
   randomBytes,
 } from './crypto.ts';
-import { linkedController, type RetryPolicy, withRetries } from './retry.ts';
+import { linkedController, type RetryPolicy, untilAborted, withRetries } from './retry.ts';
 import type { DropSession } from './session.ts';
 
 export const UPLOAD_CONCURRENCY = 3;
@@ -36,12 +39,71 @@ export interface UploadOptions extends RetryPolicy {
   readonly signal?: AbortSignal;
   readonly onProgress?: (progress: UploadProgress) => void;
   readonly concurrency?: number;
+  /**
+   * Called when a request still fails after its retries for a reason a retry may fix (the
+   * network, a server restarting). The upload pauses until the promise resolves, then tries again
+   * where it stopped; a rejection (or an abort) gives up. Requests failing together share one
+   * pause. Without it, the upload fails at once.
+   */
+  readonly onStall?: (error: ApiClientError) => Promise<void>;
 }
 
 export async function uploadFile(
   session: DropSession,
   file: UploadSource,
   options: UploadOptions,
+): Promise<FileInfo> {
+  for (;;) {
+    const stalls = new Stalls(options);
+    try {
+      return await upload(session, file, options, stalls);
+    } catch (err) {
+      // The server forgot the upload while it was paused (idle too long, or restarted): the
+      // page still has the file, so it starts over.
+      if (stalls.paused && !options.signal?.aborted && isGone(err)) continue;
+      throw err;
+    }
+  }
+}
+
+const isGone = (err: unknown): boolean => err instanceof ApiClientError && err.code === 'NOT_FOUND';
+
+/** Retries a request, then pauses it through `onStall` for as long as the caller agrees. */
+class Stalls {
+  private readonly options: UploadOptions;
+  /** The pause in progress: requests failing together share it. */
+  private pause: Promise<void> | undefined;
+  /** The upload paused at least once. */
+  paused = false;
+
+  constructor(options: UploadOptions) {
+    this.options = options;
+  }
+
+  async persist<T>(request: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const { onStall } = this.options;
+    for (;;) {
+      try {
+        return await withRetries(request, this.options, signal);
+      } catch (err) {
+        if (!onStall || signal?.aborted || !(err instanceof ApiClientError) || !err.retryable) {
+          throw err;
+        }
+        this.paused = true;
+        this.pause ??= onStall(err).finally(() => {
+          this.pause = undefined;
+        });
+        await (signal ? untilAborted(this.pause, signal) : this.pause);
+      }
+    }
+  }
+}
+
+async function upload(
+  session: DropSession,
+  file: UploadSource,
+  options: UploadOptions,
+  stalls: Stalls,
 ): Promise<FileInfo> {
   const { api } = session;
   const outer = options.signal;
@@ -63,10 +125,9 @@ export async function uploadFile(
     // The same in every retry: a retry after a lost reply gets the upload already started.
     requestId: base64urlEncode(randomBytes(ID_BYTES)),
   };
-  const { uploadId } = await withRetries(
+  const { uploadId } = await stalls.persist(
     () =>
       session.withTicket((ticket) => api.createUpload(ticket, options.key, request, outer), outer),
-    options,
     outer,
   );
   session.uploadBegun(uploadId);
@@ -84,7 +145,7 @@ export async function uploadFile(
         const index = next++;
         if (index >= count) return;
         const data = await encryptBlobChunk(fileKey, file, index);
-        await withRetries(
+        await stalls.persist(
           () =>
             session.chunkSlots.run(
               () =>
@@ -94,7 +155,6 @@ export async function uploadFile(
                 ),
               signal,
             ),
-          options,
           signal,
         );
         sent += plainChunkSize(file.size, index);
@@ -104,13 +164,12 @@ export async function uploadFile(
     const workers = Math.max(1, Math.min(options.concurrency ?? UPLOAD_CONCURRENCY, count));
     await Promise.all(Array.from({ length: workers }, worker));
     // The server answers a repeated complete with the same file, so it's safe to retry.
-    const { file: info } = await withRetries(
+    const { file: info } = await stalls.persist(
       () =>
         session.withTicket(
           (ticket) => api.completeUpload(ticket, options.key, uploadId, signal),
           signal,
         ),
-      options,
       signal,
     );
     session.uploadPublished(uploadId);

@@ -85,7 +85,7 @@ describe('loadConfig', () => {
     assert.equal(c.powDifficulty, 19);
     assert.equal(c.ticketTtlMs, 6 * 3_600_000);
     assert.equal(c.burnGraceMs, 5 * 60_000);
-    assert.equal(c.partialIdleMs, 3_600_000);
+    assert.equal(c.partialIdleMs, 600_000);
     assert.deepEqual(c.limits, {
       maxFileBytes: GiB,
       maxDropBytes: 2 * GiB,

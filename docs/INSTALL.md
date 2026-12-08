@@ -520,13 +520,13 @@ sizes before encryption; encryption adds 16 bytes per 4 MiB, which only the free
 
 ### 8.4 Expiry and deletion
 
-| Setting           | Default       | Meaning                                                                                                                                                                        |
-| ----------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DD_TTL_CHOICES`  | `1h,1d,3d,7d` | The expiry choices offered in the upload area. No duplicates; none above `DD_MAX_TTL`.                                                                                         |
-| `DD_DEFAULT_TTL`  | `1d`          | The preselected choice; must be one of `DD_TTL_CHOICES`.                                                                                                                       |
-| `DD_MAX_TTL`      | `7d`          | Longest expiry the server accepts from any client.                                                                                                                             |
-| `DD_BURN_GRACE`   | `5m`          | After a "delete after the first download" file is downloaded, how long it stays fetchable for downloads already in progress (new downloads are refused at once; `0s` allowed). |
-| `DD_PARTIAL_IDLE` | `1h`          | An upload with no activity for this long is cancelled and its space released (at least `1m`).                                                                                  |
+| Setting           | Default       | Meaning                                                                                                                                                                                                       |
+| ----------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_TTL_CHOICES`  | `1h,1d,3d,7d` | The expiry choices offered in the upload area. No duplicates; none above `DD_MAX_TTL`.                                                                                                                        |
+| `DD_DEFAULT_TTL`  | `1d`          | The preselected choice; must be one of `DD_TTL_CHOICES`.                                                                                                                                                      |
+| `DD_MAX_TTL`      | `7d`          | Longest expiry the server accepts from any client.                                                                                                                                                            |
+| `DD_BURN_GRACE`   | `5m`          | After a "delete after the first download" file is downloaded, how long it stays fetchable for downloads already in progress (new downloads are refused at once; `0s` allowed).                                |
+| `DD_PARTIAL_IDLE` | `10m`         | An upload with no activity for this long is cancelled and its space released (at least `1m`). A page that lost the network pauses its upload and resumes it within this time; later, it starts the file over. |
 
 "Delete after the first download" relies on the downloader's page: it tells the server once it has
 decrypted the whole file, and only then is the file deleted. A modified client can download without

@@ -21,7 +21,7 @@ File references are `path:line` at `c139b29`.
 
 | ID  | Severity | Area                | Finding                                                                                    | Status                                              |
 | --- | -------- | ------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour | Partly fixed (2, 4); 1, 3, 5 open                   |
+| H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour | Fixed                                               |
 | M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              | Fixed                                               |
 | M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Fixed (2, 3, 4, recovery); 1 declined               |
 | M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Fixed                                               |
@@ -60,17 +60,24 @@ File references are `path:line` at `c139b29`.
 
 ### H1. A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour
 
-**Status:** Partly fixed. Fix 2: `DropSession.release` retries the release `DELETE` with backoff and keeps one
-that still fails; the page sends it again on `online`, and on `pagehide` it releases every upload it began and
+**Status:** Fixed. Fix 2: `DropSession.release` retries the release `DELETE` with backoff and keeps one that
+still fails; the page sends it again on `online`, and on `pagehide` it releases every upload it began and
 didn't publish, with `keepalive` (`web/src/core/session.ts`, `web/src/ui/drop-view.ts`). Fix 4: `/keys/check`
 subtracts the key's reservations (`UploadService.keyRoom`), and `keyLimits` in `server/domain/keys.ts` is now
-the one place that resolves a key's limits (X, first point). Tests: `test/integration/upload-client.test.ts`
-(a release retried; one kept and sent again; `releaseOnExit` sends `keepalive` requests for running uploads
-only), `test/integration/keys.test.ts` (reservations in `/keys/check`), and `e2e/drop-view.spec.ts` (closing
-the tab mid-upload releases it, seen in the server log, in all four browsers); each was checked by mutation.
-**Open, for a decision:** fix 1 (pause and resume instead of giving up, which changes the upload UI and how
-long an upload may sit idle), fix 3 (the `DD_PARTIAL_IDLE` default: 10 minutes suits today's client, but a
-client that resumes wants longer, so it depends on fix 1) and fix 5 (a wake lock).
+the one place that resolves a key's limits (X, first point). Fix 1: when the retries run out on a failure a
+retry may fix, `uploadFile` calls `onStall` and pauses instead of failing; chunks failing together share one
+pause, and the upload carries on with the same `uploadId` (or starts the file over if the server forgot it
+meanwhile). The page shows "Connection lost. Paused…" with Try again and Cancel, and resumes on `online`, on
+Try again, or at a 30 s check while `navigator.onLine` (no `online` event follows a Wi-Fi to mobile handover).
+Fix 3: `DD_PARTIAL_IDLE` defaults to 10 minutes. Fix 5: a counted Screen Wake Lock is held while uploads or
+downloads run, and taken again when the page comes back into view. Tests:
+`test/integration/upload-client.test.ts` (one shared pause and the same upload resumed; pausing again; a
+declined pause or an abort releases; non-retryable errors don't pause; an upload forgotten during the pause
+starts over, and without a pause a NOT_FOUND stays final), `test/integration/keys.test.ts` (reservations in
+`/keys/check`), and in all four browsers `e2e/drop-view.spec.ts` (closing the tab mid-upload releases it) and
+`e2e/upload.spec.ts` (offline before the start resumes on `online` within 15 s; failing chunks resume on Try
+again without a second start; the wake lock is held during an upload and a download, with a stubbed API). Each
+was checked by mutation. Downloads still give up after their retries.
 
 **Confirmed** (code).
 

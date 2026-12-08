@@ -134,6 +134,9 @@ export const strings = {
   uploadProgress: (sent: number, total: number) => `${formatBytes(sent)} of ${formatBytes(total)}`,
   uploadDone: 'Uploaded',
   uploadCancelled: 'Cancelled',
+  uploadPaused: 'Connection lost. Paused: it carries on when you’re back online.',
+  uploadResuming: 'Resuming…',
+  retryUpload: 'Retry upload',
   cancelUpload: 'Cancel upload',
   leaveWarning: 'Uploads are still running. Leaving cancels them.',
 

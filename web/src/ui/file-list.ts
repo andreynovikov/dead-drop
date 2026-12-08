@@ -18,6 +18,7 @@ import { h, setChildren } from './dom.ts';
 import { codeOf, isAbort, keyFormatProblem, messageFor } from './errors.ts';
 import { SavingBlobSink } from './saver.ts';
 import { strings } from './strings.ts';
+import { holdWakeLock } from './wake-lock.ts';
 
 export interface FileListOptions {
   readonly session: DropSession;
@@ -205,6 +206,7 @@ export function fileListView(options: FileListOptions): FileListView {
       sink = await options.openSink(meta, file);
       return sink;
     };
+    const release = holdWakeLock();
     try {
       const result = await downloadFile(session, row.file, openSink, {
         signal: controller.signal,
@@ -235,6 +237,7 @@ export function fileListView(options: FileListOptions): FileListView {
         if (GONE_CODES.has(codeOf(err))) options.onChange();
       }
     } finally {
+      release();
       row.controller = undefined;
       // The file left the list while it downloaded: its row stayed for the progress bar.
       if (!row.kept && !session.files.some((f) => f.id === row.file.id && !f.claimed)) forget(row);

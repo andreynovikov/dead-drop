@@ -296,6 +296,139 @@ describe('the upload client', () => {
     await settled(drop);
   });
 
+  describe('pausing when the network stays down (review H1)', { timeout: 10_000 }, () => {
+    /** Chunk PUTs fail as if offline while `offline` is set; `stalls` records each pause. */
+    const flaky = async () => {
+      const { drop, wire } = await open();
+      const state = { offline: true };
+      wire.fault = (call) => (state.offline && chunkOf(call) !== undefined ? 'network' : undefined);
+      const stalls: ApiClientError[] = [];
+      let resume: () => void = () => undefined;
+      let decline: (reason: unknown) => void = () => undefined;
+      const onStall = (err: ApiClientError) => {
+        stalls.push(err);
+        return new Promise<void>((resolve, reject) => {
+          resume = resolve;
+          decline = reject;
+        });
+      };
+      const paused = async (count = 1) => {
+        for (let i = 0; stalls.length < count; i++) {
+          if (i > 500) assert.fail('never paused');
+          await new Promise((r) => setTimeout(r, 2));
+        }
+      };
+      return {
+        drop,
+        wire,
+        state,
+        stalls,
+        onStall,
+        paused,
+        resume: () => resume(),
+        decline: (r: unknown) => decline(r),
+      };
+    };
+
+    test('chunks failing together share one pause, and the same upload resumes', async () => {
+      const t = await flaky();
+      const size = 3 * CHUNK_SIZE + 1;
+      const done = uploadFile(t.drop.session, file(size), options({ onStall: t.onStall }));
+      await t.paused();
+      await new Promise((r) => setTimeout(r, 50)); // every worker has given up by now
+      assert.equal(t.stalls.length, 1);
+      assert.equal(t.stalls[0]?.code, 'NETWORK');
+      t.state.offline = false;
+      t.resume();
+      const info = await done;
+      assert.equal(info.size, size);
+      assert.equal(t.wire.count('POST', /^\/uploads$/), 1, 'the same upload, not a new one');
+      assert.equal(t.wire.count('DELETE', /^\/uploads\//), 0);
+      assert.deepEqual(
+        (await t.drop.session.refresh()).files.map((f) => f.id),
+        [info.id],
+      );
+      await settled(t.drop);
+    });
+
+    test('a pause can pause again, and a declined one gives up and releases', async () => {
+      const t = await flaky();
+      const failure = uploadFile(t.drop.session, file(10), options({ onStall: t.onStall }));
+      await t.paused();
+      t.resume(); // still offline
+      await t.paused(2);
+      const reason = new Error('the user gave up');
+      t.decline(reason);
+      await assert.rejects(failure, (err) => err === reason);
+      assert.equal(t.wire.count('DELETE', /^\/uploads\/[\w-]{22}$/), 1);
+      await settled(t.drop);
+    });
+
+    test('an abort while paused cancels and releases', async () => {
+      const t = await flaky();
+      const controller = new AbortController();
+      const failure = uploadFile(
+        t.drop.session,
+        file(10),
+        options({ onStall: t.onStall, signal: controller.signal }),
+      );
+      await t.paused();
+      const reason = new Error('cancelled while paused');
+      controller.abort(reason);
+      await assert.rejects(failure, (err) => err === reason);
+      assert.equal(t.wire.count('DELETE', /^\/uploads\//), 1);
+      await settled(t.drop);
+    });
+
+    test('what a retry cannot fix fails at once, without a pause', async () => {
+      const { drop, wire } = await open();
+      wire.fault = (call) => (chunkOf(call) === 0 ? errorReply(403, 'KEY_INVALID') : undefined);
+      let stalled = 0;
+      const onStall = async () => {
+        stalled++;
+        throw new Error('declined'); // so a wrong pause fails here rather than looping
+      };
+      await assert.rejects(
+        uploadFile(drop.session, file(10), options({ onStall })),
+        (err) => err instanceof ApiClientError && err.code === 'KEY_INVALID',
+      );
+      assert.equal(stalled, 0);
+      await settled(drop);
+    });
+
+    test('an upload the server forgot during the pause starts over', async () => {
+      const t = await flaky();
+      const done = uploadFile(
+        t.drop.session,
+        file(CHUNK_SIZE + 5),
+        options({ onStall: t.onStall }),
+      );
+      await t.paused();
+      // As the idle sweep or a restart would: the server drops the upload.
+      const first = t.wire.calls.find((c) => chunkOf(c) !== undefined)?.path.split('/')[2];
+      assert.ok(first);
+      await t.drop.session.withTicket((ticket) => t.drop.api.cancelUpload(ticket, first));
+      t.state.offline = false;
+      t.resume();
+      const info = await done;
+      assert.equal(info.size, CHUNK_SIZE + 5);
+      assert.equal(t.wire.count('POST', /^\/uploads$/), 2, 'started over once');
+      assert.equal((await t.drop.session.refresh()).files.length, 1);
+      await settled(t.drop);
+    });
+
+    test('without a pause, a NOT_FOUND is final', async () => {
+      const { drop, wire } = await open();
+      wire.fault = (call) => (chunkOf(call) === 0 ? errorReply(404, 'NOT_FOUND') : undefined);
+      await assert.rejects(
+        uploadFile(drop.session, file(10), options({ onStall: async () => undefined })),
+        (err) => err instanceof ApiClientError && err.code === 'NOT_FOUND',
+      );
+      assert.equal(wire.count('POST', /^\/uploads$/), 1);
+      await settled(drop);
+    });
+  });
+
   test('logs never contain tickets, IDs or keys', () => {
     assert.match(server.logText(), /upload\.aborted/);
     assertLogsFree(server, secrets);
