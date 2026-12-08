@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { ERROR_CODES, ROUTES, UPLOAD_KEY_HEADER } from '../../../shared/contract.ts';
+import { ERROR_CODES, ERROR_STATUS, ROUTES, UPLOAD_KEY_HEADER } from '../../../shared/contract.ts';
 import { ApiClient, ApiClientError, type Fetch } from '../../../web/src/core/api.ts';
+import { generateCode } from '../../../web/src/core/password.ts';
 import { backoffDelay } from '../../../web/src/core/retry.ts';
+
+const KEY = `ddk_${'K'.repeat(43)}`;
 
 interface Sent {
   readonly url: string;
@@ -43,7 +46,7 @@ async function failure(call: Promise<unknown>): Promise<ApiClientError> {
 describe('ApiClient requests', () => {
   test('secrets go in headers; JSON and bytes bodies are labelled', async () => {
     const { api, sent } = client(() => new Response(null, { status: 204 }));
-    await api.createUpload('T', 'K', {
+    await api.createUpload('T', KEY, {
       size: 1,
       chunkCount: 1,
       fileSalt: 's',
@@ -58,7 +61,7 @@ describe('ApiClient requests', () => {
     assert.equal(create?.init.method, 'POST');
     assert.deepEqual(create?.init.headers, {
       authorization: 'Bearer T',
-      [UPLOAD_KEY_HEADER]: 'K',
+      [UPLOAD_KEY_HEADER]: KEY,
       'content-type': 'application/json',
     });
     assert.equal(JSON.parse(String(create?.init.body)).ttlSeconds, 60);
@@ -72,6 +75,23 @@ describe('ApiClient requests', () => {
     assert.equal(del?.init.method, 'DELETE');
     assert.equal(del?.init.body, undefined);
     for (const { url } of sent) assert.equal(new URL(url).search, '', 'no query strings');
+  });
+
+  test('a value that is not an upload key is never sent (it may be a drop password)', async () => {
+    const { api, sent } = client(() => new Response(null, { status: 204 }));
+    for (const value of [generateCode(), 'correct horse battery staple', 'ddk_short', '']) {
+      for (const call of [
+        api.checkKey(value),
+        api.deleteFile('T', value, 'F'),
+        api.deleteAll('T', value),
+        api.completeUpload('T', value, 'U'),
+      ]) {
+        const err = await failure(call);
+        assert.equal(err.code, 'KEY_INVALID');
+        assert.equal(err.status, ERROR_STATUS.KEY_INVALID);
+      }
+    }
+    assert.equal(sent.length, 0);
   });
 
   test('204 resolves to undefined; 200 to the parsed body', async () => {

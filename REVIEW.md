@@ -37,7 +37,7 @@ File references are `path:line` at `c139b29`.
 | L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Open               |
 | L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Open               |
 | L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Open               |
-| L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Open               |
+| L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Fixed              |
 | L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Open               |
 | L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Open               |
 | L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        | Open               |
@@ -380,6 +380,14 @@ for 400s and for rate limits left untouched, checked by mutation.
   renaming a freshly written lock file over it and re-checking.
 
 ### L6. The upload-key field sends anything pasted into it, including a drop password
+
+**Status:** fixed. `UPLOAD_KEY_PATTERN` moved to `shared/contract.ts`. The API client refuses to send any
+`X-Upload-Key` that doesn't match it (`KEY_INVALID`, no request), and `uploadKeyFormat`
+(`web/src/core/upload-key.ts`) tells the UI what the value is. The key field, the file picker and the delete
+dialog say "That's a drop password, not an upload key. It wasn't sent." for a generated code in any accepted
+form, and that a value isn't a key otherwise. The upload area offers its key for deletes only when it is
+well-formed. Tests: unit tests for the format and for keys never sent, and e2e tests that a pasted password
+triggers no request carrying it (checked by mutation of each layer).
 
 **Confirmed** (code).
 

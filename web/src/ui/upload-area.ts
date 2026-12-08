@@ -9,9 +9,10 @@ import { displayName } from '../core/filename.ts';
 import { formatBytes } from '../core/format.ts';
 import type { DropSession } from '../core/session.ts';
 import { uploadFile } from '../core/upload.ts';
+import { uploadKeyFormat } from '../core/upload-key.ts';
 import { button, field, icons, progressBar, toast } from './components.ts';
 import { h, uid } from './dom.ts';
-import { codeOf, messageFor } from './errors.ts';
+import { codeOf, keyFormatProblem, messageFor } from './errors.ts';
 import { forgetUploadKey, loadUploadKey, saveUploadKey } from './settings.ts';
 import { strings } from './strings.ts';
 
@@ -84,8 +85,15 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
   const checkKey = (): void => {
     const key = keyInput.value.trim();
     const seq = ++checkSeq;
-    if (key === '') {
+    const format = uploadKeyFormat(key);
+    if (format === 'empty') {
       keyField.setMessage('');
+      return;
+    }
+    // Anything but a well-formed key stays here: it may be a drop password pasted by mistake.
+    const problem = keyFormatProblem(format);
+    if (problem !== null) {
+      keyField.setMessage(problem);
       return;
     }
     keyField.setMessage(strings.keyChecking, 'info');
@@ -320,8 +328,9 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
   function addFiles(files: readonly File[]): void {
     if (files.length === 0) return;
     const key = keyInput.value.trim();
-    if (key === '') {
-      keyField.setMessage(strings.keyNeeded);
+    const problem = keyFormatProblem(uploadKeyFormat(key));
+    if (problem !== null) {
+      keyField.setMessage(problem);
       keyInput.focus();
       return;
     }
@@ -363,8 +372,10 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     get busy() {
       return busy();
     },
+    /** The key for deletes: only a well-formed one (otherwise the delete dialog asks). */
     get key() {
-      return keyInput.value.trim();
+      const key = keyInput.value.trim();
+      return uploadKeyFormat(key) === 'ok' ? key : '';
     },
     destroy() {
       checkSeq++;

@@ -108,6 +108,8 @@ export const strings = {
   keyHint: 'Uploading needs a key from the server’s operator. Downloading doesn’t.',
   keyPlaceholder: 'ddk_…',
   keyChecking: 'Checking key…',
+  keyIsDropCode: 'That’s a drop password, not an upload key. It wasn’t sent.',
+  keyMalformed: 'That isn’t an upload key: keys start with “ddk_”. It wasn’t sent.',
   keyOk: (remaining: number) => `Key accepted · up to ${formatBytes(remaining)} more`,
   keyNeeded: 'Enter your upload key to upload files.',
   forgetKey: 'Forget key',

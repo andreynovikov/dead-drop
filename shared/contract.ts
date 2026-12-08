@@ -56,6 +56,12 @@ export const LOOKUP_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 /** Upload key header. Session tickets use `Authorization: Bearer <ticket>`. */
 export const UPLOAD_KEY_HEADER = 'x-upload-key';
+/**
+ * Upload keys: `ddk_` + 32 random bytes in base64url. The server rejects anything else, and the
+ * browser never sends anything else (a drop password pasted by mistake must not reach the server).
+ */
+export const UPLOAD_KEY_PREFIX = 'ddk_';
+export const UPLOAD_KEY_PATTERN = /^ddk_[A-Za-z0-9_-]{43}$/;
 
 export const ROUTES = {
   config: `${API_PREFIX}/config`,

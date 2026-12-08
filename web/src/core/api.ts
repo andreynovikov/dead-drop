@@ -9,6 +9,7 @@ import {
   type CreateUploadResponse,
   type DeleteAllResponse,
   ERROR_CODES,
+  ERROR_STATUS,
   type ErrorCode,
   type FilesResponse,
   type KeyCheckResponse,
@@ -18,6 +19,7 @@ import {
   type SessionRequest,
   type SessionResponse,
   UPLOAD_KEY_HEADER,
+  UPLOAD_KEY_PATTERN,
 } from '../../../shared/contract.ts';
 import type { Bytes } from '../../../shared/encoding.ts';
 
@@ -151,6 +153,10 @@ export class ApiClient {
   }
 
   private async request<T>(method: string, path: string, options: RequestOptions): Promise<T> {
+    // Never send what isn't an upload key: it could be a drop password pasted by mistake.
+    if (options.key !== undefined && !UPLOAD_KEY_PATTERN.test(options.key)) {
+      throw new ApiClientError('KEY_INVALID', ERROR_STATUS.KEY_INVALID, 'malformed key, not sent');
+    }
     const headers: Record<string, string> = {};
     let body: string | Bytes | undefined;
     if (options.ticket !== undefined) headers.authorization = `Bearer ${options.ticket}`;

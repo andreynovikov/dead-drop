@@ -5,13 +5,13 @@
  * Everything here is pure: the CLI and the server do their own I/O.
  */
 import { createHash, randomBytes as nodeRandomBytes } from 'node:crypto';
+import { UPLOAD_KEY_PATTERN, UPLOAD_KEY_PREFIX } from '../../shared/contract.ts';
 import { base64urlEncode } from '../../shared/encoding.ts';
 import { parseDuration } from '../lib/units.ts';
 import { KEY_ID_PATTERN } from './records.ts';
 
 export const KEYS_FILE = 'keys.json';
-export const UPLOAD_KEY_PREFIX = 'ddk_';
-export const UPLOAD_KEY_PATTERN = /^ddk_[A-Za-z0-9_-]{43}$/;
+export { UPLOAD_KEY_PATTERN, UPLOAD_KEY_PREFIX };
 /** Starts with a letter or digit; then letters, digits, spaces and `. _ @ + -`; 1–64 chars. */
 export const KEY_LABEL_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._@+-]{0,63}$/u;
 

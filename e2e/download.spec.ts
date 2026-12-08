@@ -179,6 +179,18 @@ test('deleting needs an upload key and a confirmation, for one file and for all'
   await deleteOne();
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(dialog.getByText('Enter an upload key to delete.')).toBeVisible();
+  // The drop's password in the key field is refused on the page, before any request.
+  const sentKeys: string[] = [];
+  page.on('request', (req) => {
+    const key = req.headers()['x-upload-key'];
+    if (key !== undefined) sentKeys.push(key);
+  });
+  await dialog.getByLabel('Upload key').fill(password);
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(
+    dialog.getByText('That’s a drop password, not an upload key. It wasn’t sent.'),
+  ).toBeVisible();
+  expect(sentKeys).toEqual([]);
   await dialog.getByLabel('Upload key').fill(`ddk_${'B'.repeat(43)}`);
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.getByText('This upload key isn’t valid.')).toBeVisible();

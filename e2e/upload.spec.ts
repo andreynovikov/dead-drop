@@ -126,6 +126,33 @@ test('an invalid upload key gets a clear message, on the field and on the upload
   await expect(fileList(page).locator('.file-row')).toHaveCount(0);
 });
 
+test('a drop password pasted into the key field never leaves the page', async ({ page }) => {
+  const password = await openNewDrop(page);
+  const sentKeys: string[] = [];
+  page.on('request', (req) => {
+    const key = req.headers()['x-upload-key'];
+    if (key !== undefined) sentKeys.push(key);
+  });
+
+  // The page's own "Copy" button, then a paste into the wrong field: the likely mistake.
+  await keyInput(page).fill(password.toLowerCase());
+  await keyInput(page).blur();
+  await expect(
+    page.getByText('That’s a drop password, not an upload key. It wasn’t sent.'),
+  ).toBeVisible();
+  await expect(keyInput(page)).toHaveAttribute('aria-invalid', 'true');
+  await chooseFiles(page, [{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') }]);
+  await expect(uploadItems(page)).toHaveCount(0);
+
+  await keyInput(page).fill('not a key at all');
+  await keyInput(page).blur();
+  await expect(page.getByText('That isn’t an upload key: keys start with “ddk_”.')).toBeVisible();
+
+  // A real key still goes through, so the check above didn't simply break the field.
+  await enterKey(page, uploadKey());
+  expect(sentKeys).toEqual([uploadKey()]);
+});
+
 test('choosing files without a key asks for one', async ({ page }) => {
   await openNewDrop(page);
   await chooseFiles(page, [{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') }]);

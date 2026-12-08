@@ -12,9 +12,10 @@ import { downloadFile, type SinkFactory } from '../core/download.ts';
 import { displayName } from '../core/filename.ts';
 import { formatBytes } from '../core/format.ts';
 import type { DropSession } from '../core/session.ts';
+import { uploadKeyFormat } from '../core/upload-key.ts';
 import { badge, button, confirmDialog, field, icons, progressBar, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
-import { codeOf, isAbort, messageFor } from './errors.ts';
+import { codeOf, isAbort, keyFormatProblem, messageFor } from './errors.ts';
 import { strings } from './strings.ts';
 
 export interface FileListOptions {
@@ -241,8 +242,11 @@ export function fileListView(options: FileListOptions): FileListView {
       content: keyField.el,
       key: () => input.value.trim(),
       check: () => {
-        if (input.value.trim() !== '') return true;
-        keyField.setMessage(strings.deleteKeyNeeded);
+        const format = uploadKeyFormat(input.value);
+        if (format === 'ok') return true;
+        keyField.setMessage(
+          format === 'empty' ? strings.deleteKeyNeeded : (keyFormatProblem(format) ?? ''),
+        );
         input.focus();
         return false;
       },
