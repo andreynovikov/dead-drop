@@ -24,10 +24,10 @@ import {
 import { base64urlDecode } from '../../shared/encoding.ts';
 import { chunkCount } from '../../shared/layout.ts';
 import { ApiError } from '../domain/errors.ts';
-import type { RateLimiter } from '../domain/rate-limit.ts';
+import type { LayeredLimiter } from '../domain/rate-limit.ts';
 import { isValidFileSalt, isValidMeta } from '../domain/records.ts';
 import type { Services } from '../domain/services.ts';
-import { rateLimitKey } from '../lib/ip.ts';
+import { rateLimitKey, rateLimitKeys } from '../lib/ip.ts';
 import { readJsonBody, requireJsonType } from './body.ts';
 import { sendJson, sendNoContent } from './respond.ts';
 import { Router } from './router.ts';
@@ -47,8 +47,8 @@ export function createApiRouter(services: Services): Router {
    * Charges the client's budget. Routes first check what a page on another site can't send
    * without a CORS preflight (a JSON type, a ticket, an upload key), so such a page can't spend it.
    */
-  const enforce = (limiter: RateLimiter, ip: string, bucket: string): void => {
-    const result = limiter.take(rateLimitKey(ip));
+  const enforce = (limiter: LayeredLimiter, ip: string, bucket: string): void => {
+    const result = limiter.take(rateLimitKeys(ip));
     if (!result.ok) {
       // Logged once a minute per bucket, with a count. Refusals by the shared overflow bucket
       // mean the limiter's table is full, which an operator should see.

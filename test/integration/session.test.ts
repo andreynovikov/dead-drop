@@ -345,6 +345,20 @@ describe('rate limits', () => {
       assert.equal((await attempt(server, '2001:db8:1:3::1')).status, 400);
     });
 
+    test('the /56 and /48 around a /64 have budgets of their own: 4× and 16×', async () => {
+      // 3 per /64, so 12 per /56 and 48 per /48: four /64s fill a /56, four /56s the /48.
+      const at = (n56: number, n64: number) => `2001:db8:77:${(n56 * 256 + n64).toString(16)}::1`;
+      for (let n56 = 0; n56 < 4; n56++) {
+        for (let n64 = 0; n64 < 4; n64++) {
+          for (let i = 0; i < 3; i++)
+            assert.equal((await attempt(server, at(n56, n64))).status, 400);
+        }
+        assert.equal((await attempt(server, at(n56, 4))).status, 429, `/56 number ${n56} is full`);
+      }
+      assert.equal((await attempt(server, at(4, 0))).status, 429, 'the /48 is full');
+      assert.equal((await attempt(server, '2001:db8:78::1')).status, 400, 'the next /48 is not');
+    });
+
     test('challenges have their own, larger budget', async () => {
       const ip = { 'x-real-ip': '198.51.100.20' };
       for (let i = 0; i < 12; i++) await challenge(server, ip);

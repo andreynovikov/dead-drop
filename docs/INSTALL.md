@@ -526,13 +526,13 @@ sizes before encryption; encryption adds 16 bytes per 4 MiB, which only the free
 
 ### 8.5 Abuse protection
 
-| Setting                    | Default | Meaning                                                                                                                                                                          |
-| -------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DD_SESSIONS_PER_IP_HOUR`  | `30`    | Drops one address may open per hour (1–1,000,000): the password-guessing surface. Proof-of-work challenges and upload-key checks get 4× this. IPv6 addresses are grouped by /64. |
-| `DD_UPLOADS_PER_IP_HOUR`   | `200`   | Files one address may start uploading per hour (1–1,000,000).                                                                                                                    |
-| `DD_ACTIVE_UPLOADS_PER_IP` | `4`     | Uploads one address may have in progress at once (1–1,000; the page uploads one file at a time).                                                                                 |
-| `DD_POW_DIFFICULTY`        | `19`    | Proof-of-work for opening a drop, in bits (0–40). Each step up doubles the work: 19 takes about 0.3 s in Chrome on a desktop and about 1 s in Firefox on a mid-range phone.      |
-| `DD_TICKET_TTL`            | `6h`    | How long an opened drop stays open before the page quietly reopens it (at least `1m`).                                                                                           |
+| Setting                    | Default | Meaning                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DD_SESSIONS_PER_IP_HOUR`  | `30`    | Drops one address may open per hour (1–1,000,000): the password-guessing surface. Proof-of-work challenges and upload-key checks get 4× this. IPv6 addresses are grouped by /64, and each /56 and /48 also has a budget of its own, 4× and 16× as large (every rate limit works this way). |
+| `DD_UPLOADS_PER_IP_HOUR`   | `200`   | Files one address may start uploading per hour (1–1,000,000).                                                                                                                                                                                                                              |
+| `DD_ACTIVE_UPLOADS_PER_IP` | `4`     | Uploads one address may have in progress at once (1–1,000; the page uploads one file at a time).                                                                                                                                                                                           |
+| `DD_POW_DIFFICULTY`        | `19`    | Proof-of-work for opening a drop, in bits (0–40). Each step up doubles the work: 19 takes about 0.3 s in Chrome on a desktop and about 1 s in Firefox on a mid-range phone.                                                                                                                |
+| `DD_TICKET_TTL`            | `6h`    | How long an opened drop stays open before the page quietly reopens it (at least `1m`).                                                                                                                                                                                                     |
 
 ### 8.6 Encryption and the page
 

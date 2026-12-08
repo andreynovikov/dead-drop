@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { buildBlockList, clientIp, parseCidrList, rateLimitKey } from '../../../server/lib/ip.ts';
+import {
+  buildBlockList,
+  clientIp,
+  parseCidrList,
+  rateLimitKey,
+  rateLimitKeys,
+} from '../../../server/lib/ip.ts';
 
 describe('parseCidrList', () => {
   test('normalises bare addresses and keeps prefixes', () => {
@@ -65,5 +71,22 @@ describe('rateLimitKey', () => {
     assert.notEqual(rateLimitKey('2001:db8:aa:bc::1'), a);
     assert.equal(rateLimitKey('::1'), '0:0:0:0::/64');
     assert.equal(rateLimitKey('fe80::1:2'), 'fe80:0:0:0::/64');
+  });
+});
+
+describe('rateLimitKeys', () => {
+  test('IPv4: the address alone', () => {
+    assert.deepEqual(rateLimitKeys('203.0.113.7'), ['203.0.113.7']);
+  });
+
+  test('IPv6: the /64, the /56 and the /48, narrowest first', () => {
+    const keys = rateLimitKeys('2001:db8:aa:bb12:1:2:3:4');
+    assert.deepEqual(keys, ['2001:db8:aa:bb12::/64', '2001:db8:aa:bb00::/56', '2001:db8:aa::/48']);
+    assert.deepEqual(rateLimitKeys('2001:0db8:00aa:bb12::'), keys, 'however it is written');
+    assert.equal(rateLimitKeys('2001:db8:aa:bbff::1')[1], keys[1], 'same /56');
+    assert.notEqual(rateLimitKeys('2001:db8:aa:bc12::1')[1], keys[1], 'another /56');
+    assert.equal(rateLimitKeys('2001:db8:aa:ffff::1')[2], keys[2], 'same /48');
+    assert.deepEqual(rateLimitKeys('::1'), ['0:0:0:0::/64', '0:0:0:0::/56', '0:0:0::/48']);
+    assert.equal(rateLimitKey('2001:db8:aa:bb12::9'), keys[0]);
   });
 });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { RateLimiter, SWEEP_MS } from '../../../server/domain/rate-limit.ts';
+import { LayeredLimiter, RateLimiter, SWEEP_MS } from '../../../server/domain/rate-limit.ts';
+import { rateLimitKeys } from '../../../server/lib/ip.ts';
 import { TestClock } from '../../helpers/clock.ts';
 
 describe('RateLimiter', () => {
@@ -98,5 +99,45 @@ describe('RateLimiter', () => {
     clock.advance(SWEEP_MS);
     limiter.take('e');
     assert.equal(limiter.size, 1, "a sweep is due again: only 'e' is left");
+  });
+});
+
+describe('LayeredLimiter', () => {
+  /** An address in /64 number `n64` of /56 number `n56` of 2001:db8:5::/48. */
+  const at = (n56: number, n64: number) =>
+    rateLimitKeys(`2001:db8:5:${(n56 * 256 + n64).toString(16)}::1`);
+
+  test('each /56 gets 4× and each /48 16× the budget of a /64', () => {
+    const limiter = new LayeredLimiter(2, new TestClock());
+    for (let n56 = 0; n56 < 4; n56++) {
+      for (let n64 = 0; n64 < 4; n64++) {
+        assert.equal(limiter.take(at(n56, n64)).ok, true);
+        assert.equal(limiter.take(at(n56, n64)).ok, true);
+        assert.equal(limiter.take(at(n56, n64)).ok, false, 'the /64 is spent');
+      }
+      assert.equal(limiter.take(at(n56, 4)).ok, false, 'the /56 is spent');
+    }
+    const refused = limiter.take(at(4, 0));
+    assert.equal(refused.ok, false, 'the /48 is spent');
+    // 32/h: a token every 112.5 s.
+    assert.equal(!refused.ok && refused.retryAfterSeconds, 113);
+    assert.equal(limiter.take(rateLimitKeys('2001:db8:6::1')).ok, true, 'another /48');
+    assert.equal(limiter.take(['203.0.113.9']).ok, true, 'IPv4 has one bucket');
+    assert.equal(limiter.take(['203.0.113.9']).ok, true);
+    assert.equal(limiter.take(['203.0.113.9']).ok, false);
+  });
+
+  test('a refusal costs nothing: no layer is charged', () => {
+    const limiter = new LayeredLimiter(2, new TestClock());
+    for (let n64 = 0; n64 < 4; n64++) {
+      limiter.take(at(0, n64));
+      limiter.take(at(0, n64));
+    }
+    // The first /56 is spent. Refusals there must not drain the /48 the others share.
+    for (let i = 0; i < 100; i++) assert.equal(limiter.take(at(0, 4)).ok, false);
+    for (let n64 = 0; n64 < 4; n64++) {
+      assert.equal(limiter.take(at(1, n64)).ok, true);
+      assert.equal(limiter.take(at(1, n64)).ok, true);
+    }
   });
 });

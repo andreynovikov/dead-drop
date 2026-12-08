@@ -62,14 +62,36 @@ export function clientIp(
 
 /**
  * Rate-limit bucket key: the IPv4 address, or the /64 prefix for IPv6, because one subscriber
- * usually controls a whole /64 and could otherwise rotate addresses freely.
+ * usually controls a whole /64 and could otherwise rotate addresses freely. (Limiters also use
+ * the wider prefixes: `rateLimitKeys`.)
  */
 export function rateLimitKey(ip: string): string {
-  if (isIP(ip) !== 6 || ip.includes('.')) return ip;
+  return rateLimitKeys(ip)[0] ?? ip;
+}
+
+/**
+ * Every bucket key of a client, narrowest first: the IPv4 address alone, or for IPv6 its /64,
+ * /56 and /48. One subscriber or tunnel broker customer can hold a whole /48 (65,536 /64s), so
+ * the wider prefixes get buckets of their own, with larger budgets (review M6).
+ */
+export function rateLimitKeys(ip: string): string[] {
+  const groups = ipv6Groups(ip);
+  if (!groups) return [ip];
+  const hex = (n: number) => n.toString(16);
+  const [a = 0, b = 0, c = 0, d = 0] = groups;
+  return [
+    `${[a, b, c, d].map(hex).join(':')}::/64`,
+    `${[a, b, c, d & 0xff00].map(hex).join(':')}::/56`,
+    `${[a, b, c].map(hex).join(':')}::/48`,
+  ];
+}
+
+/** The eight 16-bit groups of an IPv6 address; undefined for IPv4 and IPv4-mapped addresses. */
+function ipv6Groups(ip: string): number[] | undefined {
+  if (isIP(ip) !== 6 || ip.includes('.')) return undefined;
   const [head = '', tail] = ip.split('::');
   const headParts = head === '' ? [] : head.split(':');
   const tailParts = tail === undefined || tail === '' ? [] : tail.split(':');
   const zeros = tail === undefined ? [] : Array(8 - headParts.length - tailParts.length).fill('0');
-  const groups = [...headParts, ...zeros, ...tailParts].map((g) => g.replace(/^0+(?=.)/, ''));
-  return `${groups.slice(0, 4).join(':')}::/64`;
+  return [...headParts, ...zeros, ...tailParts].map((g) => Number.parseInt(g, 16));
 }

@@ -11,7 +11,7 @@ import { KEYS_POLL_MS, KeyStore } from './key-store.ts';
 import { KeyUsage, USAGE_FLUSH_MS } from './key-usage.ts';
 import { KEYS_FILE } from './keys.ts';
 import { PowService } from './pow.ts';
-import { RateLimiter } from './rate-limit.ts';
+import { LayeredLimiter } from './rate-limit.ts';
 import { ServerSecrets } from './secrets.ts';
 import { Store } from './store.ts';
 import { SWEEP_INTERVAL_MS, Sweeper } from './sweeper.ts';
@@ -41,10 +41,10 @@ export interface Services {
   readonly pow: PowService;
   readonly tickets: TicketService;
   readonly limiters: {
-    readonly session: RateLimiter;
-    readonly pow: RateLimiter;
-    readonly keyCheck: RateLimiter;
-    readonly uploads: RateLimiter;
+    readonly session: LayeredLimiter;
+    readonly pow: LayeredLimiter;
+    readonly keyCheck: LayeredLimiter;
+    readonly uploads: LayeredLimiter;
   };
   /** Counts refusals by bucket; logged as `rate.limited` once a minute. */
   readonly rateLog: LogTally;
@@ -152,10 +152,10 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     pow: new PowService(secrets.powKey, config.powDifficulty, clock),
     tickets: new TicketService(secrets.ticketKey, config.ticketTtlMs, clock),
     limiters: {
-      session: new RateLimiter(perHour, clock),
-      pow: new RateLimiter(perHour * POW_ISSUES_PER_SESSION, clock),
-      keyCheck: new RateLimiter(perHour * KEY_CHECKS_PER_SESSION, clock),
-      uploads: new RateLimiter(config.rates.uploadsPerIpHour, clock),
+      session: new LayeredLimiter(perHour, clock),
+      pow: new LayeredLimiter(perHour * POW_ISSUES_PER_SESSION, clock),
+      keyCheck: new LayeredLimiter(perHour * KEY_CHECKS_PER_SESSION, clock),
+      uploads: new LayeredLimiter(config.rates.uploadsPerIpHour, clock),
     },
     rateLog,
     close: async () => {

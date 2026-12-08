@@ -55,6 +55,27 @@ export class RateLimiter {
       bucket.at = now;
       return { ok: true };
     }
+    return this.refusal(bucket, tokens);
+  }
+
+  /**
+   * What `take(key)` would answer now, without taking anything or making a bucket (it may run a
+   * sweep that is due, as `take` would).
+   */
+  check(key: string): TakeResult {
+    const now = this.clock.now();
+    let bucket = this.buckets.get(key);
+    if (!bucket) {
+      // A new key gets a full bucket, unless the table is full of buckets that aren't.
+      if (this.buckets.size >= this.maxKeys && now - this.sweptAt >= SWEEP_MS) this.sweep(now);
+      if (this.buckets.size < this.maxKeys) return { ok: true };
+      bucket = this.overflow;
+    }
+    const tokens = this.refilled(bucket, now);
+    return tokens >= 1 ? { ok: true } : this.refusal(bucket, tokens);
+  }
+
+  private refusal(bucket: Bucket, tokens: number): TakeResult {
     return {
       ok: false,
       retryAfterSeconds: Math.max(1, Math.ceil((1 - tokens) / this.perMs / 1000)),
@@ -86,5 +107,35 @@ export class RateLimiter {
     for (const [key, bucket] of this.buckets) {
       if (this.refilled(bucket, now) >= this.capacity) this.buckets.delete(key);
     }
+  }
+}
+
+/** Budgets of the wider IPv6 prefixes, as multiples of the /64's: /56 and /48 (review M6). */
+export const PREFIX_FACTORS: readonly number[] = [1, 4, 16];
+
+/**
+ * One budget per client over all its bucket keys (`rateLimitKeys`): an IPv6 /64 and the /56 and
+ * /48 around it, each with a larger budget. A request needs room in every one, and takes from all
+ * of them or none, so a refusal costs nothing.
+ */
+export class LayeredLimiter {
+  private readonly layers: readonly RateLimiter[];
+
+  constructor(perHour: number, clock: Clock, maxKeys?: number) {
+    this.layers = PREFIX_FACTORS.map((factor) => new RateLimiter(perHour * factor, clock, maxKeys));
+  }
+
+  /** `keys`, narrowest first, as `rateLimitKeys` gives them. */
+  take(keys: readonly string[]): TakeResult {
+    let refused: Extract<TakeResult, { ok: false }> | undefined;
+    for (const [i, key] of keys.entries()) {
+      const result = this.layers[i]?.check(key) ?? { ok: true };
+      if (!result.ok && (!refused || result.retryAfterSeconds > refused.retryAfterSeconds)) {
+        refused = result;
+      }
+    }
+    if (refused) return refused;
+    for (const [i, key] of keys.entries()) this.layers[i]?.take(key);
+    return { ok: true };
   }
 }
