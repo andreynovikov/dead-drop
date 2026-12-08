@@ -2,7 +2,11 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Browser, Locator, Page } from '@playwright/test';
-import { uploadKey } from './env.ts';
+import { ApiClient } from '../web/src/core/api.ts';
+import { checkPassword, generateCode } from '../web/src/core/password.ts';
+import { DropSession } from '../web/src/core/session.ts';
+import { uploadFile } from '../web/src/core/upload.ts';
+import { MAIN_PORT, uploadKey } from './env.ts';
 import { expect, type PageWatch } from './fixtures.ts';
 
 export interface UploadPayload {
@@ -117,6 +121,31 @@ export async function uploaderWith(
   await enterKey(page, uploadKey());
   await upload(page, files, options);
   return { page, password };
+}
+
+/**
+ * Creates a drop and uploads `files` into it from Node, with the browser's own core code but no
+ * browser: as a modified client could, so a name may hold anything JSON can carry (a lone
+ * surrogate, say), which no browser `File` can. Returns the drop's password.
+ */
+export async function uploadFromNode(
+  files: readonly { readonly name: string; readonly buffer: Buffer }[],
+  options: { readonly burn: boolean },
+): Promise<string> {
+  const password = generateCode();
+  const check = checkPassword(password);
+  if (!check.ok) throw new Error('generated code rejected');
+  const api = new ApiClient({ baseUrl: `http://127.0.0.1:${MAIN_PORT}` });
+  const session = await DropSession.open(api, await api.config(), check.password);
+  for (const file of files) {
+    // Not a File: Node would make its name well-formed.
+    const source = Object.assign(new Blob([new Uint8Array(file.buffer)]), {
+      name: file.name,
+      lastModified: 0,
+    });
+    await uploadFile(session, source, { key: uploadKey(), ttlSeconds: 3600, burn: options.burn });
+  }
+  return password;
 }
 
 export interface Saved {

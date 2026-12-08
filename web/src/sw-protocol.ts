@@ -40,8 +40,10 @@ export type PageMessage =
 export type WorkerReply =
   /** The download is registered: the page may now request its URL. */
   | { readonly type: 'ready' }
-  /** The browser requested the download URL: bytes will flow. */
+  /** The browser requested the download URL and got the streaming response: bytes will flow. */
   | { readonly type: 'started' }
+  /** The worker couldn't answer the request (the page then uses a Blob). */
+  | { readonly type: 'failed' }
   /** Send the next chunk. */
   | { readonly type: 'pull' }
   /** The user cancelled the download in the browser. */

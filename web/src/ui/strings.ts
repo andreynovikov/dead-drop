@@ -82,6 +82,7 @@ export const strings = {
   downloaded: 'Downloaded',
   downloadedBurned: (name: string) => `Downloaded “${name}”. It was deleted from the drop.`,
   downloadCancelled: 'Cancelled',
+  downloadStalled: 'Your browser stopped saving the file, so it was kept in the drop. Try again.',
   blobWarnTitle: 'Large download',
   blobWarnBody: (bytes: number) =>
     `This browser has to hold the whole file (${formatBytes(bytes)}) in memory before saving it. On phones and older devices, large files may fail.`,

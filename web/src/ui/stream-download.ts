@@ -25,6 +25,11 @@ const START_TIMEOUT_MS = 10_000;
 const KEEP_ALIVE_MS = 10_000;
 /** Some browsers cancel a download whose iframe is removed too early. */
 const IFRAME_LINGER_MS = 60_000;
+/**
+ * How long the browser may stop reading before the download fails (paused, or held by a prompt
+ * such as Chrome's "download multiple files"). A failed download is never claimed.
+ */
+const STALL_TIMEOUT_MS = 120_000;
 
 /**
  * Browsers whose service workers can stream a download. Safari and every iOS browser (all WebKit)
@@ -56,6 +61,8 @@ function activeWorker(registration: ServiceWorkerRegistration): Promise<ServiceW
 }
 
 const cancelled = (): DOMException => new DOMException('The download was cancelled', 'AbortError');
+const stalled = (): DOMException =>
+  new DOMException('The browser stopped reading the download', 'TimeoutError');
 
 /** Resolves `promise`'s value, or `fallback` after `ms`. */
 function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -68,12 +75,16 @@ function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   });
 }
 
-/** Streams one download through the worker: each write waits until the browser wants more. */
+/**
+ * Streams one download through the worker: each write waits until the browser wants more. The
+ * worker's stream asks for one chunk before the browser reads anything, so `close()` also waits
+ * until the browser has taken the last chunk: only then may a burn file be claimed.
+ */
 class PortSink implements DownloadSink {
   /** The worker registered the download (its URL may be requested now). */
   readonly ready: Promise<void>;
-  /** The browser requested the download URL. */
-  readonly started: Promise<void>;
+  /** The browser requested the download URL (true), or the worker couldn't answer it (false). */
+  readonly started: Promise<boolean>;
   private readonly port: MessagePort;
   private readonly onDone: () => void;
   private credits = 0;
@@ -85,7 +96,7 @@ class PortSink implements DownloadSink {
     this.port = port;
     this.onDone = onDone;
     let isReady!: () => void;
-    let isStarted!: () => void;
+    let isStarted!: (started: boolean) => void;
     this.ready = new Promise((resolve) => {
       isReady = resolve;
     });
@@ -97,7 +108,9 @@ class PortSink implements DownloadSink {
       if (reply.type === 'ready') {
         isReady();
       } else if (reply.type === 'started') {
-        isStarted();
+        isStarted(true);
+      } else if (reply.type === 'failed') {
+        isStarted(false);
       } else if (reply.type === 'pull') {
         this.credits++;
       } else {
@@ -109,21 +122,33 @@ class PortSink implements DownloadSink {
   }
 
   async write(plaintext: Uint8Array): Promise<void> {
-    while (this.credits === 0 && !this.cancelledByUser) {
-      await new Promise<void>((resolve) => {
-        this.wakeWriter = resolve;
-      });
-      this.wakeWriter = undefined;
-    }
-    if (this.cancelledByUser) throw cancelled();
-    this.credits--;
+    await this.nextPull();
     this.post({ type: 'chunk', bytes: plaintext });
   }
 
   async close(): Promise<void> {
-    if (this.cancelledByUser) throw cancelled();
+    // The pull after the last chunk means the browser took it.
+    await this.nextPull();
     this.post({ type: 'end' });
     this.done();
+  }
+
+  /** Waits until the browser wants another chunk; throws if it cancelled, or stopped reading. */
+  private async nextPull(): Promise<void> {
+    while (this.credits === 0 && !this.cancelledByUser) {
+      // Any message from the worker restarts the clock.
+      const woke = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), STALL_TIMEOUT_MS);
+        this.wakeWriter = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+      });
+      this.wakeWriter = undefined;
+      if (!woke) throw stalled();
+    }
+    if (this.cancelledByUser) throw cancelled();
+    this.credits--;
   }
 
   async abort(): Promise<void> {
@@ -198,14 +223,7 @@ export class StreamDownloads {
       )
     ) {
       document.body.append(iframe);
-      if (
-        await within(
-          sink.started.then(() => true),
-          START_TIMEOUT_MS,
-          false,
-        )
-      )
-        return sink;
+      if (await within(sink.started, START_TIMEOUT_MS, false)) return sink;
     }
     await sink.abort();
     iframe.remove();

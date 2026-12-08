@@ -131,9 +131,9 @@ self.addEventListener('fetch', (event) => {
   pending.delete(id);
   started.get(id)?.();
   started.delete(id);
-  reply(download.port, { type: 'started' });
-  event.respondWith(
-    new Response(download.body, {
+  let response: Response;
+  try {
+    response = new Response(download.body, {
       headers: {
         // The uploader chose the stored type; a download needs none, and must not be sniffed.
         'Content-Type': 'application/octet-stream',
@@ -144,6 +144,17 @@ self.addEventListener('fetch', (event) => {
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
       },
-    }),
-  );
+    });
+  } catch {
+    // Answer here rather than let the request fall through to the server, and tell the page
+    // before anything is written, so it never believes a file was saved.
+    reply(download.port, { type: 'failed' });
+    void download.body.cancel();
+    event.respondWith(
+      new Response('Download failed', { status: 500, headers: { 'Cache-Control': 'no-store' } }),
+    );
+    return;
+  }
+  event.respondWith(response);
+  reply(download.port, { type: 'started' });
 });

@@ -19,42 +19,42 @@ File references are `path:line` at `c139b29`.
 
 ## Summary
 
-| ID  | Severity | Area                | Finding                                                                                    |
-| --- | -------- | ------------------- | ------------------------------------------------------------------------------------------ |
-| H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour |
-| M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              |
-| M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         |
-| M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               |
-| M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    |
-| M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   |
-| M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       |
-| M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        |
-| M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      |
-| M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      |
-| M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              |
-| L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             |
-| L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       |
-| L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                |
-| L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        |
-| L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         |
-| L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              |
-| L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      |
-| L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         |
-| L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        |
-| L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             |
-| L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              |
-| L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     |
-| L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               |
-| L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               |
-| L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            |
-| L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        |
-| L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           |
-| I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         |
-| I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               |
-| I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  |
-| D   | —        | Docs                | Documentation drift                                                                        |
-| T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    |
-| X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              |
+| ID  | Severity | Area                | Finding                                                                                    | Status             |
+| --- | -------- | ------------------- | ------------------------------------------------------------------------------------------ | ------------------ |
+| H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour | Open               |
+| M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              | Fixed (fix 4 open) |
+| M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Open               |
+| M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Open               |
+| M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Open               |
+| M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Open               |
+| M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Open               |
+| M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Open               |
+| M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Open               |
+| M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Open               |
+| M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Open               |
+| L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Open               |
+| L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Open               |
+| L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Open               |
+| L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Open               |
+| L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Open               |
+| L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Open               |
+| L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Open               |
+| L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Open               |
+| L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        | Open               |
+| L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Open               |
+| L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Open               |
+| L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Open               |
+| L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open               |
+| L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Open               |
+| L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Open               |
+| L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Open               |
+| L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Open               |
+| I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Open               |
+| I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Open               |
+| I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open               |
+| D   | —        | Docs                | Documentation drift                                                                        | Open               |
+| T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    | Open               |
+| X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              | Open               |
 
 ## High
 
@@ -92,6 +92,15 @@ File references are `path:line` at `c139b29`.
 ## Medium
 
 ### M1. A burn file can be claimed although the browser saved nothing
+
+**Status:** fixes 1–3 done. The worker builds its response first and posts `started` only after `respondWith`,
+or `failed` (the page then saves through a Blob). `displayName` replaces lone surrogates with U+FFFD, so every
+name is well-formed. `PortSink.close()` waits for the pull that follows the last chunk, so a streamed file
+counts as saved only once the browser has taken all of it. A download the browser stops reading for 2 minutes
+fails unclaimed ("Your browser stopped saving the file…"). Tests: unit tests for lone surrogates, and an e2e
+download of a name with a lone surrogate, uploaded from Node as a modified client would. **Fix 4 (the Blob
+path claims right after `link.click()`) needs your decision:** keep it, add a "Save again" action, or confirm
+before burning.
 
 **Confirmed** for the trigger below (code, plus Node checks of `JSON.parse` and `encodeURIComponent`);
 other triggers **plausible**.

@@ -7,6 +7,11 @@ export function isAbort(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
+/** The browser stopped reading a streamed download (web/src/ui/stream-download.ts). */
+function isStall(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'TimeoutError';
+}
+
 export function messageFor(err: unknown): string {
   if (err instanceof ApiClientError) {
     if (err.code === 'RATE_LIMITED' && err.retryAfterSeconds !== undefined) {
@@ -15,11 +20,13 @@ export function messageFor(err: unknown): string {
     return strings.errors[err.code];
   }
   if (err instanceof CryptoError) return strings.cryptoErrors[err.code];
+  if (isStall(err)) return strings.downloadStalled;
   return strings.unknownError;
 }
 
 /** The error code, for `data-error` attributes the tests and styles can match on. */
 export function codeOf(err: unknown): string {
   if (err instanceof ApiClientError || err instanceof CryptoError) return err.code;
+  if (isStall(err)) return 'STALLED';
   return isAbort(err) ? 'ABORTED' : 'UNKNOWN';
 }

@@ -12,6 +12,7 @@ import {
   sha256,
   upload,
   uploaderWith,
+  uploadFromNode,
 } from './helpers.ts';
 
 const MiB = 1024 * 1024;
@@ -203,6 +204,28 @@ test('deleting needs an upload key and a confirmation, for one file and for all'
 
   await page.getByRole('button', { name: 'Refresh the file list' }).click();
   await expect(page.getByText('No files yet.', { exact: false })).toBeVisible();
+});
+
+test('a name with a lone surrogate saves under a well-formed name, and only then burns', async ({
+  page,
+}) => {
+  // Before names were made well-formed, the worker threw building Content-Disposition, the
+  // request fell through to the server's 404, and the page still claimed the file.
+  const content = bytes(70_000, 11);
+  const password = await uploadFromNode(
+    [{ name: `lone${String.fromCharCode(0xd800)}.txt`, buffer: content }],
+    { burn: true },
+  );
+  await openDrop(page, password);
+  const shown = `lone${String.fromCodePoint(0xfffd)}.txt`;
+  const saved = await download(page, shown);
+  expect(saved.name.isWellFormed()).toBe(true);
+  expect(saved.name).toMatch(/^lone.*\.txt$/);
+  expect(sha256(saved.bytes)).toBe(sha256(content));
+  await expect(
+    page.getByText(`Downloaded “${shown}”. It was deleted from the drop.`),
+  ).toBeVisible();
+  await expect(fileRow(page, shown)).toHaveCount(0);
 });
 
 test('a cancelled or tampered download saves nothing and never burns the file', async ({

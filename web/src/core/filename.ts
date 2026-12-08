@@ -1,6 +1,7 @@
 /**
  * Decrypted file names are untrusted: whoever uploaded them chose every character. These helpers
- * make them safe to show (no bidi tricks such as "invoice<RLO>fdp.exe", no control characters).
+ * make them safe to show (no bidi tricks such as "invoice<RLO>fdp.exe", no control characters)
+ * and well-formed (a lone surrogate, which JSON can carry, would make encodeURIComponent throw).
  */
 
 /** C0/C1 controls, the Arabic letter mark, LRM/RLM, line/paragraph separators, bidi controls. */
@@ -16,11 +17,17 @@ function isUnsafeForDisplay(cp: number): boolean {
   );
 }
 
-/** A name for display: unsafe characters removed, surrounding space trimmed, never empty. */
+/**
+ * A name for display: unsafe characters removed, lone surrogates replaced by U+FFFD, surrounding
+ * space trimmed, never empty.
+ */
 export function displayName(name: string, fallback: string): string {
   let cleaned = '';
   for (const char of name) {
-    if (!isUnsafeForDisplay(char.codePointAt(0) ?? 0)) cleaned += char;
+    // A string iterates by code point, so a surrogate seen here has no partner.
+    const cp = char.codePointAt(0) ?? 0;
+    if (cp >= 0xd800 && cp <= 0xdfff) cleaned += '\ufffd';
+    else if (!isUnsafeForDisplay(cp)) cleaned += char;
   }
   cleaned = cleaned.trim();
   return cleaned === '' ? fallback : cleaned;

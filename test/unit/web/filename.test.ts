@@ -47,6 +47,18 @@ describe('displayName', () => {
   test('astral characters survive intact', () => {
     assert.equal(displayName('🎉 party.png', '?'), '🎉 party.png');
   });
+
+  test('lone surrogates (which JSON can carry) become U+FFFD; pairs stay', () => {
+    const high = String.fromCharCode(0xd83c);
+    const low = String.fromCharCode(0xdf89);
+    const replacement = cp(0xfffd);
+    assert.equal(displayName(`a${high}b.txt`, '?'), `a${replacement}b.txt`);
+    assert.equal(displayName(`a${low}b.txt`, '?'), `a${replacement}b.txt`);
+    // Reversed, they are two lone surrogates; in order, one astral character.
+    assert.equal(displayName(`${low}${high}.txt`, '?'), `${replacement}${replacement}.txt`);
+    assert.equal(displayName(`${high}${low}.txt`, '?'), '🎉.txt');
+    assert.ok(displayName(`x${high}`, '?').isWellFormed());
+  });
 });
 
 describe('safeFileName', () => {
@@ -118,5 +130,14 @@ describe('contentDisposition', () => {
 
   test('the header never carries control characters', () => {
     assert.doesNotMatch(contentDisposition(`x${cp(13, 10)}Set-Cookie: a=b`), /[\r\n]/);
+  });
+
+  test('a name with a lone surrogate still gets a header (encodeURIComponent would throw)', () => {
+    const lone = `a${String.fromCharCode(0xd800)}b.txt`;
+    assert.throws(() => encodeURIComponent(lone), URIError);
+    assert.equal(
+      contentDisposition(lone),
+      `attachment; filename="a_b.txt"; filename*=UTF-8''a%EF%BF%BDb.txt`,
+    );
   });
 });
