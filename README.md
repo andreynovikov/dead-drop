@@ -50,6 +50,12 @@ The image runs as the unprivileged `node` user with a read-only root filesystem;
 unbuffered streaming for the API, a second layer of rate limiting, and **no access log** (it would record
 every visitor's address). Replace `drop.example.com` and the certificate paths, then `nginx -t && nginx -s reload`.
 
+To run Dead Drop under a path of a site you already have (`https://example.com/drop/`), set
+`DD_BASE_PATH=/drop` and use `deploy/nginx/dead-drop-path.http.conf` and `dead-drop-path.locations.conf`
+instead ([docs/INSTALL.md §6.8](docs/INSTALL.md#68-under-a-path-of-an-existing-site)). The same build works
+at any path. A domain of its own is safer: browsers separate sites by origin, not by path, so the other apps
+on that site share Dead Drop's browser storage and can affect its page.
+
 The app reads the client address from `X-Real-IP`, and only when the connection comes from a trusted proxy
 (`DD_TRUSTED_PROXIES`, by default loopback and Docker's `172.16.0.0/12`). If nginx runs elsewhere, set it to
 nginx's address; otherwise every visitor shares one rate limit.
@@ -127,12 +133,13 @@ file record); an upgrade that changes it says so.
 
 The server logs JSON lines on stdout: events, byte counts and error codes, never addresses, drop IDs,
 passwords, keys or file names. `DD_LOG_LEVEL` sets the level (`debug`, `info`, `warn`, `error`).
-`GET /healthz` answers `{"ok":true,"version":"…"}`; the Docker image uses it as its health check.
+`GET /healthz` (below `DD_BASE_PATH`, if set) answers `{"ok":true,"version":"…"}`; the Docker image uses
+it as its health check.
 
 To check a deployment end to end, `scripts/smoke-uploads.ts` (run from a checkout) opens a drop and
 uploads into it from 20 simulated clients at once, with a key you add for the purpose, then checks that the
 quotas held and deletes its files. Point it at the app itself, not at nginx: the clients are told apart by
-`X-Real-IP`, which nginx replaces.
+`X-Real-IP`, which nginx replaces. Under a base path, include it in the URL (`http://127.0.0.1:8080/drop`).
 
 ```sh
 SMOKE_UPLOAD_KEY=ddk_… node scripts/smoke-uploads.ts http://127.0.0.1:8080 --uploads 20 --size 1MB

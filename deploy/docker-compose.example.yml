@@ -18,6 +18,8 @@ services:
       - dead-drop-data:/data
     environment:
       DD_LOG_LEVEL: info
+      # Under a path of an existing site (docs/INSTALL.md §6.8, deploy/nginx/dead-drop-path.*):
+      # DD_BASE_PATH: /drop
       # DD_MAX_TOTAL_BYTES: 20GiB
       # DD_MIN_FREE_BYTES: 5GiB
     read_only: true

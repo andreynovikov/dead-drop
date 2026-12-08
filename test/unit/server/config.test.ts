@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { isAbsolute } from 'node:path';
 import { describe, test } from 'node:test';
-import { ConfigError, type Env, loadConfig, parsePort } from '../../../server/config.ts';
+import {
+  ConfigError,
+  type Env,
+  loadConfig,
+  parseBasePath,
+  parsePort,
+} from '../../../server/config.ts';
 
 const GiB = 1024 ** 3;
 
@@ -24,6 +30,47 @@ describe('parsePort', () => {
   }
 });
 
+describe('parseBasePath', () => {
+  const valid: Record<string, string> = {
+    '': '',
+    '/': '',
+    '/drop': '/drop',
+    '/drop/': '/drop',
+    '/tools/dead-drop': '/tools/dead-drop',
+    '/tools/dead-drop/': '/tools/dead-drop',
+    '/a_b/c~d/v1.2': '/a_b/c~d/v1.2',
+  };
+  for (const [raw, normalised] of Object.entries(valid)) {
+    test(`${JSON.stringify(raw)} → ${JSON.stringify(normalised)}`, () => {
+      assert.equal(parseBasePath(raw), normalised);
+    });
+  }
+
+  const invalid = {
+    'no leading slash': 'drop',
+    'only slashes': '//',
+    'empty first segment': '//drop',
+    'empty inner segment': '/a//b',
+    'two trailing slashes': '/drop//',
+    'dot segment': '/./drop',
+    'dot-dot segment': '/a/../b',
+    'hidden-looking segment': '/.well-known',
+    space: '/my drop',
+    'surrounding whitespace': ' /drop',
+    'percent-encoding': '/my%20drop',
+    query: '/drop?x=1',
+    fragment: '/drop#top',
+    backslash: '/a\\b',
+    'non-ASCII': '/drøp',
+    'full URL': 'https://example.com/drop',
+  };
+  for (const [name, raw] of Object.entries(invalid)) {
+    test(`rejects ${name}: ${JSON.stringify(raw)}`, () => {
+      assert.throws(() => parseBasePath(raw), RangeError);
+    });
+  }
+});
+
 describe('loadConfig', () => {
   test('defaults match implementation_plan.md §6', () => {
     const c = loadConfig({});
@@ -31,6 +78,7 @@ describe('loadConfig', () => {
     assert.equal(c.port, 8080);
     assert.ok(isAbsolute(c.dataDir));
     assert.ok(c.webDir.endsWith('/web/dist'));
+    assert.equal(c.basePath, '');
     assert.equal(c.logLevel, 'info');
     assert.deepEqual(c.trustedProxies, ['127.0.0.1/32', '::1/128', '172.16.0.0/12']);
     assert.equal(c.kdfIterations, 600_000);
@@ -74,8 +122,10 @@ describe('loadConfig', () => {
       DD_TICKET_TTL: '90m',
       DD_TRUSTED_PROXIES: '',
       DD_LOG_LEVEL: 'debug',
+      DD_BASE_PATH: '/tools/drop/',
     });
     assert.equal(c.host, '0.0.0.0');
+    assert.equal(c.basePath, '/tools/drop');
     assert.equal(c.port, 9000);
     assert.equal(c.dataDir, '/srv/dd');
     assert.equal(c.limits.maxFileBytes, 500 * 1024 ** 2);
@@ -102,6 +152,7 @@ describe('loadConfig', () => {
     rejects({ DD_MIN_FREE_PERCENT: '100' }, /^DD_MIN_FREE_PERCENT:/);
     rejects({ DD_LOG_LEVEL: 'verbose' }, /^DD_LOG_LEVEL:/);
     rejects({ DD_TRUSTED_PROXIES: '10.0.0.0/33' }, /^DD_TRUSTED_PROXIES:/);
+    rejects({ DD_BASE_PATH: 'drop' }, /^DD_BASE_PATH: must be "\/" or a path/);
   });
 
   test('contradictory settings are rejected', () => {

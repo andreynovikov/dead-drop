@@ -16,36 +16,38 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M6 — UI: unlock view & upload
 - [x] M7 — UI: download (SW streaming + Blob fallback), delete, download all
 - [x] M8 — Hardening, Docker, nginx, full E2E on the container
+- [x] M9 — Base path: serve under a configurable URL path (`DD_BASE_PATH`) as well as at the root
 
 ---
 
 ## 1. Decisions (from the interrogation rounds)
 
-| #   | Topic              | Decision                                                                                                                                                                                                          |
-| --- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Backend            | **Node.js 24 + TypeScript**, run directly via Node's built-in type stripping (no server build step). No npm packages at runtime.                                                                                  |
-| 2   | Storage            | **Filesystem only.** One folder per drop, a JSON record per file, an in-memory index rebuilt from disk at startup. Single process.                                                                                |
-| 3   | UI                 | **Vanilla TypeScript** bundled by esbuild (build-time only), with **hand-written CSS copying shadcn/ui design tokens** (zinc palette, radius, focus rings, light/dark). No runtime dependencies.                  |
-| 4   | Deploy             | **Docker image** (node:24-alpine, non-root, read-only rootfs, `/data` volume) **plus an nginx server-block snippet**. A systemd unit is provided as an alternative.                                               |
-| 5   | Encryption         | **End-to-end in the browser + TLS.** PBKDF2-SHA256 (600k iterations, per-deployment salt) → HKDF split into a lookup ID and encryption keys. AES-256-GCM in 4 MiB chunks. File names and types are encrypted too. |
-| 6   | Passwords          | A **generated code is the default** (`7KQ2-M9XA-PLWN-R4TD-H3VE`, 100 bits). Custom passwords are allowed if **≥ 12 characters**.                                                                                  |
-| 7   | Access control     | **Per-IP rate limits + proof-of-work + a managed list of upload keys**, each revocable on its own.                                                                                                                |
-| 8   | Privacy            | **No IPs or drop IDs persisted or logged.** Rate-limit state lives in memory only. Secrets travel in headers and bodies, never in URLs.                                                                           |
-| 9   | Empty key list     | **Uploads disabled** (secure default). Downloads still work.                                                                                                                                                      |
-| 10  | Key management     | **CLI subcommand** (`dead-drop keys add/list/revoke`) editing `/data/keys.json`, **hot-reloaded** (a watcher applies changes in ~0.1 s; a poll guarantees ≤ 2 s). Only SHA-256 hashes of keys are stored.         |
-| 11  | Key features       | **Revoke with `--purge`**, **optional expiry date**, **per-key quotas** (24 h volume + live bytes), **usage stats** in `keys list`.                                                                               |
-| 12  | Key in UI          | An "Upload key" field, **remembered in localStorage** by default, with a "Forget key" link. Sent only on upload/delete calls.                                                                                     |
-| 13  | After download     | **Uploader chooses per batch; "delete after first download" is on by default.** Burn happens after the downloader's browser confirms full decryption (5 min grace). Expiry is the backstop.                       |
-| 14  | Expiry             | **1h / 1d / 3d / 7d presets, default 1d**, chosen per batch. The server enforces `MAX_TTL` = 7d.                                                                                                                  |
-| 15  | Limits             | **Small server profile** (see §6). All limits are env-configurable; per-key quotas are also set via the CLI.                                                                                                      |
-| 16  | Big downloads      | **Service-worker streaming download + in-memory Blob fallback**, with a warning above 256 MiB on the fallback path.                                                                                               |
-| 17  | Layout             | **Unlock, then one view**: a password opens a drop; the view shows its file list and the upload area together.                                                                                                    |
-| 18  | Share link         | **None.** Only the password is shared. Nothing secret ever appears in a URL.                                                                                                                                      |
-| 19  | Manual delete      | **Needs the password + any valid upload key.** Recipients without a key can only download. (Burn-after-download needs no key.)                                                                                    |
-| 20  | Download all       | **Per-file downloads, plus a sequential "Download all".**                                                                                                                                                         |
-| 21  | Interrupted upload | **Each chunk retries 3× with backoff; no resume across reloads.** Partial uploads are purged after 1 h idle.                                                                                                      |
-| 22  | Language           | **English only**, with all UI strings in one module (`web/src/ui/strings.ts`).                                                                                                                                    |
-| 23  | E2E matrix         | Playwright: **Chromium desktop 1366×768, Firefox desktop, Pixel 7 (Chromium), iPhone 14 (WebKit).**                                                                                                               |
+| #   | Topic              | Decision                                                                                                                                                                                                                |
+| --- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Backend            | **Node.js 24 + TypeScript**, run directly via Node's built-in type stripping (no server build step). No npm packages at runtime.                                                                                        |
+| 2   | Storage            | **Filesystem only.** One folder per drop, a JSON record per file, an in-memory index rebuilt from disk at startup. Single process.                                                                                      |
+| 3   | UI                 | **Vanilla TypeScript** bundled by esbuild (build-time only), with **hand-written CSS copying shadcn/ui design tokens** (zinc palette, radius, focus rings, light/dark). No runtime dependencies.                        |
+| 4   | Deploy             | **Docker image** (node:24-alpine, non-root, read-only rootfs, `/data` volume) **plus an nginx server-block snippet**. A systemd unit is provided as an alternative.                                                     |
+| 5   | Encryption         | **End-to-end in the browser + TLS.** PBKDF2-SHA256 (600k iterations, per-deployment salt) → HKDF split into a lookup ID and encryption keys. AES-256-GCM in 4 MiB chunks. File names and types are encrypted too.       |
+| 6   | Passwords          | A **generated code is the default** (`7KQ2-M9XA-PLWN-R4TD-H3VE`, 100 bits). Custom passwords are allowed if **≥ 12 characters**.                                                                                        |
+| 7   | Access control     | **Per-IP rate limits + proof-of-work + a managed list of upload keys**, each revocable on its own.                                                                                                                      |
+| 8   | Privacy            | **No IPs or drop IDs persisted or logged.** Rate-limit state lives in memory only. Secrets travel in headers and bodies, never in URLs.                                                                                 |
+| 9   | Empty key list     | **Uploads disabled** (secure default). Downloads still work.                                                                                                                                                            |
+| 10  | Key management     | **CLI subcommand** (`dead-drop keys add/list/revoke`) editing `/data/keys.json`, **hot-reloaded** (a watcher applies changes in ~0.1 s; a poll guarantees ≤ 2 s). Only SHA-256 hashes of keys are stored.               |
+| 11  | Key features       | **Revoke with `--purge`**, **optional expiry date**, **per-key quotas** (24 h volume + live bytes), **usage stats** in `keys list`.                                                                                     |
+| 12  | Key in UI          | An "Upload key" field, **remembered in localStorage** by default, with a "Forget key" link. Sent only on upload/delete calls.                                                                                           |
+| 13  | After download     | **Uploader chooses per batch; "delete after first download" is on by default.** Burn happens after the downloader's browser confirms full decryption (5 min grace). Expiry is the backstop.                             |
+| 14  | Expiry             | **1h / 1d / 3d / 7d presets, default 1d**, chosen per batch. The server enforces `MAX_TTL` = 7d.                                                                                                                        |
+| 15  | Limits             | **Small server profile** (see §6). All limits are env-configurable; per-key quotas are also set via the CLI.                                                                                                            |
+| 16  | Big downloads      | **Service-worker streaming download + in-memory Blob fallback**, with a warning above 256 MiB on the fallback path.                                                                                                     |
+| 17  | Layout             | **Unlock, then one view**: a password opens a drop; the view shows its file list and the upload area together.                                                                                                          |
+| 18  | Share link         | **None.** Only the password is shared. Nothing secret ever appears in a URL.                                                                                                                                            |
+| 19  | Manual delete      | **Needs the password + any valid upload key.** Recipients without a key can only download. (Burn-after-download needs no key.)                                                                                          |
+| 20  | Download all       | **Per-file downloads, plus a sequential "Download all".**                                                                                                                                                               |
+| 21  | Interrupted upload | **Each chunk retries 3× with backoff; no resume across reloads.** Partial uploads are purged after 1 h idle.                                                                                                            |
+| 22  | Language           | **English only**, with all UI strings in one module (`web/src/ui/strings.ts`).                                                                                                                                          |
+| 23  | E2E matrix         | Playwright: **Chromium desktop 1366×768, Firefox desktop, Pixel 7 (Chromium), iPhone 14 (WebKit).**                                                                                                                     |
+| 24  | Base path          | **`DD_BASE_PATH`** (default `/`): the app serves only below it. **One build serves any path**: the page resolves every URL against the folder `app.js` came from. A (sub)domain of its own stays the recommended setup. |
 
 ### Technical defaults I chose (push back at approval if needed)
 
@@ -73,7 +75,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 
 **Protected against:** TLS-intercepting proxies and other men in the middle; nginx and app logs; theft of the disk or backups without the password; a curious operator (contents, names and types are all ciphertext); tampering, reordering or truncation of stored data (detected by AEAD with a final-chunk flag).
 
-**Not protected against:** a compromised server serving altered JavaScript (inherent to web-delivered crypto); a weak custom password if both the data dir and `instance.json` are stolen (offline brute force, slowed by 600k PBKDF2 iterations); file sizes and timing, which the server sees; recipients forwarding files.
+**Not protected against:** a compromised server serving altered JavaScript (inherent to web-delivered crypto); a weak custom password if both the data dir and `instance.json` are stolen (offline brute force, slowed by 600k PBKDF2 iterations); file sizes and timing, which the server sees; recipients forwarding files; under a base path, the other apps on the same origin, since browsers isolate origins, not paths (they share browser storage, and a service worker registered for the whole site also handles Dead Drop's page).
 
 ---
 
@@ -119,6 +121,8 @@ The format is frozen by golden vectors computed independently with node:crypto (
 | `DELETE /api/v1/files/{fileId}`             | ticket + key   | Manual delete                                                                                     |
 | `DELETE /api/v1/files`                      | ticket + key   | Delete every published file in the drop → `{deleted}`                                             |
 | `GET /healthz`                              | —              | Liveness                                                                                          |
+
+Every path is below `DD_BASE_PATH` (§6): with `/drop`, the config is at `/drop/api/v1/config` and liveness at `/drop/healthz`. `/drop` itself redirects to `/drop/`; nothing outside the base path is answered.
 
 Errors use one envelope, `{ "error": { "code": "QUOTA_DROP_BYTES", "message": "…" } }`, with stable codes: `RATE_LIMITED` (+`Retry-After`), `POW_INVALID`, `TICKET_INVALID`, `UPLOADS_DISABLED`, `KEY_REQUIRED`, `KEY_INVALID`, `KEY_EXPIRED`, `QUOTA_FILE_SIZE`, `QUOTA_DROP_BYTES`, `QUOTA_DROP_FILES`, `QUOTA_KEY_DAILY`, `QUOTA_KEY_LIVE`, `QUOTA_GLOBAL`, `DISK_LOW`, `BAD_CHUNK`, `UPLOAD_INCOMPLETE`, `BAD_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `GONE`, `TTL_INVALID`, `PAYLOAD_TOO_LARGE`, `INTERNAL`. `shared/contract.ts` (`ERROR_STATUS`) maps each code to its HTTP status. All timestamps are epoch milliseconds.
 
@@ -173,6 +177,7 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 | `DD_TRUSTED_PROXIES`                                  | 127.0.0.1/32, ::1/128, 172.16.0.0/12 | `X-Real-IP` is honoured only from these                                                                             |
 | `DD_HOST` / `DD_PORT` / `DD_DATA_DIR`                 | 127.0.0.1 / 8080 / ./data            | (Docker: 0.0.0.0, published on host 127.0.0.1 only)                                                                 |
 | `DD_WEB_DIR` / `DD_LOG_LEVEL`                         | ./web/dist / info                    | Static UI files / `debug`, `info`, `warn`, `error`                                                                  |
+| `DD_BASE_PATH`                                        | /                                    | URL path the app is served under, e.g. `/drop` (M9). Everything, `/healthz` included, lives below it                |
 | `DD_BLOB_FALLBACK_WARN_BYTES`                         | 256 MiB                              | Client warns before an in-memory download                                                                           |
 
 Sizes take `KB`/`MB`/`GB`/`TB` (decimal) or `KiB`/`MiB`/`GiB`/`TiB`; a bare number means bytes. Durations need a unit: `ms`, `s`, `m`, `h` or `d`. Startup fails on an unknown `DD_*` variable (a likely typo), on any unparsable value, and on contradictions: file > drop > total, file > per-key quota, a duplicate TTL or one above `DD_MAX_TTL`, or a default TTL that isn't among the choices.
@@ -199,8 +204,8 @@ dead-drop/
 │  ├─ index.html · styles.css
 │  ├─ src/core/            business logic, no DOM: crypto, password, sha256, pow, api client, upload, download, session
 │  ├─ src/ui/              DOM rendering/events only; strings.ts holds every UI string
-│  ├─ src/workers/         pow.ts (→ /pow-worker.js), pow-protocol.ts
-│  ├─ src/sw.ts            service worker (→ /sw.js): turns a stream from the page into a browser download
+│  ├─ src/workers/         pow.ts (→ pow-worker.js), pow-protocol.ts
+│  ├─ src/sw.ts            service worker (→ sw.js): turns a stream from the page into a browser download
 │  ├─ src/sw-protocol.ts   the messages between the page and sw.ts
 │  └─ dist/                build output (git-ignored)
 ├─ test/
@@ -209,7 +214,8 @@ dead-drop/
 │  └─ helpers/
 ├─ e2e/                    Playwright specs (4 projects), server.ts, env.ts, fixtures.ts, helpers.ts
 ├─ scripts/                build-web.ts, dev.ts, smoke-uploads.ts
-├─ deploy/                 nginx/dead-drop.conf, systemd/dead-drop.service, docker-compose.example.yml
+├─ deploy/                 nginx/dead-drop.conf (own site), nginx/dead-drop-path.{http,locations}.conf (under a path),
+│                          systemd/dead-drop.service, docker-compose.example.yml
 └─ Dockerfile · .dockerignore
 ```
 
@@ -289,6 +295,19 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
   - **Timing (i7-7700K desktop; `E2E_MEASURE=1`, `e2e/measure.spec.ts`).** PBKDF2 at 600k takes 0.19 s in Chromium and WebKit and 0.58 s in Firefox. The PoW worker does 2.0 M hashes/s in Chromium and WebKit, but 0.75 M in Firefox. The mobile projects emulate a screen, not a CPU, and Chromium's CPU throttling slows neither workers nor WebCrypto, so phone figures are scaled by single-core benchmarks: a 2024 mid-range Android is about 1.5× slower than this desktop. At difficulty 20 that is about 0.8 s in Chrome but 2.1 s (p90 4.9 s) in Firefox, so the default dropped to **19**: about 1 s or less in both. PBKDF2 stays at 600k.
   - **CSP audit.** `img-src` lost `data:`, which nothing used. An integration test pins the policy (only `'self'` and `'none'`, with the four directives that need `'none'`). An e2e test shows that a violation is a console error in all four browsers, so `pageWatch` fails any spec that causes one.
   - **Verification.** `npm run test:e2e:docker` runs the whole suite against containers of the image (read-only, no capabilities). `scripts/smoke-uploads.ts` was run against a container with production defaults: 20 clients (by `X-Real-IP`) raced uploads under a 10 MB live quota; 10 published, 10 got `QUOTA_KEY_LIVE`, and the drop held exactly 10 MB. An integration test runs the same script against a test server.
+
+### M9 — Base path
+
+- `DD_BASE_PATH` (default `/`): the server answers only below it (page, API and `/healthz`). `<base>` without its slash redirects to `<base>/`, and anything outside gets 404. The page builds every URL relative to its own location, so one build works at any path. The Docker health check follows the base path, and nginx files cover mounting the app under a path of an existing site.
+- **Tests:** config parsing (normalisation, rejected forms); the prefix match (look-alike prefixes, the base without its slash); an integration suite under `/tools/drop` (everything below it answers, nothing outside it does, traversal out of the base included; a fixed redirect target; the core client's requests all stay below the base during a full upload and download); e2e on a third server under `/tools/dead-drop`, on all four projects.
+- **As built:**
+  - **Setting.** `''` and `/` mean the root; a trailing slash is dropped (`/tools/drop/` → `/tools/drop`). Segments may only hold `[A-Za-z0-9._~-]` and must not start with a dot, so the path never needs percent-encoding and has no `.` or `..` segments.
+  - **Server.** `server/http/base-path.ts` matches the pathname after the WHATWG URL parser has resolved dot segments, so nothing climbs out of the base. `/drop` doesn't claim `/dropbox`. The redirect is a 301 to a fixed `<base>/`, with nothing from the request (query, Host) in it. Routes in `shared/contract.ts` stay relative to the base. `server.started` logs the app's URL, path included.
+  - **Browser.** `web/src/ui/base.ts` takes the app's root from `import.meta.url` (esbuild keeps it in the ESM bundle) and resolves the API, the PoW worker, the favicon, the download worker, its scope (`<base>/_download/`) and the download URLs against it. `index.html` uses relative URLs, and the worker reads its scope from `self.registration.scope`. At the root every URL is the same as before, so existing installs keep their worker registration. Under a base path, the remembered upload key is stored as `dead-drop:upload-key:<path>` (unchanged at the root), so two instances on one site don't hand each other keys.
+  - **nginx.** Two files: `dead-drop-path.http.conf` (rate-limit zones and upstream) and `dead-drop-path.locations.conf` (included in the site's `server` block). The locations use `^~`, so a site's regex locations for its own static files can't take the app's. Run in front of the image (nginx:alpine; a host site with its own app at `/` and a `~* \.(js|css|svg)$` location): `/drop` redirected, every asset served by the app, `/dropbox/` left to the site, the 429 envelope, and three two-chunk uploads by `scripts/smoke-uploads.ts` through nginx. The container reports healthy under `DD_BASE_PATH=/drop`.
+  - **Docs.** A path shares the origin with the site's other apps, so INSTALL.md §6.8 recommends a (sub)domain of its own and says what sharing exposes. The threat model (§2) says the same.
+  - **Checked by mutation:** a prefix match without the slash boundary, serving outside the base, a Location that echoes the query, and root-absolute URLs for the PoW worker or the download scope each fail a test.
+  - **Verification.** `npm run check`, `npm run test:e2e` and `npm run test:e2e:docker` pass; in the Docker run the `sub` server is a container under `DD_BASE_PATH`.
 
 ---
 

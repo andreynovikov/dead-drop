@@ -4,14 +4,15 @@
  *
  * The page posts a StartDownload to the worker with a MessagePort and, once the worker replied
  * "ready" (a fetch may otherwise overtake the message), loads DOWNLOAD_SCOPE + id in a hidden
- * iframe. The worker answers that request with a streaming
+ * iframe. Both paths are relative to the app's root (web/src/ui/base.ts), which is `/` or the
+ * DD_BASE_PATH. The worker answers that request with a streaming
  * response and asks the page for each chunk over the port ("pull"), so the page decrypts only as
  * fast as the browser writes to disk. Keys never reach the worker: it sees only plaintext chunks.
  */
 
 /** The worker's scope: it controls nothing but these synthetic download URLs. */
-export const DOWNLOAD_SCOPE = '/_download/';
-export const SW_URL = '/sw.js';
+export const DOWNLOAD_SCOPE = '_download/';
+export const SW_URL = 'sw.js';
 
 /** Posted to the worker itself, with the download's MessagePort transferred alongside. */
 export interface StartDownload {

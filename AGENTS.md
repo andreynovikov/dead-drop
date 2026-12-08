@@ -43,7 +43,7 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
 | `npm run typecheck`               | `tsc` over 4 configs: base (server, core, tests), web (DOM), worker (WebWorker), e2e       |
 | `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                       |
 | `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                                |
-| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310 and 4311)       |
+| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310–4312)           |
 | `npm run test:e2e:docker`         | Builds the image `dead-drop:e2e`, then runs the same suite against containers of it        |
 | `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                             |
 | `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout       |
@@ -58,16 +58,18 @@ server/
   keys-cli.ts      The `keys` commands: the only writer of keys.json (under keys.json.lock)
   config.ts        DD_* env parsing and validation (fail fast)
   domain/          Business logic (storage, index, quotas, keys, PoW, tickets, uploads, sweeper). No HTTP types.
-  http/            Router, handlers, middleware (security headers, static files, rate limits, errors)
+  http/            Router, handlers, middleware (security headers, static files, rate limits, errors).
+                   base-path.ts places a request relative to DD_BASE_PATH before anything routes it
   lib/             Small infrastructure helpers (logger, atomic fs, lock file, clock, units, ip, version)
 web/
   index.html, styles.css, favicon.svg   Copied as-is into web/dist
   src/core/        Browser business logic (crypto, password, PoW, API client, upload/download). No DOM.
   src/ui/          DOM rendering and event wiring only. strings.ts holds every user-visible string,
                    errors.ts maps error codes to them, components.ts has the shared widgets.
-                   stream-download.ts is the page side of the download worker; saver.ts picks stream or Blob
-  src/workers/     Web workers: pow.ts (built to /pow-worker.js); pow-protocol.ts holds its message types
-  src/sw.ts        Service worker (built to /sw.js, scope /_download/): turns a stream from the page into
+                   stream-download.ts is the page side of the download worker; saver.ts picks stream or Blob.
+                   base.ts gives the app's root URL (DD_BASE_PATH aware) and `appUrl()`
+  src/workers/     Web workers: pow.ts (built to pow-worker.js); pow-protocol.ts holds its message types
+  src/sw.ts        Service worker (built to sw.js, scope <root>/_download/): turns a stream from the page into
                    a browser download. It never sees keys. sw-protocol.ts holds its message types
   dist/            Build output (git-ignored)
 test/
@@ -77,7 +79,8 @@ test/
 e2e/               Playwright specs, plus server.ts (starts a test server), env.ts (ports, key and log paths),
                    fixtures.ts (the `test` with `pageWatch`) and helpers.ts (open a drop, enter the key, …)
 scripts/           build-web.ts, dev.ts, smoke-uploads.ts (20 parallel uploads against any server)
-deploy/            nginx/dead-drop.conf, systemd/dead-drop.service, docker-compose.example.yml
+deploy/            nginx/dead-drop.conf (a site of its own), nginx/dead-drop-path.{http,locations}.conf
+                   (under a path of an existing site), systemd/dead-drop.service, docker-compose.example.yml
 Dockerfile         Multi-stage: esbuild in the build stage; the runtime image has no node_modules.
 .dockerignore      An allowlist, so data/, .env and test output never enter the build context
 ```
@@ -108,6 +111,10 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - **Never log or persist** IP addresses, lookup IDs, drop keys, session tickets, upload keys, passwords or
   file names. Log events, byte counts and error codes (see `server/lib/logger.ts`).
 - Secrets travel in **headers or bodies, never in URLs** (URLs end up in nginx logs and browser history).
+- **No root-absolute URLs in `web/`:** the app may be served under `DD_BASE_PATH` (`/tools/drop/`).
+  `index.html` uses relative URLs; code builds every URL with `appUrl('x')` or `APP_ROOT` from
+  `web/src/ui/base.ts` (the API client gets `APP_ROOT` as its `baseUrl`). Paths in `shared/contract.ts` are
+  relative to the base path; `server/http/app.ts` strips it before routing, and answers nothing outside it.
 - Strict CSP (`server/http/headers.ts`): no inline scripts or styles, no third-party origins. Build DOM with
   `h()` in `web/src/ui/dom.ts`. **Never use `innerHTML`** with dynamic content (decrypted names are untrusted).
 - API errors use the envelope `{ error: { code, message } }` with codes from `shared/contract.ts`. The UI maps
@@ -143,12 +150,15 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   `once(server.server, 'request')`.
   The sweeper's timer is set to an hour, so tests call `services.sweeper.run()` (pass `sweepIntervalMs` to
   test the timer itself).
+- To test under a base path, pass `env: { DD_BASE_PATH: '/x' }`. `server.url` stays the bare origin
+  (for `rawRequest()`); `server.appUrl` is the origin plus the base path and a slash.
 - `test/helpers/drops.ts` drives the server as the browser does. `openDrop()` derives keys and opens a session
-  through `web/src/core`. `begin`/`sendChunks`/`complete`/`publish` upload random bytes of the right length
+  through `web/src/core` (at `server.appUrl`). `begin`/`sendChunks`/`complete`/`publish` upload random bytes of the right length
   (fast, and the server can't tell). `rejectsWith(call, code)` checks the code and its contract status, and
   `assertLogsFree()` is the standard logs check.
 - `test/helpers/wire.ts` is an instrumented `fetch` for web/src/core: it records requests and can `hold` one
   until a `gate()` opens, drop it, lose its reply or fake an error. Use it to put a transfer in a known state.
+  Its `Call.path` assumes the API at the root.
 - The plaintext canary (`test/integration/canary.test.ts`) scans the data dir and logs for marker names and
   contents, the password and every derived key. Anything new the server stores or logs is covered by it; keep
   it green rather than adding exceptions. `e2e/canary.spec.ts` repeats it through the real UI; both use the
@@ -160,10 +170,12 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - Every test that touches IDs, tickets or IPs ends with a "logs never contain …" check over everything it sent.
 - Every security-relevant rule gets a negative test (traversal, tampering, replay, quota boundaries, etc.).
 - E2E runs on 4 Playwright projects: `desktop-chromium` (1366×768), `desktop-firefox`, `mobile-chromium`
-  (Pixel 7), `mobile-webkit` (iPhone 14). Two servers start via `e2e/server.ts`, each with a fresh data dir
+  (Pixel 7), `mobile-webkit` (iPhone 14). Three servers start via `e2e/server.ts`, each with a fresh data dir
   (`test-results/e2e-data-<name>`) and its output in `test-results/e2e-<name>.log`: `main` on 4310 with one
-  upload key (read it with `uploadKey()` from `e2e/env.ts`) and `closed` on 4311 with none. Both use a low
-  PoW difficulty and generous per-IP limits, because every test shares 127.0.0.1.
+  upload key (read it with `uploadKey()` from `e2e/env.ts`), `closed` on 4311 with none, and `sub` on 4312
+  under the base path `/tools/dead-drop` with its own key (`uploadKey('sub')`; a spec switches to it with
+  `test.use({ baseURL: SUB_URL })`). All use a low PoW difficulty and generous per-IP limits, because every
+  test shares 127.0.0.1.
 - Specs import `test`/`expect` from `e2e/fixtures.ts`. Its auto fixture `pageWatch` fails the test on any
   console error or page error. A test that expects an HTTP error declares it with `pageWatch.allowStatus()`,
   and a browser's own message for a failure the test causes with `pageWatch.allowConsole(/pattern/)`.
@@ -217,6 +229,11 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - **WebKit replaces spaces with underscores** in the names of Blob downloads. Compare names accordingly.
 - **The download worker must know an id before its URL is requested:** a fetch can overtake the
   `postMessage` that announced it. So the page creates the iframe only after the worker replies `ready`.
+- **Playwright resolves `page.goto('/')` against the origin**, dropping the path of a `baseURL`. Navigate with
+  `page.goto('./')` (as `e2e/helpers.ts` does), and give a `baseURL` with a path its trailing slash.
+- **A service worker's scope must lie under its script's folder** (we send no `Service-Worker-Allowed`), so
+  `sw.js` and `_download/` both resolve against the app's root. A root-absolute scope under a base path is
+  refused, and downloads quietly fall back to Blobs.
 - **`DD_` is the server's prefix:** it refuses to start on an unknown `DD_*` variable, and the e2e servers
   inherit the environment. Name test switches otherwise (`E2E_*`).
 - **Node keeps serving kept-alive connections after `server.close()`**, and `close()` waits for them. The

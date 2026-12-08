@@ -14,8 +14,10 @@ const IDLE_SWEEP_MS = 100;
 
 export interface RunningServer {
   readonly server: Server;
-  /** Base URL with the actual bound port, e.g. http://127.0.0.1:41234 */
+  /** Origin with the actual bound port, e.g. http://127.0.0.1:41234 */
   readonly url: string;
+  /** Where the app's page is: `url` plus DD_BASE_PATH and a slash, e.g. http://127.0.0.1:41234/drop/ */
+  readonly appUrl: string;
   /**
    * Stops accepting connections and lets requests in flight finish, for up to `graceMs`; then it
    * cuts the connections that are left. Resolves once every request handler has returned, so
@@ -54,6 +56,7 @@ export async function startServer(services: Services): Promise<RunningServer> {
   return {
     server,
     url: `http://${urlHost}:${boundPort}`,
+    appUrl: `http://${urlHost}:${boundPort}${services.config.basePath}/`,
     close: async (graceMs = SHUTDOWN_GRACE_MS) => {
       stopping = true;
       const closed = new Promise<void>((resolve, reject) => {

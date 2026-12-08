@@ -21,7 +21,7 @@ async function serve(): Promise<number> {
   const logger = createLogger(undefined, config.logLevel);
   const services = await createServices({ config, logger, clock: systemClock, version: VERSION });
   const running = await startServer(services);
-  logger.info('server.started', { url: running.url, version: VERSION });
+  logger.info('server.started', { url: running.appUrl, version: VERSION });
 
   let stopping = false;
   const stop = (signal: string): void => {

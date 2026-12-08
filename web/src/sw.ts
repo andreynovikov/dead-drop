@@ -10,13 +10,7 @@
  * worker while a download runs, because an idle worker may be stopped mid-stream.
  */
 import { contentDisposition } from './core/filename.ts';
-import {
-  DOWNLOAD_SCOPE,
-  type PageMessage,
-  type StartDownload,
-  type WorkerMessage,
-  type WorkerReply,
-} from './sw-protocol.ts';
+import type { PageMessage, StartDownload, WorkerMessage, WorkerReply } from './sw-protocol.ts';
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -121,9 +115,11 @@ function announce(start: StartDownload, port: MessagePort): Promise<void> {
 }
 
 self.addEventListener('fetch', (event) => {
+  // The scope is <app root>/_download/ wherever the app is mounted (DD_BASE_PATH).
+  const scope = new URL(self.registration.scope);
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin || !url.pathname.startsWith(DOWNLOAD_SCOPE)) return;
-  const id = url.pathname.slice(DOWNLOAD_SCOPE.length);
+  if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
+  const id = url.pathname.slice(scope.pathname.length);
   const download = pending.get(id);
   if (!download || event.request.method !== 'GET') {
     event.respondWith(

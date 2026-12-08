@@ -41,7 +41,7 @@ export async function openDrop(server: TestServer, options: OpenOptions = {}): P
   const check = checkPassword(password);
   assert.ok(check.ok, 'test password must be valid');
   const api = new ApiClient({
-    baseUrl: server.url,
+    baseUrl: server.appUrl, // the origin plus DD_BASE_PATH, if the test set one
     ...(options.fetch && { fetch: options.fetch }),
   });
   const session = await DropSession.open(api, await api.config(), check.password);

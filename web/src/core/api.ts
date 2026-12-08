@@ -48,7 +48,10 @@ export class ApiClientError extends Error {
 export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
 export interface ApiClientOptions {
-  /** Origin to prefix paths with; empty in the browser (same origin). */
+  /**
+   * The app's root URL: origin plus base path (DD_BASE_PATH), e.g. `https://example.com/drop/`.
+   * Every API path is appended to it (trailing slashes ignored). Empty means the page's origin.
+   */
   readonly baseUrl?: string;
   readonly fetch?: Fetch;
 }

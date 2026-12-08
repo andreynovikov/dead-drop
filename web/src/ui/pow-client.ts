@@ -1,12 +1,13 @@
 /**
- * Runs the proof of work in a Web Worker (web/src/workers/pow.ts, built to /pow-worker.js) so the
+ * Runs the proof of work in a Web Worker (web/src/workers/pow.ts, built to pow-worker.js) so the
  * page stays responsive. If the worker can't start, it solves on the page's thread instead.
  * Aborting terminates the worker.
  */
 import { type PowSolver, solvePowInline } from '../core/session.ts';
 import type { PowReply, PowRequest } from '../workers/pow-protocol.ts';
+import { appUrl } from './base.ts';
 
-const WORKER_URL = '/pow-worker.js';
+const WORKER_URL = appUrl('pow-worker.js');
 
 export const solvePowInWorker: PowSolver = (token, difficulty, signal) => {
   let worker: Worker;

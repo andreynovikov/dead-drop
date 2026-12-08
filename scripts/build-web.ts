@@ -33,7 +33,8 @@ const builds: BuildOptions[] = [
     entryPoints: { 'pow-worker': resolve(webDir, 'src/workers/pow.ts') },
     format: 'iife',
   },
-  // Served at /sw.js; registered with the narrow scope /_download/ (see web/src/sw-protocol.ts).
+  // Served at <app root>/sw.js; registered with the narrow scope <app root>/_download/ (see
+  // web/src/sw-protocol.ts). Every URL is relative, so one build serves any DD_BASE_PATH.
   { ...common, entryPoints: { sw: resolve(webDir, 'src/sw.ts') }, format: 'iife' },
 ];
 

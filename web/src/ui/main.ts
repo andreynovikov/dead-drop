@@ -5,6 +5,7 @@
 import type { PublicConfig } from '../../../shared/contract.ts';
 import { ApiClient } from '../core/api.ts';
 import type { DropSession } from '../core/session.ts';
+import { APP_ROOT, appUrl } from './base.ts';
 import { alert, button, spinner, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { type DropView, dropView } from './drop-view.ts';
@@ -17,7 +18,7 @@ function header(): HTMLElement {
   return h(
     'header',
     { class: 'header' },
-    h('img', { src: '/favicon.svg', alt: '' }),
+    h('img', { src: appUrl('favicon.svg'), alt: '' }),
     h(
       'div',
       {},
@@ -30,7 +31,7 @@ function header(): HTMLElement {
 function start(root: HTMLElement): void {
   const view = h('div', { class: 'view' });
   root.replaceChildren(header(), view);
-  const api = new ApiClient();
+  const api = new ApiClient({ baseUrl: APP_ROOT });
   let current: DropView | undefined;
   let saver: Saver | undefined;
   // Registered early, so the download worker is active by the time a download starts.

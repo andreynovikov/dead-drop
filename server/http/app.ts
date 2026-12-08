@@ -4,6 +4,7 @@ import { ApiError } from '../domain/errors.ts';
 import type { Services } from '../domain/services.ts';
 import { buildBlockList, clientIp } from '../lib/ip.ts';
 import { createApiRouter } from './api.ts';
+import { matchBasePath } from './base-path.ts';
 import { applySecurityHeaders } from './headers.ts';
 import { sendApiError, sendError, sendJson } from './respond.ts';
 import { serveStatic } from './static.ts';
@@ -14,12 +15,25 @@ export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => Prom
 export function createRequestHandler(services: Services): RequestHandler {
   const trustedProxies = buildBlockList(services.config.trustedProxies);
   const api = createApiRouter(services);
+  const { basePath } = services.config;
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     applySecurityHeaders(res);
     // Only the path matters; never trust or log the Host header.
-    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    const requestPath = new URL(req.url ?? '/', 'http://localhost').pathname;
     const method = req.method ?? 'GET';
+
+    // Everything the app serves lives below DD_BASE_PATH; from here on, paths are relative to it.
+    const place = matchBasePath(basePath, requestPath);
+    if (place.kind === 'outside') return notFound(res);
+    if (place.kind === 'base') {
+      if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
+      // A fixed target: nothing from the request (query, Host) goes into the Location.
+      res.writeHead(301, { Location: `${basePath}/`, 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Moved');
+      return;
+    }
+    const pathname = place.path;
 
     if (pathname === HEALTH_PATH) {
       if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
@@ -43,7 +57,7 @@ export function createRequestHandler(services: Services): RequestHandler {
 
     if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
     if (await serveStatic(services.config.webDir, pathname, req, res)) return;
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
+    notFound(res);
   };
 
   return (req, res) =>
@@ -54,6 +68,10 @@ export function createRequestHandler(services: Services): RequestHandler {
       if (!res.headersSent) sendError(res, 'INTERNAL', 'Internal server error');
       else res.destroy();
     });
+}
+
+function notFound(res: ServerResponse): void {
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
 }
 
 function methodNotAllowed(res: ServerResponse, allow: string): void {

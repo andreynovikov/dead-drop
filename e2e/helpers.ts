@@ -28,9 +28,12 @@ export function passwordInput(page: Page): Locator {
   return page.getByLabel('Password', { exact: true });
 }
 
-/** Generates a code on the unlock view, opens the drop and returns the code. */
+/**
+ * Generates a code on the unlock view, opens the drop and returns the code. Pages open `./`, the
+ * test's baseURL, which may include a base path (e2e/base-path.spec.ts).
+ */
 export async function openNewDrop(page: Page): Promise<string> {
-  await page.goto('/');
+  await page.goto('./');
   await page.getByRole('button', { name: 'Generate' }).click();
   const password = await passwordInput(page).inputValue();
   expect(password).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){4}$/);
@@ -41,7 +44,7 @@ export async function openNewDrop(page: Page): Promise<string> {
 
 /** Opens an existing drop by typing its password. */
 export async function openDrop(page: Page, password: string): Promise<void> {
-  await page.goto('/');
+  await page.goto('./');
   await passwordInput(page).fill(password);
   await page.getByRole('button', { name: 'Open drop' }).click();
   await expect(page.getByRole('heading', { name: 'Your drop' })).toBeVisible({ timeout: 30_000 });

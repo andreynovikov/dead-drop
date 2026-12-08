@@ -15,6 +15,7 @@ import {
   type WorkerMessage,
   type WorkerReply,
 } from '../sw-protocol.ts';
+import { appUrl } from './base.ts';
 import { h } from './dom.ts';
 
 const ACTIVATE_TIMEOUT_MS = 10_000;
@@ -155,8 +156,8 @@ export class StreamDownloads {
   static async setup(): Promise<StreamDownloads | null> {
     if (!canStreamDownloads()) return null;
     try {
-      const registration = await navigator.serviceWorker.register(SW_URL, {
-        scope: DOWNLOAD_SCOPE,
+      const registration = await navigator.serviceWorker.register(appUrl(SW_URL), {
+        scope: appUrl(DOWNLOAD_SCOPE),
       });
       return (await activeWorker(registration)) ? new StreamDownloads(registration) : null;
     } catch {
@@ -173,7 +174,7 @@ export class StreamDownloads {
     if (!worker) return null;
     const id = base64urlEncode(randomBytes(18));
     const channel = new MessageChannel();
-    const iframe = h('iframe', { hidden: '', title: '', src: `${DOWNLOAD_SCOPE}${id}` });
+    const iframe = h('iframe', { hidden: '', title: '', src: appUrl(`${DOWNLOAD_SCOPE}${id}`) });
     const sink = new PortSink(channel.port1, () => {
       setTimeout(() => iframe.remove(), IFRAME_LINGER_MS);
       this.track(-1);

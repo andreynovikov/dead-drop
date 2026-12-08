@@ -10,6 +10,11 @@ export interface Config {
   readonly port: number;
   readonly dataDir: string;
   readonly webDir: string;
+  /**
+   * URL path the app is served under (DD_BASE_PATH): '' at the site's root, otherwise '/a' or
+   * '/a/b', without a trailing slash. Every route, static file and `/healthz` lives below it.
+   */
+  readonly basePath: string;
   readonly logLevel: LogLevel;
   /** CIDRs whose `X-Real-IP` header is trusted. */
   readonly trustedProxies: readonly string[];
@@ -55,6 +60,7 @@ const DEFAULTS = {
   DD_PORT: '8080',
   DD_DATA_DIR: 'data',
   DD_WEB_DIR: 'web/dist',
+  DD_BASE_PATH: '/',
   DD_LOG_LEVEL: 'info',
   DD_TRUSTED_PROXIES: '127.0.0.1/32, ::1/128, 172.16.0.0/12',
   DD_KDF_ITERATIONS: '600000',
@@ -125,6 +131,7 @@ export function loadConfig(env: Env = process.env): Config {
     port: field('DD_PORT', parsePort),
     dataDir: resolve(projectRoot, raw('DD_DATA_DIR')),
     webDir: resolve(projectRoot, raw('DD_WEB_DIR')),
+    basePath: field('DD_BASE_PATH', parseBasePath),
     logLevel: field('DD_LOG_LEVEL', (t) => {
       if (!(LOG_LEVELS as readonly string[]).includes(t)) {
         throw new RangeError(`must be one of ${LOG_LEVELS.join(', ')}`);
@@ -188,6 +195,27 @@ function checkConsistency(c: Config): void {
   if (!ttl.choicesSeconds.includes(ttl.defaultSeconds)) {
     fail('DD_DEFAULT_TTL must be one of DD_TTL_CHOICES');
   }
+}
+
+/** One path segment: URL-safe without encoding, and never `.`, `..` or hidden-looking. */
+const BASE_PATH_SEGMENT = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]*$/;
+
+/**
+ * Normalises DD_BASE_PATH. '' and '/' mean the site's root (''); otherwise a path such as
+ * `/drop` or `/tools/drop/` becomes `/drop` or `/tools/drop` (no trailing slash). Each segment
+ * may hold letters, digits, `-`, `_`, `~` and `.` (not first), so the path never needs
+ * percent-encoding and can't contain `.` or `..`.
+ */
+export function parseBasePath(raw: string): string {
+  if (raw === '' || raw === '/') return '';
+  const path = raw.endsWith('/') ? raw.slice(0, -1) : raw;
+  const [root, ...segments] = path.split('/');
+  if (root !== '' || !segments.every((s) => BASE_PATH_SEGMENT.test(s))) {
+    throw new RangeError(
+      `must be "/" or a path such as /drop or /tools/drop (letters, digits, "-", "_", "~", and "." after the first character of a segment), got "${raw}"`,
+    );
+  }
+  return path;
 }
 
 /** Accepts 0 (ephemeral, used by tests) through 65535. */

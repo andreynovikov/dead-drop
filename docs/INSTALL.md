@@ -1,7 +1,8 @@
 # Installing and configuring Dead Drop
 
 This guide takes you from an empty Linux server to a working Dead Drop at `https://drop.example.com`, then
-covers every setting. Day-to-day operations (keys, backups, upgrades) are summarised in the README; the
+covers every setting. It can also run under a path of a site you already have, such as
+`https://example.com/drop/` ([§6.8](#68-under-a-path-of-an-existing-site)). Day-to-day operations (keys, backups, upgrades) are summarised in the README; the
 design and its reasoning are in `implementation_plan.md`.
 
 ## Contents
@@ -88,7 +89,8 @@ sudo docker compose -f deploy/docker-compose.example.yml up -d --build
 sudo docker compose -f deploy/docker-compose.example.yml ps
 ```
 
-Within about 30 seconds the status should read `healthy` (the image checks `GET /healthz`).
+Within about 30 seconds the status should read `healthy` (the image checks `GET /healthz`, below
+`DD_BASE_PATH` if you set one).
 
 ```sh
 curl -s http://127.0.0.1:8080/healthz    # {"ok":true,"version":"0.1.0"}
@@ -245,7 +247,8 @@ Continue with [§6 nginx and TLS](#6-nginx-and-tls).
 
 ## 6. nginx and TLS
 
-`deploy/nginx/dead-drop.conf` is a complete configuration for one site. It:
+`deploy/nginx/dead-drop.conf` is a complete configuration for a site of its own (to add Dead Drop to a site
+you already run, under a path, see [§6.8](#68-under-a-path-of-an-existing-site)). It:
 
 - redirects HTTP to HTTPS and serves HTTP/2 with TLS 1.2/1.3;
 - adds HSTS (two years). The app sets its own CSP and other security headers;
@@ -370,7 +373,67 @@ Any TLS proxy works if it:
 
 Only ports 80 and 443 need to be open. With the configurations above, port 8080 listens on loopback only.
 
+### 6.8 Under a path of an existing site
+
+Dead Drop can share a site with other apps, for example at `https://example.com/drop/`. Set
+`DD_BASE_PATH=/drop`, and the app serves everything below that path and nothing outside it: the page, the
+API and the health check (`/drop/healthz`). The same build works at any path, because the page loads its
+files and calls the API relative to where it was loaded from.
+
+**Prefer a (sub)domain of its own, such as `drop.example.com`, when you can.** Browsers keep sites apart
+by origin (scheme, host and port), not by path. Every app on `https://example.com` can read what Dead Drop
+keeps in the browser (a remembered upload key). A service worker that another app registers for the whole
+site also handles Dead Drop's page: it may cache it, and if that app is compromised, it can change the code
+that encrypts. A flaw in any app on the origin (cross-site scripting, a bad dependency, user uploads served
+as HTML or JavaScript) can therefore reach the page where passwords are typed and files decrypted. Use a
+path only next to apps you trust as much as Dead Drop.
+
+The setup has two nginx files, both written for the path `/drop/`:
+
+- `deploy/nginx/dead-drop-path.http.conf` defines the rate-limit zones and the upstream (the `http`
+  context);
+- `deploy/nginx/dead-drop-path.locations.conf` holds the locations, to include in the site's existing
+  `server { listen 443 ssl; … }` block. They do what the full-site config does for the app's paths: no
+  access log, 5 MB bodies, streaming, 300 s timeouts, `X-Real-IP`, rate limits and the JSON 429 reply.
+
+```sh
+sudo cp /opt/dead-drop/deploy/nginx/dead-drop-path.http.conf /etc/nginx/conf.d/
+sudo install -d /etc/nginx/snippets
+sudo cp /opt/dead-drop/deploy/nginx/dead-drop-path.locations.conf /etc/nginx/snippets/
+# For another path than /drop/, replace it in both files, e.g. for /tools/drop/:
+#   sudo sed -i 's#/drop/#/tools/drop/#g' /etc/nginx/conf.d/dead-drop-path.http.conf \
+#     /etc/nginx/snippets/dead-drop-path.locations.conf
+```
+
+Add this line inside the site's HTTPS `server` block:
+
+```nginx
+include snippets/dead-drop-path.locations.conf;
+```
+
+Set `DD_BASE_PATH=/drop` like any other setting: `DD_BASE_PATH: /drop` under `environment:` in the
+Compose file, `-e DD_BASE_PATH=/drop` with `docker run`, or a line in `/etc/dead-drop/env`. Restart the app,
+then `sudo nginx -t && sudo systemctl reload nginx`. Check it with
+`curl -s http://127.0.0.1:8080/drop/healthz` on the server, then follow [§7](#7-first-run-check-it-works)
+with the path in every URL.
+
+Things to know:
+
+- **The path in nginx and `DD_BASE_PATH` must match**, and nginx must pass it on unchanged: keep
+  `proxy_pass http://dead_drop;` without a trailing slash or other URI part, which would strip the path
+  (the app then answers 404 to everything). `/drop` without the slash is redirected to `/drop/`.
+- The locations use `^~`, so the site's regex locations (such as `location ~* \.(js|css)$` for its own
+  static files) don't take Dead Drop's files.
+- Headers that the site's `server` block sets with `add_header` (HSTS, say) are added to Dead Drop's
+  responses too. That's fine, except for a site-wide `Content-Security-Policy`: browsers enforce it together
+  with the app's own, so one stricter than the app's breaks the page.
+- The site's own access log stays as it is; the snippet turns it off only for Dead Drop's paths.
+
 ## 7. First run: check it works
+
+Under a path ([§6.8](#68-under-a-path-of-an-existing-site)), add it to every URL below:
+`https://YOUR.DOMAIN/drop/healthz`, `https://YOUR.DOMAIN/drop/`, and `http://127.0.0.1:8080/drop` for the
+smoke test.
 
 1. **Health**: `curl -s https://YOUR.DOMAIN/healthz` → `{"ok":true,…}`.
 2. **Headers**: `curl -sI https://YOUR.DOMAIN/ | grep -iE 'strict-transport|content-security'` shows
@@ -421,14 +484,15 @@ setting.
 
 ### 8.2 Network, paths and logging
 
-| Setting              | Default                                | Meaning                                                                                                                      |
-| -------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `DD_HOST`            | `127.0.0.1` (Docker image: `0.0.0.0`)  | Address to listen on. In Docker, `0.0.0.0` is inside the container; publish the port on the host's loopback only.            |
-| `DD_PORT`            | `8080`                                 | Port to listen on (0–65535).                                                                                                 |
-| `DD_DATA_DIR`        | `data` (Docker image: `/data`)         | Data directory. A relative path is taken from the app's directory (where `package.json` is), not from the current directory. |
-| `DD_WEB_DIR`         | `web/dist`                             | The built web page, also relative to the app's directory. Rarely changed.                                                    |
-| `DD_LOG_LEVEL`       | `info`                                 | `debug`, `info`, `warn` or `error`. Logs never contain addresses, drop IDs, passwords, keys or file names at any level.      |
-| `DD_TRUSTED_PROXIES` | `127.0.0.1/32, ::1/128, 172.16.0.0/12` | Proxies whose `X-Real-IP` header is believed ([§6.5](#65-the-client-address)).                                               |
+| Setting              | Default                                | Meaning                                                                                                                                                                                               |
+| -------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_HOST`            | `127.0.0.1` (Docker image: `0.0.0.0`)  | Address to listen on. In Docker, `0.0.0.0` is inside the container; publish the port on the host's loopback only.                                                                                     |
+| `DD_PORT`            | `8080`                                 | Port to listen on (0–65535).                                                                                                                                                                          |
+| `DD_DATA_DIR`        | `data` (Docker image: `/data`)         | Data directory. A relative path is taken from the app's directory (where `package.json` is), not from the current directory.                                                                          |
+| `DD_WEB_DIR`         | `web/dist`                             | The built web page, also relative to the app's directory. Rarely changed.                                                                                                                             |
+| `DD_BASE_PATH`       | `/`                                    | The URL path the app is served under, e.g. `/drop` ([§6.8](#68-under-a-path-of-an-existing-site)). Segments may hold letters, digits, `-`, `_`, `~` and `.` (not first); a trailing slash is ignored. |
+| `DD_LOG_LEVEL`       | `info`                                 | `debug`, `info`, `warn` or `error`. Logs never contain addresses, drop IDs, passwords, keys or file names at any level.                                                                               |
+| `DD_TRUSTED_PROXIES` | `127.0.0.1/32, ::1/128, 172.16.0.0/12` | Proxies whose `X-Real-IP` header is believed ([§6.5](#65-the-client-address)).                                                                                                                        |
 
 ### 8.3 Storage limits
 
@@ -618,6 +682,11 @@ Browsers only allow its encryption code on HTTPS pages (and on `http://127.0.0.1
 `DD_TRUSTED_PROXIES` against where the proxy connects from ([§6.5](#65-the-client-address)). For Docker,
 find the network's gateway with
 `sudo docker network inspect dead-drop_default --format '{{(index .IPAM.Config 0).Gateway}}'`.
+
+**Everything under the path answers 404, or the page shows "Not found".** The app and nginx disagree
+about the path: `DD_BASE_PATH` must be the path in the nginx locations, and `proxy_pass` must have no URI
+part ([§6.8](#68-under-a-path-of-an-existing-site)). The log line `server.started` shows the URL the app
+serves.
 
 **Uploads fail with "413" or stop at the first chunk.** The proxy's body limit is below 5 MB
 (`client_max_body_size`).

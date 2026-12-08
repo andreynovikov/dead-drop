@@ -37,7 +37,8 @@ RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
 USER node
 VOLUME /data
 EXPOSE 8080
+# /healthz lives under DD_BASE_PATH like everything else ('/drop' and '/drop/' alike).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.DD_PORT}/healthz`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["node", "-e", "const base = (process.env.DD_BASE_PATH || '/').replace(/\\/*$/, '/'); fetch(`http://127.0.0.1:${process.env.DD_PORT}${base}healthz`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 ENTRYPOINT ["dead-drop"]
 CMD ["serve"]
