@@ -15,7 +15,7 @@ import {
   deriveFileKey,
   type FileMeta,
 } from './crypto.ts';
-import { linkedController, type RetryPolicy, withRetries } from './retry.ts';
+import { linkedController, type RetryPolicy, untilAborted, withRetries } from './retry.ts';
 import type { DropSession } from './session.ts';
 
 /** Chunks fetched ahead of the one being decrypted. Memory: about (2 + this) × 4 MiB. */
@@ -23,7 +23,10 @@ export const DOWNLOAD_READ_AHEAD = 2;
 
 /** Where decrypted bytes go: a stream to disk (StreamSink) or memory (BlobSink). */
 export interface DownloadSink {
-  /** Called in order with each verified plaintext chunk; may apply backpressure. */
+  /**
+   * Called in order with each verified plaintext chunk; may apply backpressure. A cancelled
+   * download stops waiting for it and calls `abort()`, which should end the wait.
+   */
   write(plaintext: Bytes): Promise<void>;
   /** Every chunk was verified and written. */
   close(): Promise<void>;
@@ -147,11 +150,13 @@ export async function downloadFile(
       const ciphertext = await (pending.shift() as Promise<Bytes>);
       const plaintext = await decryptFileChunk(fileKey, file.size, index, ciphertext);
       signal.throwIfAborted();
-      await sink.write(plaintext);
+      // A sink may wait for the browser, which can stop reading (download paused, a prompt
+      // open): cancelling must not wait for it.
+      await untilAborted(sink.write(plaintext), signal);
       received += plaintext.length;
       options.onProgress?.({ receivedBytes: received, totalBytes: file.size });
     }
-    await sink.close();
+    await untilAborted(sink.close(), signal);
   } catch (err) {
     inner.abort();
     await sink.abort(err).catch(() => undefined);

@@ -26,7 +26,7 @@ File references are `path:line` at `c139b29`.
 | M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Open               |
 | M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Open               |
 | M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Open               |
-| M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Open               |
+| M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed              |
 | M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Open               |
 | M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Open               |
 | M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Open               |
@@ -197,6 +197,15 @@ arithmetic).
   after a timeout or when measured throughput is low. Fix the documented figure either way.
 
 ### M5. Cancel and Lock can't stop a streamed download the browser isn't reading
+
+**Status:** Fixed. `downloadFile` no longer waits for a sink that waits for the browser: its writes and the
+final `close()` race the transfer's signal (`untilAborted` in `web/src/core/retry.ts`), so Cancel and Lock
+reach `sink.abort()` at once, which stops the keep-alive. `PortSink.abort()` now also wakes the waiting
+writer, which throws, so nothing keeps the chunk or the sink. (Before this, the stall timeout from M1 already
+ended such a download after 2 minutes.) Tests: `test/integration/download.test.ts` (a sink whose `write()` or
+`close()` never returns) and `e2e/download.spec.ts` (Cancel and Lock while the page drops the worker's pulls:
+the row is free at once, and neither the wait's stall timer nor the keep-alive is left running); each half of
+the fix was reverted to check that they fail.
 
 **Confirmed** (code); the browser states that trigger it are **plausible**.
 

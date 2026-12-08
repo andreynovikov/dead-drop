@@ -341,6 +341,36 @@ describe('downloads', () => {
         'chunk 1 was asked for (and aborted); chunk 2 never',
       );
     });
+
+    // A browser that stops reading (download paused, a prompt open) leaves a sink's wait
+    // pending; Cancel and Lock must still end the download at once.
+    for (const stuck of ['write', 'close'] as const) {
+      test(`cancelling doesn't wait for a sink whose ${stuck}() never returns`, {
+        timeout: 10_000,
+      }, async () => {
+        const sent = await upload(drop, key, 10);
+        secrets.push(sent.info.id);
+        let waiting!: () => void;
+        const isWaiting = new Promise<void>((resolve) => {
+          waiting = resolve;
+        });
+        const sink = new RecordingSink();
+        sink[stuck] = () => {
+          waiting();
+          return new Promise<void>(() => undefined);
+        };
+        const controller = new AbortController();
+        const reason = new Error('locked');
+        const downloading = downloadFile(drop.session, sent.info, () => sink, {
+          signal: controller.signal,
+        });
+        await isWaiting;
+        controller.abort(reason);
+        await assert.rejects(downloading, (err) => err === reason);
+        assert.equal(sink.aborted, reason);
+        assert.equal(sink.closed, false);
+      });
+    }
   });
 
   describe('deleting', () => {

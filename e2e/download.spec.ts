@@ -322,6 +322,110 @@ test('a cancelled or tampered download saves nothing and never burns the file', 
   expect(started).toHaveLength(mode === 'stream' ? 3 : 1);
 });
 
+/** The page's timers that show a streamed download in progress. */
+interface DownloadTimers {
+  /** Writes waiting for the browser to want more (their stall timeout, 120 s, is running). */
+  readonly waiting: number;
+  /** The keep-alive pings to the download worker (every 10 s). */
+  readonly keepAlive: number;
+}
+
+/**
+ * Runs in the page before its own scripts. Drops the download worker's requests for data, so
+ * the page waits as if the browser had stopped reading (a paused download, a prompt left open),
+ * and tracks the timers that show it.
+ */
+function stopReading(): void {
+  const stall = new Set<number>();
+  const keepAlive = new Set<number>();
+  Object.assign(window, {
+    e2eTimers: (): DownloadTimers => ({ waiting: stall.size, keepAlive: keepAlive.size }),
+  });
+  const onmessage = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
+  Object.defineProperty(MessagePort.prototype, 'onmessage', {
+    configurable: true,
+    enumerable: true,
+    get: onmessage?.get,
+    set(this: MessagePort, handler: ((event: MessageEvent) => void) | null) {
+      const reads = (event: MessageEvent) => (event.data as { type?: unknown }).type !== 'pull';
+      onmessage?.set?.call(
+        this,
+        handler && ((event: MessageEvent) => reads(event) && handler.call(this, event)),
+      );
+    },
+  });
+  // The page's own timers: the stall timeout (120 s) and the keep-alive (10 s) are the only ones
+  // of their length.
+  const { setTimeout, clearTimeout, setInterval, clearInterval } = window;
+  Object.assign(window, {
+    setTimeout(handler: TimerHandler, ms?: number, ...args: unknown[]): number {
+      const id = setTimeout(handler, ms, ...args);
+      if (ms === 120_000) stall.add(id);
+      return id;
+    },
+    clearTimeout(id?: number): void {
+      if (id !== undefined) stall.delete(id);
+      clearTimeout(id);
+    },
+    setInterval(handler: TimerHandler, ms?: number, ...args: unknown[]): number {
+      const id = setInterval(handler, ms, ...args);
+      if (ms === 10_000) keepAlive.add(id);
+      return id;
+    },
+    clearInterval(id?: number): void {
+      if (id !== undefined) keepAlive.delete(id);
+      clearInterval(id);
+    },
+  });
+}
+
+test('Cancel and Lock end a streamed download that the browser stopped reading', async ({
+  page,
+  browserName,
+  pageWatch,
+}) => {
+  test.skip(expectedMode(browserName) === 'blob', 'a Blob download never waits for the browser');
+  // Firefox's own words when the worker fails the download it was serving: expected here.
+  pageWatch.allowConsole(/A ServiceWorker intercepted the request and encountered an unexpected/);
+  const file = { name: 'paused.bin', buffer: bytes(100_000, 13) };
+  const password = await uploadFromNode([file], { burn: true });
+  const timers = (target: Page) =>
+    target.evaluate(() => (window as unknown as { e2eTimers: () => DownloadTimers }).e2eTimers());
+  /** A page whose download of `file` waits for a browser that doesn't read. */
+  const stuck = async (target: Page) => {
+    pageWatch.watch(target);
+    await target.addInitScript(stopReading);
+    await openDrop(target, password);
+    const row = fileRow(target, file.name);
+    await row.getByRole('button', { name: `Download ${file.name}` }).click();
+    await expect(row).toHaveAttribute('data-state', 'downloading');
+    await expect.poll(() => timers(target)).toEqual({ waiting: 1, keepAlive: 1 });
+    return row;
+  };
+
+  // Cancel: the row is free again at once, and nothing waits or pings any more. (Each attempt
+  // gets a page of its own: Firefox stops sending mouse input to a page whose download failed.)
+  const row = await stuck(page);
+  await row.getByRole('button', { name: `Cancel download: ${file.name}` }).click();
+  await expect(row).toHaveAttribute('data-state', 'idle');
+  await expect(row.getByText('Cancelled')).toBeVisible();
+  await expect.poll(() => timers(page)).toEqual({ waiting: 0, keepAlive: 0 });
+
+  // Lock: the same, behind the unlock view.
+  const second = await page.context().newPage();
+  await stuck(second);
+  await second.getByRole('button', { name: 'Lock' }).click();
+  await second.getByRole('button', { name: 'Lock and cancel transfers' }).click();
+  await expect(second.getByRole('button', { name: 'Open drop' })).toBeVisible();
+  await expect.poll(() => timers(second)).toEqual({ waiting: 0, keepAlive: 0 });
+
+  // Neither burned the file.
+  const third = await page.context().newPage();
+  pageWatch.watch(third);
+  await openDrop(third, password);
+  await expect(fileRow(third, file.name)).toHaveCount(1);
+});
+
 test.describe('with service workers blocked', () => {
   test.use({ serviceWorkers: 'block' });
 

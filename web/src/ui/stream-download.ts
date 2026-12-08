@@ -88,7 +88,6 @@ class PortSink implements DownloadSink {
   private readonly port: MessagePort;
   private readonly onDone: () => void;
   private credits = 0;
-  private cancelledByUser = false;
   private finished = false;
   private wakeWriter: (() => void) | undefined;
 
@@ -114,8 +113,7 @@ class PortSink implements DownloadSink {
       } else if (reply.type === 'pull') {
         this.credits++;
       } else {
-        this.cancelledByUser = true;
-        this.done();
+        this.done(); // the user cancelled the download in the browser
       }
       this.wakeWriter?.();
     };
@@ -133,9 +131,12 @@ class PortSink implements DownloadSink {
     this.done();
   }
 
-  /** Waits until the browser wants another chunk; throws if it cancelled, or stopped reading. */
+  /**
+   * Waits until the browser wants another chunk; throws if the download ended meanwhile
+   * (cancelled in the browser, or aborted here) or the browser stopped reading.
+   */
   private async nextPull(): Promise<void> {
-    while (this.credits === 0 && !this.cancelledByUser) {
+    while (this.credits === 0 && !this.finished) {
       // Any message from the worker restarts the clock.
       const woke = await new Promise<boolean>((resolve) => {
         const timer = setTimeout(() => resolve(false), STALL_TIMEOUT_MS);
@@ -147,7 +148,7 @@ class PortSink implements DownloadSink {
       this.wakeWriter = undefined;
       if (!woke) throw stalled();
     }
-    if (this.cancelledByUser) throw cancelled();
+    if (this.finished) throw cancelled();
     this.credits--;
   }
 
@@ -165,6 +166,7 @@ class PortSink implements DownloadSink {
     this.finished = true;
     this.port.close();
     this.onDone();
+    this.wakeWriter?.();
   }
 }
 

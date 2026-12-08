@@ -54,6 +54,28 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
+ * Settles as `promise` does, or rejects with `signal`'s reason as soon as it aborts: for waits
+ * that don't watch the signal themselves, such as a sink the browser stopped reading.
+ */
+export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+/**
  * A controller of our own that also aborts when `outer` does, so a failing part of a transfer
  * can stop its siblings even if the caller never aborts. Call `dispose` when done.
  */
