@@ -16,7 +16,7 @@ import { type ApiClient, ApiClientError } from './api.ts';
 import { type DropKeys, deriveDropKeys } from './crypto.ts';
 import type { CanonicalPassword } from './password.ts';
 import { solvePow } from './pow.ts';
-import { type RetryPolicy, withRetries } from './retry.ts';
+import { type RetryPolicy, untilAborted, withRetries } from './retry.ts';
 
 /** Solves a challenge; the UI passes one that runs in a Web Worker. */
 export type PowSolver = (
@@ -47,12 +47,20 @@ async function solveChallenge(
   return { token, nonce: await solve(token, difficulty, signal) };
 }
 
+/** A session renewal in progress, shared by everyone who needs a new ticket meanwhile. */
+interface Renewal {
+  readonly done: Promise<void>;
+  readonly controller: AbortController;
+  /** Callers still waiting for it; when none are left, it is stopped. */
+  waiters: number;
+}
+
 export class DropSession {
   readonly api: ApiClient;
   readonly keys: DropKeys;
   private readonly solve: PowSolver;
   private current: SessionResponse;
-  private renewing: Promise<void> | undefined;
+  private renewal: Renewal | undefined;
   /** Uploads begun from this page that are still running. */
   private readonly uploading = new Set<string>();
   /** Uploads that stopped (failed or cancelled) whose release hasn't reached the server yet. */
@@ -102,15 +110,35 @@ export class DropSession {
     return this.current.usage;
   }
 
-  /** Opens a fresh session for the same drop. Concurrent callers share one renewal. */
+  /**
+   * Opens a fresh session for the same drop. Concurrent callers share one renewal. A caller whose
+   * signal aborts stops waiting at once; the renewal itself stops only when no caller waits.
+   */
   renew(signal?: AbortSignal): Promise<void> {
-    this.renewing ??= (async () => {
-      const pow = await solveChallenge(this.api, this.solve, signal);
-      this.current = await this.api.session({ lookupId: this.keys.lookupId, pow }, signal);
-    })().finally(() => {
-      this.renewing = undefined;
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (!this.renewal || this.renewal.controller.signal.aborted) this.renewal = this.startRenewal();
+    const renewal = this.renewal;
+    renewal.waiters++;
+    const waiting = signal ? untilAborted(renewal.done, signal) : renewal.done;
+    return waiting.finally(() => {
+      if (--renewal.waiters === 0) renewal.controller.abort(); // a no-op once it's done
     });
-    return this.renewing;
+  }
+
+  private startRenewal(): Renewal {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const renewal: Renewal = {
+      controller,
+      waiters: 0,
+      done: (async () => {
+        const pow = await solveChallenge(this.api, this.solve, signal);
+        this.current = await this.api.session({ lookupId: this.keys.lookupId, pow }, signal);
+      })().finally(() => {
+        if (this.renewal === renewal) this.renewal = undefined;
+      }),
+    };
+    return renewal;
   }
 
   /** Runs `call` with the ticket; on TICKET_INVALID renews once (unless already done) and retries. */

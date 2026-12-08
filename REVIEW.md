@@ -46,7 +46,7 @@ File references are `path:line` at `c139b29`.
 | L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Fixed                             |
 | L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open                              |
 | L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Fixed                             |
-| L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Open                              |
+| L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Fixed                             |
 | L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Open                              |
 | L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Open                              |
 | I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Open                              |
@@ -562,6 +562,13 @@ which would redirect the checks too (checked by mutation).
   block and redirect the rest. (`docs/INSTALL.md` §6.3 already tells operators to do this.)
 
 ### L15. A shared ticket renewal is aborted by the first caller's cancel
+
+**Status:** Fixed. The renewal runs with a controller of its own. Each caller waits with its own signal
+(`untilAborted`), so a cancelled caller stops waiting at once and the others carry on; when the last waiter
+leaves, the renewal is stopped (`DropSession.renew` in `web/src/core/session.ts`). Tests in
+`test/integration/upload-client.test.ts`: one caller cancelled while the renewal's challenge is held (the
+other still gets its ticket, one renewal in all), and every caller cancelled (the renewal stops before opening
+a session; the next caller starts a fresh one). Each was checked by mutation.
 
 **Confirmed** (code).
 

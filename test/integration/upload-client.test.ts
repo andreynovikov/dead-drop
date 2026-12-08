@@ -371,6 +371,72 @@ describe('ticket renewal during uploads', () => {
     secrets.push(info.id, ...dropSecrets(drop));
   });
 
+  /**
+   * An open drop whose ticket has expired, and whose renewal's challenge is held at a gate.
+   * `joined()` counts the callers that have asked for the renewal.
+   */
+  async function renewalHeld() {
+    const wire = new Wire();
+    const drop = await openDrop(server, { fetch: wire.fetch });
+    secrets.push(...dropSecrets(drop));
+    clock.advance(60_000);
+    const pow = gate();
+    wire.hold = (call) => (call.method === 'POST' && call.path === '/pow' ? pow.opened : undefined);
+    let joined = 0;
+    const renew = drop.session.renew.bind(drop.session);
+    drop.session.renew = (signal) => {
+      joined++;
+      return renew(signal);
+    };
+    /** Calls one after the other, so their requests never race for connections. */
+    const callers = async (...signals: (AbortSignal | undefined)[]) => {
+      const calls: Promise<unknown>[] = [];
+      for (const signal of signals) {
+        const call = drop.session.refresh(signal);
+        call.catch(() => undefined); // awaited by the test
+        calls.push(call);
+        while (joined < calls.length) await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      return calls;
+    };
+    return { wire, drop, pow, callers };
+  }
+
+  test("one caller's cancel leaves a shared renewal to the others", {
+    timeout: 10_000,
+  }, async () => {
+    const { wire, drop, pow, callers } = await renewalHeld();
+    const cancel = new AbortController();
+    const reason = new Error('cancelled');
+    const [first, second] = await callers(cancel.signal, undefined);
+    cancel.abort(reason);
+    await assert.rejects(first as Promise<unknown>, (err) => err === reason); // at once
+    pow.open();
+    await second;
+    assert.equal(wire.count('POST', /^\/pow$/), 2, 'one renewal');
+    assert.equal(wire.count('POST', /^\/session$/), 2);
+    secrets.push(...dropSecrets(drop));
+  });
+
+  test('a renewal that nobody waits for any more is stopped', { timeout: 10_000 }, async () => {
+    const { wire, drop, pow, callers } = await renewalHeld();
+    const [a, b] = [new AbortController(), new AbortController()];
+    const calls = await callers(a.signal, b.signal);
+    a.abort();
+    b.abort();
+    for (const call of calls) {
+      await assert.rejects(call, (err) => (err as Error).name === 'AbortError');
+    }
+    wire.hold = () => undefined;
+    pow.open(); // its request was aborted meanwhile, so the renewal ends here
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(wire.count('POST', /^\/session$/), 1, 'no session opened for nobody');
+    // The next caller starts a renewal of its own.
+    await drop.session.refresh();
+    assert.equal(wire.count('POST', /^\/session$/), 2);
+    secrets.push(...dropSecrets(drop));
+  });
+
   test('logs never contain tickets, IDs or keys', () => {
     assert.match(server.logText(), /upload\.completed/);
     assertLogsFree(server, secrets);
