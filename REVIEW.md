@@ -24,7 +24,7 @@ File references are `path:line` at `c139b29`.
 | H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour | Partly fixed (2, 4); 1, 3, 5 open |
 | M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              | Fixed (fix 4 open)                |
 | M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Open                              |
-| M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Open                              |
+| M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Fixed                             |
 | M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Open                              |
 | M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed                             |
 | M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Open                              |
@@ -176,6 +176,17 @@ other triggers **plausible**.
      parallelism.
 
 ### M3. `complete` is neither retried nor idempotent
+
+**Status:** Fixed. The server keeps each completion's result for 10 minutes (`COMPLETED_KEEP_MS`) and answers
+a repeated `complete` from the same drop and key with the same file; a repeat that arrives while the first
+still runs waits for it. The start carries an optional client-chosen `requestId`: a repeat with the same
+`requestId`, drop and request gets the upload already open (a different request under that ID is
+`BAD_REQUEST`). The client sends a random `requestId` and retries both calls with `withRetries`, so a lost
+reply or a proxy's 502 no longer throws a finished upload away or leaves a stray reservation. Tests:
+`test/integration/upload.test.ts` (a repeated completion, other drop and key refused, forgotten after 10
+minutes; a repeated start, another drop, a conflicting or malformed `requestId`) and
+`test/integration/upload-client.test.ts` (a lost start reply, then a 502 and a lost reply on `complete`: one
+file, no release); each change was reverted to check that a test fails.
 
 **Confirmed** (code).
 

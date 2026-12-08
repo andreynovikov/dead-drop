@@ -37,6 +37,8 @@ export type StatDisk = (path: string) => Promise<DiskSpace>;
 export const DISK_RECHECK_BYTES = 64 * 1024 * 1024;
 /** Each chunk may be sent this many times (first try + client retries) before we give up. */
 const MAX_WRITES_PER_CHUNK = 4;
+/** How long a completed upload's result is kept, to answer a `complete` whose reply was lost. */
+export const COMPLETED_KEEP_MS = 10 * 60_000;
 
 export interface UploadServiceOptions {
   readonly config: Config;
@@ -59,6 +61,8 @@ export interface StartUpload {
   readonly meta: string;
   readonly ttlSeconds: number;
   readonly burn: boolean;
+  /** The client's ID for this request, the same in its retries (see CreateUploadRequest). */
+  readonly requestId?: string;
 }
 
 interface Upload {
@@ -77,7 +81,27 @@ interface Upload {
   writing: number;
   state: 'open' | 'completing' | 'closed';
   lastActivity: number;
+  /** Settles once the part file exists (a repeated start waits for it). */
+  ready: Promise<void>;
 }
+
+/** A `complete` that ran or is running: a repeat of it gets the same answer. */
+interface Completion {
+  readonly dropKey: string;
+  readonly keyId: string;
+  readonly file: Promise<FileInfo>;
+  /** When to forget it; Infinity while it runs. */
+  until: number;
+}
+
+/** Whether two requests to start an upload are the same one (a retry). */
+const sameStart = (a: StartUpload, b: StartUpload): boolean =>
+  a.keyId === b.keyId &&
+  a.size === b.size &&
+  a.fileSalt === b.fileSalt &&
+  a.meta === b.meta &&
+  a.ttlSeconds === b.ttlSeconds &&
+  a.burn === b.burn;
 
 const sum = (uploads: readonly Upload[], pick: (u: Upload) => number): number =>
   uploads.reduce((total, u) => total + pick(u), 0);
@@ -124,6 +148,8 @@ export class UploadService {
   private readonly options: UploadServiceOptions;
   private readonly uploads = new Map<string, Upload>();
   private readonly perClient = new Map<string, number>();
+  /** Completions by upload ID, kept for COMPLETED_KEEP_MS after they finish. */
+  private readonly completions = new Map<string, Completion>();
   private bytesSinceDiskCheck = 0;
 
   constructor(options: UploadServiceOptions) {
@@ -148,6 +174,12 @@ export class UploadService {
     const disk = await this.options.statDisk(config.dataDir);
 
     // ── synchronous: every check plus the reservation ──
+    const earlier = this.startedBy(request);
+    if (earlier) {
+      // A retry whose first reply was lost: the upload that request started, not a second one.
+      await earlier.ready;
+      return { uploadId: earlier.id, fileId: earlier.fileId };
+    }
     this.checkQuotas(request, disk);
     const fileId = newId();
     const chunks = chunkCount(request.size);
@@ -165,11 +197,33 @@ export class UploadService {
       writing: 0,
       state: 'open',
       lastActivity: this.options.clock.now(),
+      ready: Promise.resolve(),
     };
     this.uploads.set(upload.id, upload);
     this.perClient.set(request.client, (this.perClient.get(request.client) ?? 0) + 1);
     // ── end of synchronous block ──
 
+    upload.ready = this.createPartFile(upload);
+    await upload.ready;
+    this.options.logger.info('upload.started', { bytes: request.size, chunks: upload.chunkCount });
+    return { uploadId: upload.id, fileId };
+  }
+
+  /** The open upload that this request (by its requestId) already started, if any. */
+  private startedBy(request: StartUpload): Upload | undefined {
+    if (request.requestId === undefined) return undefined;
+    for (const upload of this.uploads.values()) {
+      const { dropKey, requestId } = upload.request;
+      if (dropKey !== request.dropKey || requestId !== request.requestId) continue;
+      if (upload.state !== 'open' || !sameStart(upload.request, request)) {
+        throw new ApiError('BAD_REQUEST', '"requestId" belongs to another upload');
+      }
+      return upload;
+    }
+    return undefined;
+  }
+
+  private async createPartFile(upload: Upload): Promise<void> {
     try {
       const handle = await createPart(upload.partPath);
       try {
@@ -183,8 +237,6 @@ export class UploadService {
       if (isNoSpace(err)) throw new ApiError('DISK_LOW', 'The server is out of disk space');
       throw err;
     }
-    this.options.logger.info('upload.started', { bytes: request.size, chunks: upload.chunkCount });
-    return { uploadId: upload.id, fileId };
   }
 
   /**
@@ -259,12 +311,22 @@ export class UploadService {
     }
   }
 
-  /** Publishes the file. The same, still-valid key that started the upload must be presented. */
+  /**
+   * Publishes the file. The same, still-valid key that started the upload must be presented. A
+   * repeat (its reply was lost, or it still runs) gets the same answer for COMPLETED_KEEP_MS.
+   */
   async complete(
     dropKey: string,
     uploadId: string,
     keyHeader: string | undefined,
   ): Promise<FileInfo> {
+    const earlier = this.completionOf(dropKey, uploadId);
+    if (earlier) {
+      if (this.options.keys.authorize(keyHeader).id !== earlier.keyId) {
+        throw new ApiError('KEY_INVALID', 'Complete the upload with the key that started it');
+      }
+      return earlier.file;
+    }
     const upload = this.find(dropKey, uploadId);
     await this.checkKey(upload); // revoked or expired since the start: abort, free the space
     const key = this.options.keys.authorize(keyHeader);
@@ -278,6 +340,39 @@ export class UploadService {
       );
     }
     upload.state = 'completing';
+    const completion: Completion = {
+      dropKey,
+      keyId: key.id,
+      file: this.publish(upload),
+      until: Number.POSITIVE_INFINITY,
+    };
+    this.completions.set(upload.id, completion);
+    try {
+      const file = await completion.file;
+      completion.until = this.options.clock.now() + COMPLETED_KEEP_MS;
+      return file;
+    } catch (err) {
+      this.completions.delete(upload.id);
+      throw err;
+    }
+  }
+
+  /** A `complete` of this drop's upload that is running or finished recently. */
+  private completionOf(dropKey: string, uploadId: string): Completion | undefined {
+    this.forgetCompletions();
+    const completion = this.completions.get(uploadId);
+    return completion?.dropKey === dropKey ? completion : undefined;
+  }
+
+  private forgetCompletions(): void {
+    const now = this.options.clock.now();
+    for (const [uploadId, completion] of this.completions) {
+      if (completion.until <= now) this.completions.delete(uploadId);
+    }
+  }
+
+  /** fsync, rename to .bin, write the record, then hand the reservation over to the store. */
+  private async publish(upload: Upload): Promise<FileInfo> {
     const { store, clock, keyUsage, logger } = this.options;
     const { request } = upload;
     const paths = store.paths(request.dropKey, upload.fileId);
@@ -332,6 +427,7 @@ export class UploadService {
 
   /** Aborts uploads with no activity for DD_PARTIAL_IDLE (called by the sweeper). */
   async sweepIdle(): Promise<number> {
+    this.forgetCompletions();
     const cutoff = this.options.clock.now() - this.options.config.partialIdleMs;
     const idle = [...this.uploads.values()].filter(
       (u) => u.state === 'open' && u.writing === 0 && u.lastActivity <= cutoff,

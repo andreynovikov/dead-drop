@@ -118,6 +118,28 @@ describe('the upload client', () => {
     await settled(drop);
   });
 
+  test('a start or completion whose reply is lost is retried, and publishes one file', async () => {
+    const { drop, wire } = await open();
+    wire.fault = (call) => {
+      if (call.method !== 'POST') return undefined;
+      if (call.path === '/uploads') return call.attempt === 1 ? 'lost' : undefined;
+      if (!call.path.endsWith('/complete')) return undefined;
+      // Never reaches the app (a proxy's 502), then reaches it but the reply is lost.
+      return [new Response('<html>Bad Gateway</html>', { status: 502 }), 'lost'][
+        call.attempt - 1
+      ] as Fault;
+    };
+    const info = await uploadFile(drop.session, file(10), options());
+    assert.equal(wire.count('POST', /^\/uploads$/), 2);
+    assert.equal(wire.count('POST', /\/complete$/), 3);
+    assert.equal(wire.count('DELETE', /^\/uploads\//), 0);
+    assert.deepEqual(
+      (await drop.session.refresh()).files.map((f) => f.id),
+      [info.id],
+    );
+    await settled(drop);
+  });
+
   test('gives up after the retries and releases the upload', async () => {
     const { drop, wire } = await open();
     wire.fault = (call) => (chunkOf(call) === 0 ? 'network' : undefined);

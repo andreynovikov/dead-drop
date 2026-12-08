@@ -4,7 +4,7 @@
  * cancellation releases the server-side reservation (best effort; the server also purges idle
  * uploads). Memory stays bounded: each worker holds one chunk at a time.
  */
-import type { FileInfo } from '../../../shared/contract.ts';
+import { type FileInfo, ID_BYTES } from '../../../shared/contract.ts';
 import { base64urlEncode } from '../../../shared/encoding.ts';
 import { chunkCount, plainChunkSize } from '../../../shared/layout.ts';
 import {
@@ -13,6 +13,7 @@ import {
   encryptMeta,
   fileMetaFrom,
   newFileSalt,
+  randomBytes,
 } from './crypto.ts';
 import { linkedController, type RetryPolicy, withRetries } from './retry.ts';
 import type { DropSession } from './session.ts';
@@ -52,21 +53,20 @@ export async function uploadFile(
     deriveFileKey(session.keys, fileSalt),
   ]);
   const count = chunkCount(file.size);
-  const { uploadId } = await session.withTicket(
-    (ticket) =>
-      api.createUpload(
-        ticket,
-        options.key,
-        {
-          size: file.size,
-          chunkCount: count,
-          fileSalt: base64urlEncode(fileSalt),
-          meta,
-          ttlSeconds: options.ttlSeconds,
-          burn: options.burn,
-        },
-        outer,
-      ),
+  const request = {
+    size: file.size,
+    chunkCount: count,
+    fileSalt: base64urlEncode(fileSalt),
+    meta,
+    ttlSeconds: options.ttlSeconds,
+    burn: options.burn,
+    // The same in every retry: a retry after a lost reply gets the upload already started.
+    requestId: base64urlEncode(randomBytes(ID_BYTES)),
+  };
+  const { uploadId } = await withRetries(
+    () =>
+      session.withTicket((ticket) => api.createUpload(ticket, options.key, request, outer), outer),
+    options,
     outer,
   );
   session.uploadBegun(uploadId);
@@ -99,8 +99,14 @@ export async function uploadFile(
     };
     const workers = Math.max(1, Math.min(options.concurrency ?? UPLOAD_CONCURRENCY, count));
     await Promise.all(Array.from({ length: workers }, worker));
-    const { file: info } = await session.withTicket(
-      (ticket) => api.completeUpload(ticket, options.key, uploadId, signal),
+    // The server answers a repeated complete with the same file, so it's safe to retry.
+    const { file: info } = await withRetries(
+      () =>
+        session.withTicket(
+          (ticket) => api.completeUpload(ticket, options.key, uploadId, signal),
+          signal,
+        ),
+      options,
       signal,
     );
     session.uploadPublished(uploadId);

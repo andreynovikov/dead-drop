@@ -7,12 +7,14 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { access, readFile, stat } from 'node:fs/promises';
 import { after, before, describe, test } from 'node:test';
+import { COMPLETED_KEEP_MS } from '../../server/domain/uploads.ts';
 import { CHUNK_SIZE, ROUTES, UPLOAD_KEY_HEADER } from '../../shared/contract.ts';
-import { type Bytes, base64urlDecode } from '../../shared/encoding.ts';
+import { type Bytes, base64urlDecode, base64urlEncode } from '../../shared/encoding.ts';
 import { chunkCount, cipherChunkOffset, cipherChunkSize, cipherSize } from '../../shared/layout.ts';
 import { decryptFileChunk, decryptMeta, deriveFileKey } from '../../web/src/core/crypto.ts';
 import { type UploadProgress, uploadFile } from '../../web/src/core/upload.ts';
 import { addKeyWithCli } from '../helpers/cli.ts';
+import { TestClock } from '../helpers/clock.ts';
 import {
   assertLogsFree,
   begin,
@@ -336,13 +338,54 @@ describe('uploads', () => {
       secrets.push((await complete(drop, key, uploadId)).id);
     });
 
-    test('closes the upload: no more chunks, no second completion', async () => {
+    test('closes the upload: no more chunks, nothing to cancel', async () => {
       const { uploadId } = await begin(drop, key, size);
       await sendChunks(drop, uploadId, size);
       secrets.push((await complete(drop, key, uploadId)).id);
       await rejectsWith(sendChunks(drop, uploadId, size), 'NOT_FOUND');
-      await rejectsWith(complete(drop, key, uploadId), 'NOT_FOUND');
       await rejectsWith(cancel(drop, uploadId), 'NOT_FOUND');
+    });
+
+    test('a repeat (its reply was lost) gets the same file, for that drop and key only', async () => {
+      const { uploadId } = await begin(drop, key, size);
+      await sendChunks(drop, uploadId, size);
+      const file = await complete(drop, key, uploadId);
+      secrets.push(file.id);
+      assert.deepEqual(await complete(drop, key, uploadId), file);
+      const listed = (await drop.session.refresh()).files.filter((f) => f.id === file.id);
+      assert.equal(listed.length, 1, 'published once');
+      const other = await openDrop(server);
+      secrets.push(...dropSecrets(other));
+      await rejectsWith(complete(other, key, uploadId), 'NOT_FOUND');
+      await rejectsWith(complete(drop, otherKey, uploadId), 'KEY_INVALID');
+    });
+  });
+
+  describe('a repeated start (the same requestId)', () => {
+    const size = 10;
+
+    test('gets the upload the first one started, and reserves nothing more', async () => {
+      const body = fakeUpload(size, {
+        requestId: base64urlEncode(new Uint8Array(randomBytes(16))),
+      });
+      const first = await begin(drop, key, size, body);
+      const active = server.services.uploads.active;
+      assert.deepEqual(await begin(drop, key, size, body), first);
+      assert.equal(server.services.uploads.active, active);
+      // In another drop, the same requestId is another upload.
+      const other = await openDrop(server);
+      secrets.push(...dropSecrets(other));
+      const elsewhere = await begin(other, key, size, body);
+      assert.notEqual(elsewhere.uploadId, first.uploadId);
+      await cancel(other, elsewhere.uploadId);
+      // The same requestId for another file is refused, as is a malformed one.
+      await rejectsWith(begin(drop, key, size, { ...body, ttlSeconds: 120 }), 'BAD_REQUEST');
+      await rejectsWith(begin(drop, key, size, { requestId: 'nope' }), 'BAD_REQUEST');
+      await cancel(drop, first.uploadId);
+      // Once that upload is gone, the requestId starts a new one.
+      const again = await begin(drop, key, size, body);
+      assert.notEqual(again.uploadId, first.uploadId);
+      await cancel(drop, again.uploadId);
     });
   });
 
@@ -381,3 +424,38 @@ function containsRun(haystack: Uint8Array, needle: Uint8Array): boolean {
   const probe = Buffer.from(needle.subarray(0, 32));
   return Buffer.from(haystack).includes(probe);
 }
+
+describe('a completed upload is remembered', () => {
+  const clock = new TestClock();
+  let server: TestServer;
+  let key: string;
+  const secrets: string[] = [];
+
+  before(async () => {
+    server = await startTestServer({
+      clock,
+      setup: async (dir) => {
+        key = (await addKeyWithCli(dir, 'alice')).key;
+      },
+    });
+    secrets.push(key);
+  });
+  after(() => server.close());
+
+  test('for 10 minutes; then a repeated completion is NOT_FOUND', async () => {
+    const drop = await openDrop(server);
+    secrets.push(...dropSecrets(drop));
+    const { uploadId } = await begin(drop, key, 10);
+    await sendChunks(drop, uploadId, 10);
+    const file = await complete(drop, key, uploadId);
+    secrets.push(uploadId, file.id);
+    clock.advance(COMPLETED_KEEP_MS - 1);
+    assert.deepEqual(await complete(drop, key, uploadId), file);
+    clock.advance(1);
+    await rejectsWith(complete(drop, key, uploadId), 'NOT_FOUND');
+  });
+
+  test('logs never contain tickets, IDs or keys', () => {
+    assertLogsFree(server, secrets);
+  });
+});

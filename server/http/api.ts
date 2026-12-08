@@ -171,6 +171,13 @@ export function createApiRouter(services: Services): Router {
         );
       }
       const burn = boolField(body, 'burn');
+      const requestId = body.requestId;
+      if (
+        requestId !== undefined &&
+        (typeof requestId !== 'string' || !ID_PATTERN.test(requestId))
+      ) {
+        throw new ApiError('BAD_REQUEST', '"requestId" is invalid');
+      }
       const created: CreateUploadResponse = await uploads.begin({
         dropKey,
         keyId: key.id,
@@ -180,6 +187,7 @@ export function createApiRouter(services: Services): Router {
         meta,
         ttlSeconds,
         burn,
+        ...(requestId !== undefined && { requestId }),
       });
       sendJson(res, 200, created);
     })

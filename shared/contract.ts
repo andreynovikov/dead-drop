@@ -221,6 +221,11 @@ export interface CreateUploadRequest {
   readonly meta: string;
   readonly ttlSeconds: number;
   readonly burn: boolean;
+  /**
+   * Chosen by the client (ID_BYTES random bytes, base64url) and the same for every retry: a
+   * request repeated after a lost reply gets the upload it already started, not a second one.
+   */
+  readonly requestId?: string;
 }
 
 /** POST /api/v1/uploads (response) */
