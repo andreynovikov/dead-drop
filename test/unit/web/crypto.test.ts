@@ -58,6 +58,12 @@ const GOLDEN = {
   meta: 'ICEiIyQlJicoKSorWL6gE3XjDLP3zLwlwnvhk2Z110RNJRQ7YhPP0YCbDfhjgtujd-YVWU1ErOzkdOtGQzU7oOq6Uvyet-X6Nf8OTZ5GZn2MuMoKieUcW-BN_3qh4GVHTuMVt-R7yDDwADTS1mFFLXb_pBnGOXU',
 };
 
+/**
+ * The golden password is canonical as written, and pinned with the vectors. Since review L9 the
+ * strength floor refuses it at entry (it's the best-known example passphrase), so it's cast here.
+ */
+const GOLDEN_PASSWORD = GOLDEN.password as CanonicalPassword;
+
 function pw(text: string): CanonicalPassword {
   const result = checkPassword(text);
   assert.ok(result.ok);
@@ -179,7 +185,7 @@ describe('format v1', () => {
   let fileKey: WebCryptoKey;
 
   before(async () => {
-    keys = await deriveDropKeys(pw(GOLDEN.password), PARAMS);
+    keys = await deriveDropKeys(GOLDEN_PASSWORD, PARAMS);
     fileKey = await deriveFileKey(keys, FILE_SALT);
   });
 
@@ -307,7 +313,7 @@ describe('format v1', () => {
     });
 
     test('a wrong password', async () => {
-      const wrong = await deriveDropKeys(pw(`${GOLDEN.password}!`), PARAMS);
+      const wrong = await deriveDropKeys(pw('a different passphrase'), PARAMS);
       assert.notEqual(wrong.lookupId, keys.lookupId);
       const wrongFileKey = await deriveFileKey(wrong, FILE_SALT);
       await expectCryptoError(decryptFileChunk(wrongFileKey, size, 0, chunk(0)), 'DECRYPT_FAILED');
@@ -369,7 +375,7 @@ describe('format v1', () => {
 
   describe('parameter validation', () => {
     test('weak or malformed KDF parameters are refused', async () => {
-      const password = pw(GOLDEN.password);
+      const password = GOLDEN_PASSWORD;
       await expectCryptoError(
         deriveDropKeys(password, { iterations: 99_999, salt: SALT }),
         'BAD_PARAMS',

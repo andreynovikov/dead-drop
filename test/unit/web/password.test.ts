@@ -69,8 +69,8 @@ describe('checkPassword canonicalisation', () => {
   });
 
   test('strings with non-alphabet symbols are custom passwords, kept verbatim', () => {
-    const result = checkPassword('UUUU-UUUU-UUUU-UUUU-UUUU');
-    assert.deepEqual(result, { ok: true, password: 'UUUU-UUUU-UUUU-UUUU-UUUU', kind: 'custom' });
+    const result = checkPassword('UQ2V-M9XA-PRWN-R4TD-H3VE');
+    assert.deepEqual(result, { ok: true, password: 'UQ2V-M9XA-PRWN-R4TD-H3VE', kind: 'custom' });
   });
 
   test('custom passwords: NFC + trim only (case and inner spaces preserved)', () => {
@@ -86,15 +86,79 @@ describe('checkPassword canonicalisation', () => {
   test('length rules count code points', () => {
     assert.deepEqual(checkPassword(''), { ok: false, reason: 'EMPTY' });
     assert.deepEqual(checkPassword('   \n'), { ok: false, reason: 'EMPTY' });
-    assert.deepEqual(checkPassword('a'.repeat(11)), { ok: false, reason: 'TOO_SHORT' });
-    assert.equal(checkPassword('a'.repeat(12)).ok, true);
-    // 11 emoji = 22 UTF-16 units but only 11 characters → too short.
-    assert.deepEqual(checkPassword('😀'.repeat(11)), { ok: false, reason: 'TOO_SHORT' });
-    assert.equal(checkPassword('😀'.repeat(12)).ok, true);
-    assert.equal(checkPassword('a'.repeat(MAX_PASSWORD_LENGTH)).ok, true);
-    assert.deepEqual(checkPassword('a'.repeat(MAX_PASSWORD_LENGTH + 1)), {
+    assert.deepEqual(checkPassword('tvq7 hum zap'.slice(0, 11)), {
       ok: false,
-      reason: 'TOO_LONG',
+      reason: 'TOO_SHORT',
+    });
+    assert.equal(checkPassword('tvq7 hum zap').ok, true);
+    // 11 emoji = 22 UTF-16 units but only 11 characters → too short.
+    const emoji = [...'😀🐙🌵🎲🚲🍋🧭🦉🎈🪁🌶🧩'];
+    assert.deepEqual(checkPassword(emoji.slice(0, 11).join('')), {
+      ok: false,
+      reason: 'TOO_SHORT',
+    });
+    assert.equal(checkPassword(emoji.join('')).ok, true);
+    const long = 'fjord kettle violet 42 '.repeat(12).slice(0, MAX_PASSWORD_LENGTH - 1);
+    assert.equal(checkPassword(`${long}x`).ok, true);
+    assert.deepEqual(checkPassword(`${long}xy`), { ok: false, reason: 'TOO_LONG' });
+  });
+
+  describe('the strength floor for custom passwords (review L9)', () => {
+    const weak: [string, string][] = [
+      ['aaaaaaaaaaaa', 'one character'],
+      ['aaaaaaaaaaab', 'fewer than 5 different characters'],
+      ['121212121212', 'fewer than 5 different characters'],
+      ['passwordpassword', 'a repeated word'],
+      ['abcxyzabcxyz', 'a repeated unit'],
+      ['abcdefghijkl', 'the alphabet'],
+      ['lkjihgfedcba', 'the alphabet backwards'],
+      ['123456789012', 'digits, wrapping around'],
+      ['098765432109', 'digits backwards'],
+      ['qwertyuiopas', 'a keyboard row'],
+      ['qwertzuiopas', 'a German keyboard row'],
+      ['azertyuiopqs', 'a French keyboard row'],
+      ['1qaz2wsx3edc', 'keyboard columns'],
+      ['abc-def-ghi-jkl', 'a sequence with separators'],
+      ['qwerty123456', 'a sequence padded with digits'],
+      ['abcd!!!!2024', 'a short sequence padded'],
+      ['Password1234', 'a common password padded with digits'],
+      ['Summer2024!!', 'a common word padded'],
+      ['2024iloveyou', 'padded in front'],
+      ['P@ssw0rd2024', 'letter swaps'],
+      ['trustno1 2024', 'trustno1, padded'],
+      ['correct horse battery staple', 'a famous example passphrase'],
+      ['hellohello12', 'a repeated word, padded'],
+      ['пароль123456', 'a common password in Cyrillic'],
+      ['йцукенгшщзхъ', 'a Cyrillic keyboard row'],
+    ];
+    for (const [password, why] of weak) {
+      test(`refuses ${JSON.stringify(password)} (${why})`, () => {
+        assert.deepEqual(checkPassword(password), { ok: false, reason: 'TOO_WEAK' });
+      });
+    }
+
+    const fine = [
+      'violet kettle fjord 42',
+      'Café au lait 2026',
+      'My  Secret  Phrase',
+      'tvq7 hum zap',
+      '493827160534', // random digits: no rule matches
+      'passwordsafe vault 7', // a common word inside a longer phrase
+      'Ünïcödé pässwörd 🔐 with spaces',
+    ];
+    for (const password of fine) {
+      test(`accepts ${JSON.stringify(password)}`, () => {
+        assert.equal(checkPassword(password).ok, true);
+      });
+    }
+
+    test('generated codes are never checked against it', () => {
+      // Five different symbols at most would be "weak" as a custom password.
+      assert.deepEqual(checkPassword('AAAA-AAAA-AAAA-AAAA-AAAA'), {
+        ok: true,
+        password: 'AAAA-AAAA-AAAA-AAAA-AAAA',
+        kind: 'code',
+      });
     });
   });
 });

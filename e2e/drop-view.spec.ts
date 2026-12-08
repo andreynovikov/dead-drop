@@ -134,7 +134,7 @@ test('Cancel while opening a drop returns to the password field', async ({ page 
   await page.goto('/');
   // Hold the session request, so opening stays in progress.
   await page.route('**/api/v1/session', () => undefined);
-  await passwordInput(page).fill('correct horse battery staple');
+  await passwordInput(page).fill('violet kettle fjord 42');
   await page.getByRole('button', { name: 'Open drop' }).click();
   await expect(page.getByText('Opening the drop')).toBeVisible();
   await expect(page.locator('.step[data-step="keys"]')).toHaveAttribute('data-state', 'done');
@@ -143,6 +143,6 @@ test('Cancel while opening a drop returns to the password field', async ({ page 
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('button', { name: 'Open drop' })).toBeEnabled();
   await expect(page.getByText('Opening the drop')).toBeHidden();
-  await expect(passwordInput(page)).toHaveValue('correct horse battery staple');
+  await expect(passwordInput(page)).toHaveValue('violet kettle fjord 42');
   await expect(page.getByRole('heading', { name: 'Your drop' })).toBeHidden();
 });

@@ -98,6 +98,13 @@ test('a custom password shorter than 12 characters is refused before any request
   ).toBeVisible();
   await expect(passwordInput(page)).toHaveAttribute('aria-invalid', 'true');
 
+  // Long enough, but on the common list (review L9).
+  await passwordInput(page).fill('Password1234');
+  await page.getByRole('button', { name: 'Open drop' }).click();
+  await expect(
+    page.getByText('That password is too easy to guess', { exact: false }),
+  ).toBeVisible();
+
   await passwordInput(page).fill('');
   await page.getByRole('button', { name: 'Open drop' }).click();
   await expect(page.getByText('Enter the drop’s password', { exact: false })).toBeVisible();

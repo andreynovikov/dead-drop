@@ -42,6 +42,8 @@ export const strings = {
   passwordEmpty: 'Enter the drop’s password, or generate a code for a new drop.',
   passwordTooShort: 'Custom passwords need at least 12 characters. Or generate a code.',
   passwordTooLong: 'That password is too long (at most 256 characters).',
+  passwordTooWeak:
+    'That password is too easy to guess: no repeats, sequences like “abcd” or “1234”, or common passwords. Or generate a code.',
   openDrop: 'Open drop',
   opening: 'Opening…',
   cancel: 'Cancel',

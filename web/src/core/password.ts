@@ -6,8 +6,11 @@
  *    any case, look-alikes O→0 and I/L→1), it becomes the dashed upper-case form
  *    `XXXX-XXXX-XXXX-XXXX-XXXX`. Typing it sloppily still opens the same drop.
  *  - Otherwise it's a custom password: Unicode NFC + trim, nothing else (case and inner spaces kept).
+ *    It needs 12 characters and must pass the strength floor in `weak-passwords.ts`. That applies
+ *    to opening a drop too, since nothing tells opening from creating (review L9).
  */
 import type { Bytes } from '../../../shared/encoding.ts';
+import { isWeakPassword } from './weak-passwords.ts';
 
 /** Crockford base32: no I, L, O, U. 32 symbols, so `byte & 31` is unbiased. */
 export const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -25,7 +28,7 @@ export type PasswordKind = 'code' | 'custom';
 
 export type PasswordCheck =
   | { readonly ok: true; readonly password: CanonicalPassword; readonly kind: PasswordKind }
-  | { readonly ok: false; readonly reason: 'EMPTY' | 'TOO_SHORT' | 'TOO_LONG' };
+  | { readonly ok: false; readonly reason: 'EMPTY' | 'TOO_SHORT' | 'TOO_LONG' | 'TOO_WEAK' };
 
 export type RandomBytes = (length: number) => Bytes;
 
@@ -69,5 +72,6 @@ export function checkPassword(input: string): PasswordCheck {
   const length = [...trimmed].length; // code points, so emoji count once
   if (length < MIN_PASSWORD_LENGTH) return { ok: false, reason: 'TOO_SHORT' };
   if (length > MAX_PASSWORD_LENGTH) return { ok: false, reason: 'TOO_LONG' };
+  if (isWeakPassword(trimmed)) return { ok: false, reason: 'TOO_WEAK' };
   return { ok: true, password: trimmed as CanonicalPassword, kind: 'custom' };
 }

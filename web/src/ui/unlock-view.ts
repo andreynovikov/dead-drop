@@ -136,13 +136,13 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
     failure.textContent = '';
     const check = checkPassword(input.value);
     if (!check.ok) {
-      password.setMessage(
-        check.reason === 'TOO_LONG'
-          ? strings.passwordTooLong
-          : check.reason === 'TOO_SHORT'
-            ? strings.passwordTooShort
-            : strings.passwordEmpty,
-      );
+      const messages = {
+        EMPTY: strings.passwordEmpty,
+        TOO_SHORT: strings.passwordTooShort,
+        TOO_LONG: strings.passwordTooLong,
+        TOO_WEAK: strings.passwordTooWeak,
+      } as const;
+      password.setMessage(messages[check.reason]);
       input.focus();
       return;
     }

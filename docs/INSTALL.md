@@ -625,8 +625,9 @@ dead-drop keys help
 Everything is created with owner-only permissions. Nothing in it is plaintext, but none of it is
 harmless either: `instance.json` holds the server's signing secret, and the file records in `drops/`
 (together with the public key-derivation salt) let anyone who copies them try passwords offline, at the
-speed of their hardware rather than the server's rate limits. Generated codes withstand that; short
-custom passwords may not. Treat the data directory and every backup or snapshot of it as secret.
+speed of their hardware rather than the server's rate limits. Generated codes withstand that; custom
+passwords may not, even past the page's strength floor (12 characters, no repeats, sequences or common
+passwords). Treat the data directory and every backup or snapshot of it as secret.
 
 ### 10.2 Backups
 
