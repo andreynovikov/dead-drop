@@ -250,7 +250,7 @@ Continue with [§6 nginx and TLS](#6-nginx-and-tls).
 `deploy/nginx/dead-drop.conf` is a complete configuration for a site of its own (to add Dead Drop to a site
 you already run, under a path, see [§6.8](#68-under-a-path-of-an-existing-site)). It:
 
-- redirects HTTP to HTTPS and serves HTTP/2 with TLS 1.2/1.3;
+- redirects HTTP to HTTPS, except Let's Encrypt's checks, and serves HTTP/2 with TLS 1.2/1.3;
 - adds HSTS (two years). The app sets its own CSP and other security headers;
 - **turns access logging off** and keeps the error log at `crit`, because an access log would record every
   visitor's IP address and what they fetched;
@@ -301,21 +301,9 @@ sudo cp /opt/dead-drop/deploy/nginx/dead-drop.conf /etc/nginx/conf.d/dead-drop.c
 sudo sed -i 's/drop\.example\.com/YOUR.DOMAIN/g' /etc/nginx/conf.d/dead-drop.conf
 ```
 
-**Let certificate renewals through.** The shipped port-80 block redirects every request to HTTPS,
-including Let's Encrypt's renewal checks. With the webroot method above, replace that block with:
-
-```nginx
-server {
-    listen 80;
-    listen [::]:80;
-    server_name YOUR.DOMAIN;
-    access_log off;
-    location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
-    location / { return 301 https://$host$request_uri; }
-}
-```
-
-Then check and load it, and test a renewal:
+Its port-80 block answers Let's Encrypt's renewal checks from `/var/www/letsencrypt`, the webroot used
+above, and redirects everything else to HTTPS. If your certificates come from elsewhere, that location does
+no harm (it answers 404). Check and load the site, and test a renewal:
 
 ```sh
 sudo nginx -t && sudo systemctl reload nginx

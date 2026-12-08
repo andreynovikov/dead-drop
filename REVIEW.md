@@ -45,7 +45,7 @@ File references are `path:line` at `c139b29`.
 | L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Open               |
 | L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Fixed              |
 | L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open               |
-| L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Open               |
+| L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Fixed              |
 | L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Open               |
 | L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Open               |
 | L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Open               |
@@ -509,6 +509,13 @@ troubleshooting section names the symptom (a stray 502 the app never logged). Bo
   short `Retry-After` on chunk, complete and claim requests.
 
 ### L14. The shipped nginx config blocks webroot certificate renewals
+
+**Status:** Fixed. The port-80 block of `deploy/nginx/dead-drop.conf` serves `/.well-known/acme-challenge/`
+from `/var/www/letsencrypt` (the webroot of `docs/INSTALL.md` §6.2) and redirects everything else; §6.3 no
+longer asks operators to edit it. Run in nginx:alpine: a challenge file is served (200, an unknown token 404),
+and `/`, `/api/v1/config`, `/x?y=1` and `/.well-known/other` redirect to HTTPS with path and query.
+`test/unit/deploy/nginx.test.ts` pins the block to the guide's webroot and fails on a server-level `return`,
+which would redirect the checks too (checked by mutation).
 
 **Confirmed** (configuration).
 
