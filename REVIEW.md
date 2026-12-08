@@ -1,0 +1,612 @@
+# Dead Drop — review of M1–M8
+
+A fresh-eyes audit of the whole repository at `c139b29` (M8), December 2026: server security, browser and
+crypto security, performance, robustness, operability and maintainability. Three reviewers worked
+independently, then every finding below was re-checked against the code before it was kept. Each finding
+says how it was verified:
+
+- **Confirmed**: the code path was read end to end, and where noted reproduced (a probe, a test server,
+  an nginx container).
+- **Plausible**: the code path is real, but the trigger depends on browser or network behaviour that wasn't
+  reproduced here.
+
+Nothing here breaks the core promise: the server never sees plaintext, names or passwords, the crypto
+construction holds up (see [What was checked and found sound](#what-was-checked-and-found-sound)), and no
+finding is critical. The most important problems are about **robustness under real networks** (H1, M3–M5)
+and **resource limits that count bytes but not files** (M2).
+
+File references are `path:line` at `c139b29`.
+
+## Summary
+
+| ID  | Severity | Area                | Finding                                                                                    |
+| --- | -------- | ------------------- | ------------------------------------------------------------------------------------------ |
+| H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour |
+| M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              |
+| M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         |
+| M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               |
+| M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    |
+| M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   |
+| M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       |
+| M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        |
+| M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      |
+| M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      |
+| M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              |
+| L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             |
+| L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       |
+| L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                |
+| L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        |
+| L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         |
+| L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              |
+| L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      |
+| L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         |
+| L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        |
+| L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             |
+| L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              |
+| L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     |
+| L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               |
+| L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               |
+| L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            |
+| L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        |
+| L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           |
+| I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         |
+| I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               |
+| I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  |
+| D   | —        | Docs                | Documentation drift                                                                        |
+| T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    |
+| X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              |
+
+## High
+
+### H1. A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour
+
+**Confirmed** (code).
+
+- **Where:**
+  - `web/src/core/retry.ts:5`, `:15`: 3 retries at 0.5, 1 and 2 s, about 3.5 s in total.
+  - `web/src/core/upload.ts:106-110`: on failure the client sends the release `DELETE` once and ignores
+    its errors.
+  - `server/config.ts:64`: `DD_PARTIAL_IDLE` defaults to 1 h.
+  - `server/domain/uploads.ts:343-375`: uploads in progress count against the per-IP active limit and
+    every byte quota.
+  - `server/http/api.ts:144-156`: `POST /keys/check` reports remaining quota without them.
+- **What happens:** a phone loses the network for more than ~4 s (a tunnel, a Wi-Fi to LTE handover,
+  iOS suspending a background tab).
+  - The upload gives up, and its release `DELETE` fails too because the phone is still offline. Its
+    reservation stays for at least an hour, plus up to a minute until the next sweep.
+  - With the defaults, two failed 1 GiB uploads leave a third with "This drop is full" (2 GiB per drop).
+    Four failures make everyone behind that address (CGNAT) "Too many attempts"; five use up the key's
+    5 GiB daily quota.
+  - The upload area meanwhile shows the full remaining quota.
+  - Every failure throws away everything sent so far. Downloads have the same 3.5 s budget, and nothing
+    in `web/src` listens for `online` or holds a wake lock.
+- **Fix:**
+  1. Don't cancel when the retry budget runs out: pause, wait for `online` (or a manual Retry), and
+     resume the same `uploadId`. The server already accepts re-sent chunks and tracks which arrived.
+  2. Retry the release `DELETE` with backoff, and send it with `keepalive: true` on `pagehide`.
+  3. Lower `DD_PARTIAL_IDLE` to about 10 min. Nothing can resume an idle upload today, and slow chunks
+     are already protected by the `writing > 0` check (`uploads.ts:201`).
+  4. Count reservations in `/keys/check` (see X: the quota logic is duplicated).
+  5. Optionally hold a Screen Wake Lock while transfers run.
+
+## Medium
+
+### M1. A burn file can be claimed although the browser saved nothing
+
+**Confirmed** for the trigger below (code, plus Node checks of `JSON.parse` and `encodeURIComponent`);
+other triggers **plausible**.
+
+- **Where:** `web/src/sw.ts:134-152`, `web/src/sw.ts:68-86`, `web/src/core/filename.ts:65-73`,
+  `web/src/core/crypto.ts:340-370`, `web/src/core/download.ts:141-174`,
+  `web/src/ui/stream-download.ts:110-131`, `web/src/ui/saver.ts:28-38`.
+- **What happens:**
+  - The worker posts `started` (`sw.ts:138`) before it builds the `Response`. Its stream has
+    `highWaterMark: 1`, so it pulls once at construction, before anything reads it. The page therefore
+    holds one write credit before the browser has consumed a byte.
+  - A name containing an unpaired surrogate (the meta JSON may carry `"\ud800"`; `parseMeta` accepts it,
+    and `displayName`/`safeFileName` keep it) makes `encodeURIComponent` in `contentDisposition` throw.
+    That happens inside the fetch handler, before `respondWith`, so the request falls through to the
+    server's 404.
+  - For a file of one chunk (≤ 4 MiB) the page has already written it, posted `end` and claimed it, and
+    shows "Downloaded … It was deleted from the drop". Nothing was saved. For larger files the page
+    waits for credits forever (no stall timeout), and "Download all" stops there.
+  - Plausible variants: a cancelled "Save as" dialog, Chrome's multiple-downloads prompt, Safe Browsing,
+    or, on the Blob path, Safari's "Allow downloads?" prompt or a dismissed iOS share sheet. The Blob
+    path claims right after `link.click()`.
+  - The plan says a cancelled or failed download leaves a burn file unclaimed; the e2e tests don't reach
+    these paths.
+- **Fix:**
+  1. In the worker, build the `Response` inside `try`, call `respondWith`, and only then post `started`;
+     post a failure otherwise.
+  2. Make names well-formed in `displayName` (`String.prototype.toWellFormed()`).
+  3. Have the page wait for one more `pull` after the last chunk before treating the sink as closed, and
+     add a stall timeout to `PortSink.write`.
+  4. On the Blob path, keep the Blob with a "Save again" action until the user dismisses it, or claim only
+     after an explicit confirmation.
+
+### M2. Zero-byte files escape every quota; file count is unbounded; restart can't recover
+
+**Confirmed** (accounting path); the scale figures are estimates.
+
+- **Where:** `server/domain/uploads.ts:334-376`, `server/domain/key-usage.ts:136-137`,
+  `server/domain/services.ts:68-69`, `:80` vs `:109`, `shared/contract.ts:31`,
+  `server/domain/store.ts:340-449`.
+- **What happens:**
+  - Every quota counts plaintext bytes. A 0-byte file costs nothing against the drop, key and global
+    quotas (`KeyUsage.add` returns early for 0), and 16 B against the disk floor. The only count limit is
+    50 files per drop, and new drops are free (any random lookup ID opens one).
+  - Each file really costs a record of up to ~4.4 KB (`meta` may be 4096 characters the server can't
+    check), a 16 B `.bin`, two inodes, and the whole record in the in-memory index.
+  - A key holder looping "new drop → 50 × (0-byte file, 4 KB meta, 7-day TTL)" is limited only by
+    200 uploads/h per IPv4 address or IPv6 /64: 33,600 live files per /64, about 51k files/h from a /56.
+  - Results: heap exhaustion (about 4 GB of meta per million files), or inode exhaustion, which the disk
+    floor doesn't see (it checks `bavail`, not `ffree`). Then every file create fails with ENOSPC.
+  - The server can't recover on its own: `createServices` loads every record (`Store.open`, line 80)
+    before it reads `keys.json` (line 109), so `keys revoke --purge` can't take effect before the rebuild
+    runs out of memory again. It crash-loops until someone deletes data by hand.
+  - Startup itself is about 85 µs per file with a warm cache (1.7 s per 20k files), much slower cold,
+    before the server listens.
+- **Fix:**
+  1. Charge each file a minimum accounted size (for example 4 KiB + meta length) in every byte quota.
+  2. Add a per-key live-file quota and a global `DD_MAX_TOTAL_FILES`, checked in the same synchronous
+     reservation block.
+  3. Include free inodes (`ffree`) in the disk floor.
+  4. Keep `meta` out of the in-memory index (read it from the record on list), and rebuild with bounded
+     parallelism.
+
+### M3. `complete` is neither retried nor idempotent
+
+**Confirmed** (code).
+
+- **Where:** `web/src/core/upload.ts:101-110`, `server/domain/uploads.ts:322-332`.
+- **What happens:**
+  - A 502 or network error on `POST …/complete` after a 1 GiB upload sends the client into its error
+    path, which `DELETE`s the upload: the server throws away a complete `.part`.
+  - If the server did publish but the reply was lost, the `DELETE` gets NOT_FOUND, the UI reports a
+    failure for a file that exists, and the user uploads it again (a duplicate, counted twice).
+  - A lost reply to `POST /uploads` (create) leaves a reservation behind for an hour (H1).
+  - L12 makes such 502s more likely behind the shipped nginx config.
+- **Fix:** have the server remember completed `uploadId → FileInfo` for a few minutes and answer a
+  repeated `complete` with the same result; then wrap `complete` (and create, with a client-chosen
+  idempotency key) in `withRetries`.
+
+### M4. The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s
+
+**Confirmed** (code; the cut-off was reproduced with a short `requestTimeout`; the bandwidth is
+arithmetic).
+
+- **Where:** `server/http/server.ts:38-41`, `web/src/core/upload.ts:20`, `web/src/core/api.ts:42-45`.
+  The 256 kbit/s claim is repeated in `implementation_plan.md:63` and `deploy/nginx/dead-drop.conf:76`.
+- **What happens:**
+  - The page sends 3 chunks in parallel: about 100.7 Mbit together. At 256 kbit/s each takes about 393 s,
+    so `requestTimeout` (300 s, which does cut a body still arriving) kills all three.
+  - Below about 335 kbit/s every chunk is cut and retried 3 times; the upload fails after about
+    22 minutes of wasted transfer.
+  - Without nginx in front the client sees 408, which maps to UNEXPECTED below 500 and isn't retried.
+- **Fix:** replace the total-time limit with an inactivity limit (nginx's `client_body_timeout` and
+  `proxy_send_timeout` already act per read/write), or let the client fall back to one chunk at a time
+  after a timeout or when measured throughput is low. Fix the documented figure either way.
+
+### M5. Cancel and Lock can't stop a streamed download the browser isn't reading
+
+**Confirmed** (code); the browser states that trigger it are **plausible**.
+
+- **Where:** `web/src/ui/stream-download.ts:110-131`, `web/src/core/download.ts:150`.
+- **What happens:** `PortSink.write()` waits for a `pull` credit and wakes only on a `pull` or a
+  user-cancel message; `abort()` doesn't wake it. If the browser stops reading (download paused, Chrome's
+  multiple-downloads prompt open during "Download all", the worker killed), Cancel and Lock abort only
+  the fetches. The download promise never settles, the 10 s keep-alive ping runs forever, and the session
+  (derived keys) plus ~12 MiB of plaintext stay reachable after Lock.
+- **Fix:** let `abort()` (and the transfer's signal) wake the waiting writer and make it throw.
+
+### M6. Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets
+
+**Confirmed** (code); rates are estimates. Design challenge.
+
+- **Where:** `server/lib/ip.ts:56-68`, `server/domain/rate-limit.ts:26`, `:34-48`, `:59-67`,
+  `server/http/api.ts:121-142`.
+- **What happens:**
+  - The real throttle on password guessing is 30 sessions/h per IPv4 address or IPv6 /64. Free tunnel
+    brokers hand out /48s (65,536 /64s): about 2M attempts/h from one /48. A 19-bit PoW is trivial on a
+    GPU.
+  - Each guess tests every drop at once (per-deployment salt, global lookup), and a hit is visible
+    because `files` comes back non-empty. Generated 100-bit codes are safe; human-chosen custom passwords
+    are not (see L9).
+  - Once more than 100k keys are tracked, `evict()` first drops full buckets, then the least recently
+    used ones, which are the attacker's own exhausted buckets. Cycling through prefixes removes the
+    limit.
+  - At capacity, every new key also scans all 100k buckets (measured 1.24 ms per `take()`), so a spray
+    of new /64s at ~800 r/s saturates the event loop.
+- **Fix:**
+  1. Layered buckets per /64, /56 and /48 with larger capacities for wider prefixes.
+  2. Never evict a non-full bucket; when the map is full, send unknown keys to a shared overflow bucket.
+     Evict full buckets on a timer, not per request.
+  3. A global budget for sessions that open an empty drop, raising the PoW difficulty when it's
+     exceeded.
+
+### M7. Client disconnects log at error level; real failures look identical
+
+**Confirmed** (code, and reproduced by destroying a PUT mid-body).
+
+- **Where:** `server/domain/uploads.ts:204-225`, `server/http/app.ts:21`, `:49-56`,
+  `server/lib/logger.ts:39`, `server/domain/key-usage.ts:187-188`.
+- **What happens:**
+  - A client that drops mid-chunk makes the body iterator throw; the error reaches `http.unhandled`,
+    which logs `level:error … {"error":"Error"}`. That happens on every cancelled upload (up to 3 lines),
+    every flaky mobile connection and every chunk cut at shutdown.
+  - ENOSPC, EIO or EROFS produce exactly the same line, because only `err.name` is logged.
+  - A cancel racing a chunk makes `open(part)` fail with ENOENT: a 500, a client retry and another error
+    line.
+  - An unauthenticated request for `//[` passes Node's parser, but `new URL` throws (`app.ts:21`): a 500
+    and an error line. Together with `rate.limited` logged on every refusal (`api.ts:58`), anyone can
+    flood the 3 × 10 MB Docker log quickly and push real errors out.
+- **Fix:**
+  1. In `writeChunk`, treat a premature end of the body as a client abort (info or debug), and map ENOENT
+     on open to NOT_FOUND.
+  2. Log `errorCode(err)` (the errno) plus the route template, never IDs, in `http.unhandled`.
+  3. Return 400 for unparsable request targets.
+  4. Rate-limit the `rate.limited` event itself (for example one line per bucket per minute with a count).
+  5. Add a test that a mid-body disconnect logs no `http.unhandled`.
+
+### M8. Refused uploads (disk low, server full, expired key) are never logged
+
+**Confirmed** (code).
+
+- **Where:** `server/http/app.ts:38`, `server/http/api.ts:253-258`, `server/domain/key-store.ts:174-176`,
+  `Dockerfile:40-41`.
+- **What happens:**
+  - An `ApiError` goes to the client and nowhere else. When the disk floor or the global cap starts
+    refusing uploads, or a popular key expires, the operator sees nothing; only `rate.limited` is logged.
+  - An EIO while reading a `.bin` is swallowed.
+  - The server has no `logger.debug` call, so `DD_LOG_LEVEL=debug` adds nothing.
+  - If the disk stalls, `/healthz` stays green while every request that touches the disk hangs.
+- **Fix:** log refusals by code without IDs (warn for DISK_LOW and QUOTA_GLOBAL, info for the rest), log
+  chunk read failures by `errorCode`, and consider a loopback-only status that reports whether the disk
+  floor or the cap is reached.
+
+### M9. The trusted-proxy default is too broad and too narrow, and misconfiguration is silent
+
+**Confirmed** (code); Docker's IPv6 relaying is from its documentation, not reproduced.
+
+- **Where:** `server/config.ts:59`, `server/lib/ip.ts:41-54`, `server/http/app.ts:34`, `Dockerfile:21`.
+- **What happens:**
+  - Too broad: trusting all of `172.16.0.0/12` trusts every container on those networks and anything
+    relayed by docker-proxy. If the port is published as `-p 8080:8080` instead of the documented
+    `127.0.0.1:` form, IPv6 clients arrive from the bridge gateway and can set `X-Real-IP` freely: a new
+    bucket per request, so unlimited guessing.
+  - Too narrow: when the gateway is outside the list (Docker's `192.168.x` pools after the 172 ranges
+    run out, custom address pools, rootless Docker, Podman), every visitor shares one bucket: 30 drop
+    opens per hour and 4 active uploads for the whole site.
+  - Neither case is logged. (`docs/INSTALL.md` §6.5 now documents both.)
+- **Fix:** log once when an untrusted peer sends `X-Real-IP`, and once when traffic from a trusted peer
+  arrives without it. In the Compose file, pin the network's subnet and trust only its gateway (/32).
+
+### M10. Blob fallback (all iOS browsers) peaks at twice the file size
+
+**Confirmed** that both copies coexist; what each engine does underneath is **plausible**.
+
+- **Where:** `web/src/core/download.ts:38-56`, `web/src/ui/saver.ts:16-37`.
+- **What happens:** `close()` builds `new Blob(this.parts)` while `parts` still holds every chunk, so a
+  1 GiB file needs about 2 GiB at that moment, which is a likely tab kill on iOS. Each saved Blob stays
+  reachable for 60 s through its object URL, so "Download all" on a fast link holds several files at
+  once.
+- **Fix:** fold parts into a growing Blob every ~64 MiB (`acc = new Blob([acc, ...parts])`), which bounds
+  the plaintext the page holds and lets Chromium page Blobs to disk; revoke the previous object URL when
+  the next save starts.
+
+## Low
+
+### L1. A backslash in the path skips nginx's rate limits
+
+**Confirmed** (Node probe, and an `nginx:alpine` container with the same `location` layout).
+
+- **Where:** `server/http/app.ts:21`, `deploy/nginx/dead-drop.conf:52-80`.
+- **What happens:** `new URL()` turns `\` into `/`, and Node's parser accepts a raw `\`, so
+  `/api\v1/session` reaches the API. nginx treats `\` as an ordinary character: `$uri` is
+  `/api\v1/session`, which falls into `location /` with no `limit_req`, and `proxy_pass` forwards it
+  unchanged. Both nginx zones are skipped. The app still limits session, PoW, key checks and upload
+  creation, but chunk GET/PUT, list, claim, complete and delete had only nginx's 20 r/s.
+- **Fix:** in the app, return 400 when the raw request target contains `\` or doesn't equal its
+  normalised pathname (this also covers `//` and dot segments). Optionally reject `\` in nginx too.
+
+### L2. Other sites can drain a visitor's rate-limit buckets
+
+**Confirmed** (code).
+
+- **Where:** `server/http/api.ts:116-123`, `:144-145`, `:158-161`, `server/http/body.ts:9-13`.
+- **What happens:** `enforce()` runs before the `application/json` check, and `/pow` needs no body at all.
+  Any page can send `fetch(url, { method: 'POST', mode: 'no-cors' })` or `sendBeacon` to `/pow`,
+  `/session`, `/uploads` or `/keys/check` without a preflight. 30 such requests empty the visitor's
+  session bucket (one token back every 2 minutes) for them and everyone behind the same NAT.
+- **Fix:** before charging any limiter, reject `/api` requests with `Sec-Fetch-Site: cross-site` or
+  `same-site` or a foreign `Origin`, and check Content-Type and `Authorization` presence (headers only).
+  Require `application/json` on `/pow` too.
+
+### L3. Slow clients hold connections and file handles indefinitely
+
+**Confirmed** (configuration); impact **plausible**, not load-tested.
+
+- **Where:** `server/http/server.ts:40-41`, `deploy/nginx/dead-drop.conf:61-80`, `server/http/api.ts:244-259`.
+- **What happens:** Node sets `headersTimeout` and `requestTimeout` but no response idle timeout; nginx
+  streams unbuffered with no `limit_conn`; chunk GETs have no app limit. Anyone with a drop password can
+  open many chunk GETs and read a few bytes every ~50 s: each holds two nginx connections, a Node socket
+  and an open file handle, and nginx's `worker_connections` (768–1024 by default) runs out first. A key
+  holder can do the same with slow PUTs.
+- **Fix:** `limit_conn` on `/api/` in nginx, `server.timeout` (for example 120 s) in Node, and a cap on
+  concurrent chunk requests per ticket.
+
+### L4. A revoke silently fails open when the server can't read `keys.json`
+
+**Confirmed** (code).
+
+- **Where:** `server/domain/key-store.ts:168-177`, `server/keys-cli.ts:232`.
+- **What happens:** any read error other than ENOENT logs `keys.unreadable` and keeps the previous key set.
+  When the CLI runs as another user (root via `sudo node …`, `docker exec -u 0`, a restore with the wrong
+  owner), it writes `keys.json` as mode 0600 owned by that user, prints "A running server rejects it
+  within 2 s", and the server keeps accepting the revoked key until it restarts (where it fails closed).
+  The only sign is an error line every 2 s. The "keep the last good set" rule was meant for malformed
+  hand edits.
+- **Fix:** the CLI refuses to write (or chowns the temp file before the rename) when its UID differs from
+  the data directory's owner; the server treats a `keys.json` that stays unreadable as "no keys". Log
+  `keys.unreadable` once per change of state, not every poll. (`docs/INSTALL.md` §5.5 now warns about
+  running the CLI as root.)
+
+### L5. Taking over a stale `keys.json.lock` is racy and can lose a revoke
+
+**Confirmed** (code; needs a prior crash plus two truly concurrent CLI runs).
+
+- **Where:** `server/lib/lock-file.ts:24-41`.
+- **What happens:** two runs both see a stale lock (dead PID) and both `rm` it. A recreates it, B's `rm`
+  then deletes A's new lock, and B creates its own. Both read, modify and write `keys.json`; the later
+  rename wins and silently drops the other change. Both print success. The PID check also can't see
+  across PID namespaces (`docker run --rm … keys` vs `docker exec`).
+- **Fix:** take the lock with `flock` on a file descriptor, or take over a stale lock by atomically
+  renaming a freshly written lock file over it and re-checking.
+
+### L6. The upload-key field sends anything pasted into it, including a drop password
+
+**Confirmed** (code).
+
+- **Where:** `web/src/ui/upload-area.ts:84-109`, `:320-327`, `web/src/ui/file-list.ts:224-250`; the format
+  is checked only on the server (`server/domain/keys.ts:14`).
+- **What happens:** a user clicks "Copy password", then pastes into the masked "Upload key" field by
+  mistake. On blur the page sends `X-Upload-Key: 7KQ2-M9XA-…` to `/keys/check`. The server, which
+  end-to-end encryption is meant to exclude, now holds a generated code, and with it the drop.
+- **Fix:** move `UPLOAD_KEY_PATTERN` to `shared/contract.ts`; never send a value that doesn't match it, and
+  say so when the value looks like a drop code (`checkPassword(...).kind === 'code'`).
+
+### L7. Invisible characters can hide a file's real extension
+
+**Confirmed** (code and a Node check); rendering not screenshotted.
+
+- **Where:** `web/src/core/filename.ts:7-27`, `web/styles.css:794-802`, `web/src/ui/file-list.ts:121`.
+- **What happens:** bidi controls are stripped, but default-ignorable and filler characters (U+200B–200D,
+  U+2060–2064, U+FEFF, U+115F, U+1160, U+3164, U+FFA0, U+2800) are kept, and the name is cut at the end
+  with an ellipsis and no tooltip. `Invoice.pdf` + 40 × U+3164 + `.exe` shows as `Invoice.pdf …` and is
+  saved as `….exe`. On narrow phones any long name hides its extension. An attacker needs the password and
+  any upload key.
+- **Fix:** strip default-ignorable and filler characters and collapse whitespace runs in `displayName`;
+  show the extension in its own non-shrinking span (truncate in the middle); add a `title` with the full
+  name.
+
+### L8. An open drop may survive the back/forward cache on a shared device
+
+**Plausible** (not verifiable here: Playwright's Chromium disables the back/forward cache).
+
+- **Where:** `server/http/static.ts:57` (`no-cache`, not `no-store`), no `pagehide`/`pageshow` handling in
+  `web/src`, `web/src/ui/drop-view.ts:108-114`.
+- **What happens:** a user opens a drop, then navigates the tab elsewhere without locking. The next person
+  presses Back; Chrome restores the page from the back/forward cache with the keys live and the names on
+  screen. Downloads work, and an expired ticket renews silently from the in-memory keys.
+- **Fix:** on `pagehide` with `persisted` (or `pageshow` with `persisted`), destroy the drop view and show
+  the unlock view. Optionally add an idle auto-lock. Check with DevTools → Application → Back/forward cache.
+
+### L9. Custom passwords have no strength floor, and `drops/` alone allows offline guessing
+
+**Confirmed** (code). Design challenge.
+
+- **Where:** `web/src/core/password.ts:64-73`, `shared/contract.ts:25`, `server/http/api.ts:95-99`;
+  `implementation_plan.md` §2.
+- **What happens:**
+  - Any 12 code points are accepted: `aaaaaaaaaaaa`, `123456789012`, `passwordpassword`.
+  - The plan says weak custom passwords are exposed only "if both the data dir and instance.json are
+    stolen". But the KDF salt and iterations are public (`/api/v1/config`), and every record's `meta` is
+    AES-GCM under a key derived from the password. So a copy of `drops/` alone (a backup, a snapshot, a
+    curious operator) is a complete offline test: PBKDF2 + HKDF + one GCM decryption per drop, about
+    10⁴ guesses/s per high-end GPU at 600k iterations, against every drop at once.
+  - A misconfigured instance may use 100k iterations, which the client accepts.
+- **Fix:**
+  - Now: correct §2, and tell operators that `drops/` backups are sensitive (`docs/INSTALL.md` §10 now
+    does). Add a strength floor for custom passwords (repeats, sequences, a short common-password list),
+    or a UI warning that the operator can guess custom passwords. Consider raising `MIN_KDF_ITERATIONS`.
+  - With a future format version: mix a server-held per-drop secret (for example
+    `HMAC(serverSecret, lookupId)`, returned with the session) into the meta and file keys, so stolen
+    `drops/` without `instance.json` is useless.
+
+### L10. Burn-after-download relies on the downloader's client to claim
+
+**Confirmed** (code). Design challenge.
+
+- **Where:** `server/domain/files.ts:69-77`.
+- **What happens:** a file is burned only when the client sends `POST /claim`. A modified client can fetch
+  every chunk and never claim; the file stays available until it expires, and the real recipient's later
+  claim makes it look like a single download.
+- **Fix (trade-off):** also claim on the server once the final chunk has been served in full; the grace
+  period still lets the download in progress finish. This costs the current guarantee that a download
+  failing on the last chunk doesn't burn the file, so it may be better documented than changed.
+
+### L11. A fatal startup error can print a drop folder name to the log
+
+**Plausible** (needs a filesystem error at startup).
+
+- **Where:** `server/cli.ts:79`, `server/domain/store.ts:367` (an unguarded `readdir` per drop folder).
+- **What happens:** an unexpected startup error prints `err.stack`; Node's fs errors include the path,
+  which for a drop folder is `drops/<dropKey>`. AGENTS.md forbids logging drop keys.
+- **Fix:** print `errorCode(err)` and the error class only, or replace `drops/<…>` in messages before
+  printing.
+
+### L12. nginx keeps upstream connections longer than Node does
+
+**Plausible** (a known pattern; not reproduced).
+
+- **Where:** `server/http/server.ts` (Node's default `keepAliveTimeout` of 5 s),
+  `deploy/nginx/dead-drop.conf:15-18` (upstream keepalive, idle 60 s by default).
+- **What happens:** nginx occasionally reuses a connection Node has just closed and returns 502. It can't
+  retry a POST, and with `proxy_request_buffering off` not a PUT either. On `complete` that combines with
+  M3 to lose an upload.
+- **Fix:** `keepalive_timeout 4s;` in the upstream block, or `server.keepAliveTimeout = 65_000` in Node.
+
+### L13. nginx's 20 r/s limit vs. a client that never waits out a 429
+
+**Plausible** (the bundled nginx config isn't exercised by any test).
+
+- **Where:** `deploy/nginx/dead-drop.conf:12`, `:62`, `:82-88`, `web/src/core/api.ts:42-45`.
+- **What happens:** each small file costs 3–4 requests. On a low-latency link, a batch of 50 small files
+  exceeds 20 r/s after the burst of 60, and the rest fail with "Too many attempts" (`Retry-After: 60`).
+  Chunk traffic is capped at about 20 × 4 MiB/s.
+- **Fix:** exempt chunk routes from the general zone (or raise its burst), and have the client wait out a
+  short `Retry-After` on chunk, complete and claim requests.
+
+### L14. The shipped nginx config blocks webroot certificate renewals
+
+**Confirmed** (configuration).
+
+- **Where:** `deploy/nginx/dead-drop.conf:20-26`.
+- **What happens:** the port-80 block redirects everything, including `/.well-known/acme-challenge/`. Let's
+  Encrypt follows the redirect to HTTPS, which proxies to the app, which returns 404. Webroot renewals fail
+  and the certificate expires after 90 days. (certbot's nginx plugin works, because it injects its own
+  config.)
+- **Fix:** serve `location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }` in the port-80
+  block and redirect the rest. (`docs/INSTALL.md` §6.3 already tells operators to do this.)
+
+### L15. A shared ticket renewal is aborted by the first caller's cancel
+
+**Confirmed** (code).
+
+- **Where:** `web/src/core/session.ts:101-108`.
+- **What happens:** concurrent callers share one renewal, which runs with the first caller's signal. If
+  that download is cancelled during the (6-hourly) renewal, every operation waiting on it fails with an
+  AbortError; an upload then shows "Something went wrong".
+- **Fix:** run the renewal without a caller's signal, or abort it only when every waiter has aborted.
+
+### L16. Purged keys are rescanned against every file, every minute, forever
+
+**Confirmed** (code).
+
+- **Where:** `server/domain/sweeper.ts:85-90`, `server/domain/store.ts:286-295`.
+- **What happens:** purge flags never clear, so each sweep (and each `keys.json` change) runs
+  `purgeKey` for every purged key ever, each a scan over all files.
+- **Fix:** skip a key when `store.keyQuotaUsage(id).files === 0` and it has no uploads in progress.
+
+### L17. Chunk writes ignore short writes
+
+**Plausible** (rare).
+
+- **Where:** `server/domain/uploads.ts:211`.
+- **What happens:** `handle.write` may write fewer bytes than asked (for example close to ENOSPC). The rest
+  of the piece is never written, the chunk is marked received, and the file publishes with a hole of
+  zeros that fails only at decryption.
+- **Fix:** loop until `bytesWritten` covers the piece.
+
+## Info
+
+### I1. Encrypted metadata reveals the name length and carries an unused modification time
+
+**Confirmed** (code). `web/src/core/crypto.ts:304`, `:320-326`. The meta JSON isn't padded, so its length
+tells the server the length of name plus type within about a byte, and `lastModified` goes to every
+password holder but is never shown. Both can change without a format change: pad the JSON with trailing
+spaces to fixed sizes (512 B, 1 KiB; `JSON.parse` ignores them) and send `lastModified: 0`.
+
+### I2. The file-name cache is keyed by file ID only
+
+**Confirmed** (code). `web/src/ui/file-list.ts:77-87`. A malicious server can swap the salt and meta behind
+an existing ID for another file in the same drop: the row keeps the old name while the download delivers
+the other file. Key the cache by `id + fileSalt + meta`.
+
+### I3. Smaller items
+
+- **Purge vs complete:** a `complete` that passed its key check before a `--purge` can publish after the
+  purge took its file list (`server/domain/uploads.ts:257-296`); the sweeper deletes it within a minute.
+- **Deletes aren't fsynced:** `server/domain/store.ts:233-242` doesn't fsync the folder after unlinking, so
+  a manually deleted file can reappear after a power cut. Burns are safe (the fsynced `claimedAt`).
+- **Version disclosure:** `/healthz` and `/api/v1/config` return the exact app version. Harmless today;
+  drop it from `/healthz` if that matters.
+- **Base image:** `node:24-alpine` isn't pinned by digest, so builds aren't reproducible.
+- **Health check cost:** the Docker HEALTHCHECK starts a whole Node process every 30 s
+  (`Dockerfile:40-41`); busybox `wget -q -O /dev/null` is far cheaper.
+
+## Documentation drift (D)
+
+**Confirmed.**
+
+- The "5 minutes = one 4 MiB chunk at 256 kbit/s" claim ignores the 3 parallel chunks
+  (`implementation_plan.md:63`, `server/http/server.ts:38-39`, `deploy/nginx/dead-drop.conf:76`; see M4).
+- `implementation_plan.md` §2 overstates what protects weak custom passwords (L9).
+- The comment in `deploy/systemd/dead-drop.service:9` shows a CLI command that ignores `/etc/dead-drop/env`,
+  so `keys add`/`list` show the default quotas rather than the configured ones. The README now points to
+  the wrapper in `docs/INSTALL.md` §5.5; the unit comment should too.
+- `DD_LOG_LEVEL=debug` is documented, but nothing logs at debug level (M8).
+
+## Tests (T)
+
+**Confirmed.**
+
+- Untested paths: a client disconnecting mid-body and the log line it produces (M7); a failed release
+  `DELETE` leaving a reservation (H1); a lost reply to `complete` (M3); `requestTimeout` with parallel
+  chunks (M4); a lone surrogate in a file name (M1); anything through the bundled nginx config
+  (`test:e2e:docker` runs without nginx; L1, L13, L14 would be caught by a small nginx-in-Docker suite).
+- `test/unit/server/key-store.test.ts:208-222` pauses 20 ms inside a 100 ms settle window; an event-loop
+  stall of more than 80 ms under parallel `node --test` makes it fail.
+
+## Maintainability (X)
+
+**Confirmed.**
+
+- The per-key limit resolution (`key.quota.x ?? limits.y`) is copied four times and has already drifted:
+  `/keys/check` ignores uploads in progress (`server/domain/uploads.ts:361`, `:365`,
+  `server/http/api.ts:147-148`, `server/keys-cli.ts:192-193`, `:274-275`). One function in `server/domain`
+  should own it.
+- `leadingZeroBits` and `HOUR_MS` are defined twice.
+- Dead or test-only code: `silentLogger` (unused), `KeyUsage.stats`, `Totals.cipherBytes`, `encryptBlob`
+  (tests only), the PoW `onProgress` option.
+- Errors are logged inconsistently: `errorCode()` in some places, `err.name` in others.
+
+## What was checked and found sound
+
+- **Crypto:** per-file HKDF keys from random 128-bit salts; the chunk counter as nonce, each index encrypted
+  once and retries resending the same ciphertext; the final-chunk flag in the AAD and fixed chunk lengths,
+  which catch truncation, extension, reordering and swaps; `meta.size` checked against the listed size
+  before any fetch. Metadata has a random IV with AAD binding it to the file salt. Lookup, meta and file
+  keys use distinct HKDF info strings; keys are non-extractable; the lookup ID is the only derived value
+  sent. All randomness comes from `getRandomValues`, and the code alphabet is unbiased.
+- **Browser:** text only ever goes through text nodes; no `innerHTML` or `eval`; server messages are never
+  shown; bidi and control characters are stripped and names isolated. Strict CSP with no inline code and
+  no third-party origins; `object-src`, `base-uri`, `form-action` and `frame-ancestors` are `'none'`. The
+  service worker's scope is `/_download/` only; download IDs are 144-bit and single use; responses are
+  `octet-stream` attachments with `nosniff` and a sandbox CSP. Secrets travel only in headers and bodies.
+- **Server:** signed tokens with per-purpose subkeys and constant-time comparison before parsing;
+  single-use PoW; uploads and files looked up by (drop key, ID), so another drop's IDs read as NOT_FOUND;
+  strict ID patterns and a static allowlist with traversal checks; rate limits before body reads; exact
+  `Content-Length` on chunk PUTs; Node rejects requests with both `Content-Length` and
+  `Transfer-Encoding`. Upload keys are stored as SHA-256 only; unknown and revoked keys look the same.
+- **State:** quota checks and reservation in one synchronous block; release exactly once across complete,
+  cancel, idle and abort; claim and delete serialised per file; temp file → fsync → rename → folder fsync
+  for every write; the startup rebuild doubles as crash recovery; orphan protection for `instance.json`.
+- **Operations:** graceful shutdown (stop accepting, close idle connections, cut the rest after 8 s, flush);
+  key hot reload (watcher plus poll, settle delay, overlapping flushes prevented); bounded in-memory maps;
+  config validated at startup with unknown `DD_*` names rejected; logs carry no IPs, IDs, keys or names.
+- **Deployment:** data files 0600 and folders 0700; the Docker image runs as non-root on a read-only
+  filesystem without package managers; `.dockerignore` is an allowlist; the systemd unit is sandboxed;
+  nginx overwrites `X-Real-IP` and keeps no access log.
+
+## Suggested order
+
+1. **Small, contained fixes with real impact:** M1 (worker ordering, well-formed names, stall timeout), L1
+   (reject non-canonical paths), L6 (client-side key pattern), M5 (wake the writer on abort), L12
+   (keepalive timeout), L14 (ACME location), M7 (log codes, treat aborts as normal).
+2. **Transfer robustness, as one milestone:** H1 (pause and resume instead of cancel, reliable release,
+   shorter idle timeout), M3 (idempotent complete), M4 (inactivity timeout), L15.
+3. **Limits:** M2 (minimum accounted size, file quotas, inodes), M6 (layered buckets, no eviction of
+   non-full buckets), L2, L3, M9.
+4. **Operator visibility:** M8, L4, L5.
+5. **Design decisions to record in `implementation_plan.md`:** L9, L10, and the documentation drift (D).

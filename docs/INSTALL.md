@@ -1,0 +1,644 @@
+# Installing and configuring Dead Drop
+
+This guide takes you from an empty Linux server to a working Dead Drop at `https://drop.example.com`, then
+covers every setting. Day-to-day operations (keys, backups, upgrades) are summarised in the README; the
+design and its reasoning are in `implementation_plan.md`.
+
+## Contents
+
+1. [How it fits together](#1-how-it-fits-together)
+2. [Before you start](#2-before-you-start)
+3. [Option A: Docker Compose (recommended)](#3-option-a-docker-compose-recommended)
+4. [Option B: plain `docker run`](#4-option-b-plain-docker-run)
+5. [Option C: systemd and Node.js, no Docker](#5-option-c-systemd-and-nodejs-no-docker)
+6. [nginx and TLS](#6-nginx-and-tls)
+7. [First run: check it works](#7-first-run-check-it-works)
+8. [Configuration reference](#8-configuration-reference)
+9. [Upload keys](#9-upload-keys)
+10. [Data, backups and upgrades](#10-data-backups-and-upgrades)
+11. [Troubleshooting](#11-troubleshooting)
+
+## 1. How it fits together
+
+```
+browser ──HTTPS──▶ nginx (TLS, HSTS, rate limits) ──HTTP, 127.0.0.1:8080──▶ dead-drop (Node 24) ──▶ data directory
+```
+
+- **dead-drop** is a single Node.js process. It serves the web page and the API, and keeps all state in one
+  data directory: ciphertext, file records, upload keys (as hashes) and the instance secret. There is no
+  database. Run exactly one process per data directory.
+- **The browser does all the encryption.** It needs the Web Crypto API and service workers, which browsers
+  only offer on HTTPS pages (or on `http://127.0.0.1` for local testing). A TLS-terminating proxy in front
+  is therefore required, not optional.
+- **nginx** (or another proxy) terminates TLS, adds HSTS, passes the client's address in `X-Real-IP`, and
+  adds a second layer of rate limiting. The app itself listens only on loopback.
+
+## 2. Before you start
+
+You need:
+
+- A Linux server (x86-64 or arm64) you can `sudo` on, with ports 80 and 443 reachable from the internet.
+- A domain name whose DNS `A`/`AAAA` record points at the server. This guide uses `drop.example.com`.
+- Disk space for what you allow users to store: by default up to **20 GiB** of files (`DD_MAX_TOTAL_BYTES`),
+  and the server refuses uploads once free space drops below **max(5 GiB, 10 %)** of the disk
+  (`DD_MIN_FREE_BYTES`, `DD_MIN_FREE_PERCENT`). Plan for roughly the stored total plus that floor.
+- Memory: the server streams every chunk, so it needs little (a few hundred MB is plenty). CPU use is light.
+- For options A and B: Docker Engine with the Compose plugin (`docker compose version` should work).
+- For option C: Node.js **24** or later, and `git`.
+- nginx **1.25.1 or later** for the shipped config as is (older versions need a one-line change, see
+  [§6.4](#64-older-nginx-versions)), and certbot or another way to get a TLS certificate.
+
+Keep the data directory on a **local filesystem**. The server relies on atomic renames within it, and on
+file-change notifications (with a 2-second polling fallback) to notice upload-key changes.
+
+Pick one of the three install options, then continue with [§6](#6-nginx-and-tls).
+
+## 3. Option A: Docker Compose (recommended)
+
+### 3.1 Get the code
+
+```sh
+sudo mkdir -p /opt && cd /opt
+sudo git clone <repository URL> dead-drop
+cd /opt/dead-drop
+```
+
+### 3.2 Review the Compose file
+
+`deploy/docker-compose.example.yml` is ready to use. It:
+
+- builds the image from the repository (`build: ..`) and tags it `dead-drop:latest`;
+- publishes the app on **`127.0.0.1:8080` only**, so it is reachable from nginx on the same host but not
+  from the internet (Docker's published ports bypass host firewalls such as ufw, so binding to loopback
+  matters);
+- keeps all data in the named volume `dead-drop_dead-drop-data`;
+- runs with a read-only root filesystem, no Linux capabilities and `no-new-privileges`;
+- gives the server 20 seconds to stop (it needs at most about 10);
+- caps Docker's log files at 3 × 10 MB.
+
+To change settings, edit the `environment:` section (see [§8](#8-configuration-reference)). If you'd rather
+keep your edits out of the repository, copy the file next to it (for example `deploy/docker-compose.yml`)
+and use that name in the commands below.
+
+### 3.3 Build and start
+
+```sh
+cd /opt/dead-drop
+sudo docker compose -f deploy/docker-compose.example.yml up -d --build
+sudo docker compose -f deploy/docker-compose.example.yml ps
+```
+
+Within about 30 seconds the status should read `healthy` (the image checks `GET /healthz`).
+
+```sh
+curl -s http://127.0.0.1:8080/healthz    # {"ok":true,"version":"0.1.0"}
+sudo docker compose -f deploy/docker-compose.example.yml logs --tail 20
+```
+
+The log is JSON lines. A good start looks like `instance.created` (first start only), `store.rebuilt`,
+`keys.loaded` and `server.started`.
+
+### 3.4 A shortcut for the commands
+
+The commands get long; an alias helps:
+
+```sh
+alias dd-compose='sudo docker compose -f /opt/dead-drop/deploy/docker-compose.example.yml'
+dd-compose exec dead-drop dead-drop keys list
+```
+
+Continue with [§6 nginx and TLS](#6-nginx-and-tls).
+
+## 4. Option B: plain `docker run`
+
+```sh
+cd /opt/dead-drop          # a clone of the repository
+sudo docker build -t dead-drop:latest .
+sudo docker volume create dead-drop-data
+sudo docker run -d --name dead-drop --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --stop-timeout 20 \
+  --log-opt max-size=10m --log-opt max-file=3 \
+  -p 127.0.0.1:8080:8080 \
+  -v dead-drop-data:/data \
+  -e DD_LOG_LEVEL=info \
+  dead-drop:latest
+```
+
+Add one `-e NAME=value` per setting you change. Settings are read at startup, so to change one, remove the
+container (`sudo docker rm -f dead-drop`) and run it again with the new values; the data stays in the
+volume.
+
+Run CLI commands inside the running container:
+
+```sh
+sudo docker exec dead-drop dead-drop keys list
+```
+
+**Using a host directory instead of a volume.** The container runs as UID 1000 (`node`), so the directory
+must be writable by that UID and should be private:
+
+```sh
+sudo install -d -m 700 -o 1000 -g 1000 /srv/dead-drop
+# then: -v /srv/dead-drop:/data
+```
+
+Continue with [§6 nginx and TLS](#6-nginx-and-tls).
+
+## 5. Option C: systemd and Node.js, no Docker
+
+### 5.1 Install Node.js 24
+
+Distribution packages are often older than 24. NodeSource's packages install `/usr/bin/node`, which is
+what the unit file expects:
+
+```sh
+curl -fsSL https://deb.nodesource.com/setup_24.x -o nodesource_setup.sh   # Debian/Ubuntu
+sudo bash nodesource_setup.sh
+sudo apt-get install -y nodejs
+node --version            # v24.x or later
+```
+
+Any other way to get Node 24 works too; if `node` isn't at `/usr/bin/node`, change `ExecStart=` in the unit.
+
+### 5.2 Create the service user and install the code
+
+```sh
+sudo useradd --system --home-dir /var/lib/dead-drop --shell /usr/sbin/nologin dead-drop
+sudo git clone <repository URL> /opt/dead-drop
+cd /opt/dead-drop
+sudo npm ci --ignore-scripts --no-audit --no-fund   # build tools only (esbuild); nothing runs at runtime
+sudo npm run build                                  # writes web/dist/
+```
+
+The server itself needs no `node_modules`: you may delete that folder after the build
+(`sudo rm -rf /opt/dead-drop/node_modules`). The code stays owned by root and read-only to the service;
+only the data directory is writable.
+
+### 5.3 Settings
+
+Create `/etc/dead-drop/env` with the settings you want to change (one `NAME=value` per line, **no quotes**;
+see [§8](#8-configuration-reference)):
+
+```sh
+sudo install -d -m 755 /etc/dead-drop
+sudo install -m 640 -g dead-drop /dev/null /etc/dead-drop/env
+sudoedit /etc/dead-drop/env
+```
+
+For example:
+
+```
+DD_MAX_TOTAL_BYTES=50GiB
+DD_LOG_LEVEL=info
+```
+
+The unit already sets `DD_HOST=127.0.0.1`, `DD_PORT=8080` and `DD_DATA_DIR=/var/lib/dead-drop`; values in
+the file override them.
+
+### 5.4 Install and start the unit
+
+```sh
+sudo cp /opt/dead-drop/deploy/systemd/dead-drop.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dead-drop
+systemctl status dead-drop
+journalctl -u dead-drop -n 20
+curl -s http://127.0.0.1:8080/healthz
+```
+
+systemd creates `/var/lib/dead-drop` (mode 0700, owned by `dead-drop`). The unit is sandboxed: the service
+can write only there, has no capabilities and can open only IP and Unix sockets.
+
+### 5.5 A `dead-drop` command for the CLI
+
+The CLI must run **as the `dead-drop` user** (files it writes must stay readable by the server) and **with
+the same settings** as the server (it validates them and uses the quota defaults). A small wrapper does
+both:
+
+```sh
+sudo tee /usr/local/bin/dead-drop >/dev/null <<'EOF'
+#!/bin/sh
+# Runs a Dead Drop CLI command as the service user, with the service's settings.
+set -eu
+cd /
+export DD_DATA_DIR=/var/lib/dead-drop
+if [ -f /etc/dead-drop/env ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%"${line##*[![:space:]]}"}    # drop trailing spaces, as systemd does
+    case $line in
+      DD_[A-Z]*=*) export "$line" ;;
+    esac
+  done </etc/dead-drop/env
+fi
+exec runuser -u dead-drop -- /usr/bin/node /opt/dead-drop/server/cli.ts "$@"
+EOF
+sudo chmod 755 /usr/local/bin/dead-drop
+sudo dead-drop keys list
+```
+
+Never run the CLI as root without the wrapper. The server can't read a `keys.json` written by root: it
+keeps the keys it loaded last (so a key you just revoked keeps working until a restart) and logs
+`keys.unreadable` every 2 seconds. To repair, `sudo chown dead-drop: /var/lib/dead-drop/keys.json`.
+
+Continue with [§6 nginx and TLS](#6-nginx-and-tls).
+
+## 6. nginx and TLS
+
+`deploy/nginx/dead-drop.conf` is a complete configuration for one site. It:
+
+- redirects HTTP to HTTPS and serves HTTP/2 with TLS 1.2/1.3;
+- adds HSTS (two years). The app sets its own CSP and other security headers;
+- **turns access logging off** and keeps the error log at `crit`, because an access log would record every
+  visitor's IP address and what they fetched;
+- allows request bodies up to 5 MB (an upload is sent as encrypted chunks of 4 MiB + 16 bytes);
+- streams API requests and responses without buffering, with 300-second timeouts (a 4 MiB chunk on a slow
+  mobile link can take minutes);
+- passes the client address in `X-Real-IP`;
+- rate-limits the API (20 requests/s per address, bursts of 60) and, more strictly, opening drops
+  (30 per minute per address, bursts of 10). Requests over the limit get the app's own JSON error, so the
+  page shows its usual "too many attempts" message.
+
+### 6.1 Install nginx and certbot
+
+```sh
+sudo apt-get install -y nginx certbot     # Debian/Ubuntu
+nginx -v                                  # 1.25.1 or later, or see §6.4
+```
+
+### 6.2 Get a certificate
+
+The shipped config expects the certificate in `/etc/letsencrypt/live/drop.example.com/`. nginx can't load
+the config before the certificate exists, so issue the first certificate through a temporary HTTP-only site:
+
+```sh
+sudo install -d /var/www/letsencrypt
+sudo tee /etc/nginx/conf.d/acme-bootstrap.conf >/dev/null <<'EOF'
+server {
+    listen 80;
+    listen [::]:80;
+    server_name drop.example.com;
+    access_log off;
+    location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+}
+EOF
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot certonly --webroot -w /var/www/letsencrypt -d drop.example.com \
+  --deploy-hook "systemctl reload nginx"
+sudo rm /etc/nginx/conf.d/acme-bootstrap.conf
+```
+
+Any other certificate source works: point `ssl_certificate` and `ssl_certificate_key` at your files.
+
+### 6.3 Install the site
+
+```sh
+sudo cp /opt/dead-drop/deploy/nginx/dead-drop.conf /etc/nginx/conf.d/dead-drop.conf
+sudo sed -i 's/drop\.example\.com/YOUR.DOMAIN/g' /etc/nginx/conf.d/dead-drop.conf
+```
+
+**Let certificate renewals through.** The shipped port-80 block redirects every request to HTTPS,
+including Let's Encrypt's renewal checks. With the webroot method above, replace that block with:
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name YOUR.DOMAIN;
+    access_log off;
+    location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+    location / { return 301 https://$host$request_uri; }
+}
+```
+
+Then check and load it, and test a renewal:
+
+```sh
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot renew --dry-run
+```
+
+If the server has a default site (`/etc/nginx/sites-enabled/default` on Debian/Ubuntu), remove it unless
+you need it: `sudo rm /etc/nginx/sites-enabled/default && sudo systemctl reload nginx`.
+
+The file goes in `conf.d/` because its first lines (`map`, `limit_req_zone`, `upstream`) must sit in
+nginx's `http` block, which includes `conf.d/*.conf`. If you put it elsewhere, make sure it's included
+there, not inside a `server` block.
+
+### 6.4 Older nginx versions
+
+nginx before 1.25.1 doesn't know `http2 on;`. Replace
+
+```nginx
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+```
+
+with
+
+```nginx
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+```
+
+### 6.5 The client address
+
+The app takes the client's address from `X-Real-IP` only when the connection comes from a trusted proxy
+(`DD_TRUSTED_PROXIES`). The default trusts loopback and `172.16.0.0/12`, which covers nginx on the same
+host in all three options: directly with systemd, and through Docker's bridge gateway with Docker (Docker
+networks use `172.17.0.0/16` to `172.31.0.0/16` unless you changed Docker's address pools; on a host
+with many Docker networks, newer ones get `192.168.x.x` ranges, which aren't trusted by default).
+
+If the proxy runs on another machine, or Docker uses other address ranges, set `DD_TRUSTED_PROXIES` to the
+proxy's address. If you get this wrong in the safe direction (not trusted), every visitor shares the
+proxy's address and therefore one set of rate limits. If you trust too much, anyone who can reach the app
+directly could pick their own address and dodge the limits. The app's port must stay unreachable from
+outside.
+
+### 6.6 Other proxies
+
+Any TLS proxy works if it:
+
+- sets `X-Real-IP` to the client's address, **replacing** any value the client sent;
+- accepts request bodies of at least 5 MB;
+- allows at least 300 seconds per request in both directions;
+- ideally streams request bodies instead of buffering them;
+- doesn't log client addresses, if you care about your users' anonymity.
+
+### 6.7 Firewall
+
+Only ports 80 and 443 need to be open. With the configurations above, port 8080 listens on loopback only.
+
+## 7. First run: check it works
+
+1. **Health**: `curl -s https://YOUR.DOMAIN/healthz` → `{"ok":true,…}`.
+2. **Headers**: `curl -sI https://YOUR.DOMAIN/ | grep -iE 'strict-transport|content-security'` shows
+   both an HSTS header and the app's CSP.
+3. **Create an upload key** (see [§9](#9-upload-keys)), for example `dead-drop keys add me`.
+4. **Upload**: open `https://YOUR.DOMAIN/`, press _Generate_, then _Open drop_. Paste the upload key into
+   the upload area and upload a small file.
+5. **Download**: in a private window (or another browser), open the site, type the same code and
+   download the file.
+6. **Logs**: you should see `session.opened`, `upload.started` and `upload.completed`, and nothing at level
+   `error`.
+
+For a heavier test from the server itself, run the smoke test against the app directly (not through
+nginx, which replaces the per-client addresses the test uses). It needs a checkout of the repository and
+Node 24 on the machine where you run it:
+
+```sh
+KEY=$(dead-drop keys add smoke --live 10MB)      # the CLI as in §9 (Compose: exec -T)
+SMOKE_UPLOAD_KEY=$KEY node /opt/dead-drop/scripts/smoke-uploads.ts http://127.0.0.1:8080 \
+  --uploads 20 --size 1MB --expect-published 10
+dead-drop keys revoke smoke
+```
+
+It opens one drop from 20 simulated clients, races 20 uploads against the key's 10 MB quota, checks that
+exactly 10 were stored, and deletes them. Exit code 0 means it passed.
+
+## 8. Configuration reference
+
+All settings are environment variables starting with `DD_`. They're read once at startup: restart (or
+recreate the container) after changing them. Upload keys are the exception: they're managed with the CLI
+and the running server picks up changes within about 2 seconds.
+
+The server **refuses to start** if a `DD_*` variable is unknown (usually a typo), a value can't be parsed
+or is out of range, or values contradict each other. It prints `Configuration error: …` naming the
+setting.
+
+### 8.1 Value formats
+
+- **Sizes**: a number with an optional unit. `KB`, `MB`, `GB`, `TB` are decimal (1 MB = 1,000,000
+  bytes); `KiB`, `MiB`, `GiB`, `TiB` are binary (1 MiB = 1,048,576 bytes). A bare number means bytes.
+  Units are case-insensitive. Decimals work if the result is a whole number of bytes (`1.5GiB`).
+- **Durations**: a number with a unit, which is required: `ms`, `s`, `m`, `h` or `d` (for example
+  `90s`, `5m`, `1d`). A bare `7` is refused, so it can't be misread.
+- **Expiry values** (`DD_TTL_CHOICES`, `DD_DEFAULT_TTL`, `DD_MAX_TTL`): durations of whole seconds, at
+  least `1m`.
+- **Address lists** (`DD_TRUSTED_PROXIES`): comma-separated IPv4 or IPv6 addresses or CIDR ranges. An
+  empty value trusts nothing.
+
+### 8.2 Network, paths and logging
+
+| Setting              | Default                                | Meaning                                                                                                                      |
+| -------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `DD_HOST`            | `127.0.0.1` (Docker image: `0.0.0.0`)  | Address to listen on. In Docker, `0.0.0.0` is inside the container; publish the port on the host's loopback only.            |
+| `DD_PORT`            | `8080`                                 | Port to listen on (0–65535).                                                                                                 |
+| `DD_DATA_DIR`        | `data` (Docker image: `/data`)         | Data directory. A relative path is taken from the app's directory (where `package.json` is), not from the current directory. |
+| `DD_WEB_DIR`         | `web/dist`                             | The built web page, also relative to the app's directory. Rarely changed.                                                    |
+| `DD_LOG_LEVEL`       | `info`                                 | `debug`, `info`, `warn` or `error`. Logs never contain addresses, drop IDs, passwords, keys or file names at any level.      |
+| `DD_TRUSTED_PROXIES` | `127.0.0.1/32, ::1/128, 172.16.0.0/12` | Proxies whose `X-Real-IP` header is believed ([§6.5](#65-the-client-address)).                                               |
+
+### 8.3 Storage limits
+
+| Setting               | Default | Meaning                                                                                                                                         |
+| --------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_MAX_FILE_BYTES`   | `1GiB`  | Largest file, measured before encryption.                                                                                                       |
+| `DD_MAX_DROP_BYTES`   | `2GiB`  | Most bytes one drop (one password) can hold.                                                                                                    |
+| `DD_MAX_DROP_FILES`   | `50`    | Most files one drop can hold (1–10,000).                                                                                                        |
+| `DD_MAX_TOTAL_BYTES`  | `20GiB` | Most bytes stored on the server in total, including uploads in progress.                                                                        |
+| `DD_MIN_FREE_BYTES`   | `5GiB`  | Refuse new uploads when free disk space would drop below the larger of this and…                                                                |
+| `DD_MIN_FREE_PERCENT` | `10`    | …this percentage of the disk (0–99). Checked when an upload starts and again every 64 MiB written; an upload that crosses the floor is stopped. |
+| `DD_KEY_DAILY_BYTES`  | `5GiB`  | Default per-key volume in any rolling 24 hours (uploads in progress count; cancelled ones don't). Overridable per key with `keys add --daily`.  |
+| `DD_KEY_LIVE_BYTES`   | `5GiB`  | Default per-key amount stored at once. Overridable per key with `keys add --live`.                                                              |
+
+These must be consistent, or the server won't start: `DD_MAX_FILE_BYTES` ≤ `DD_MAX_DROP_BYTES` ≤
+`DD_MAX_TOTAL_BYTES`, and `DD_MAX_FILE_BYTES` must not exceed either per-key default. All quotas count file
+sizes before encryption; encryption adds 16 bytes per 4 MiB, which only the free-space floor accounts for.
+
+### 8.4 Expiry and deletion
+
+| Setting           | Default       | Meaning                                                                                                                                                                        |
+| ----------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DD_TTL_CHOICES`  | `1h,1d,3d,7d` | The expiry choices offered in the upload area. No duplicates; none above `DD_MAX_TTL`.                                                                                         |
+| `DD_DEFAULT_TTL`  | `1d`          | The preselected choice; must be one of `DD_TTL_CHOICES`.                                                                                                                       |
+| `DD_MAX_TTL`      | `7d`          | Longest expiry the server accepts from any client.                                                                                                                             |
+| `DD_BURN_GRACE`   | `5m`          | After a "delete after the first download" file is downloaded, how long it stays fetchable for downloads already in progress (new downloads are refused at once; `0s` allowed). |
+| `DD_PARTIAL_IDLE` | `1h`          | An upload with no activity for this long is cancelled and its space released (at least `1m`).                                                                                  |
+
+### 8.5 Abuse protection
+
+| Setting                    | Default | Meaning                                                                                                                                                                          |
+| -------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_SESSIONS_PER_IP_HOUR`  | `30`    | Drops one address may open per hour (1–1,000,000): the password-guessing surface. Proof-of-work challenges and upload-key checks get 4× this. IPv6 addresses are grouped by /64. |
+| `DD_UPLOADS_PER_IP_HOUR`   | `200`   | Files one address may start uploading per hour (1–1,000,000).                                                                                                                    |
+| `DD_ACTIVE_UPLOADS_PER_IP` | `4`     | Uploads one address may have in progress at once (1–1,000; the page uploads one file at a time).                                                                                 |
+| `DD_POW_DIFFICULTY`        | `19`    | Proof-of-work for opening a drop, in bits (0–40). Each step up doubles the work: 19 takes about 0.3 s in Chrome on a desktop and about 1 s in Firefox on a mid-range phone.      |
+| `DD_TICKET_TTL`            | `6h`    | How long an opened drop stays open before the page quietly reopens it (at least `1m`).                                                                                           |
+
+### 8.6 Encryption and the page
+
+| Setting                       | Default  | Meaning                                                                                                                                                                     |
+| ----------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_KDF_ITERATIONS`           | `600000` | PBKDF2 iterations for deriving keys from a password (100,000–10,000,000). **Used only when the data directory is first created**; later changes are ignored with a warning. |
+| `DD_BLOB_FALLBACK_WARN_BYTES` | `256MiB` | Browsers that can't stream downloads (Safari, every iOS browser, Firefox on Android) hold the whole file in memory; above this size the page asks first.                    |
+
+`DD_KDF_ITERATIONS` is fixed per installation because changing it would change every drop's keys and make
+existing drops unreachable. The value in use is stored in `instance.json`.
+
+### 8.7 Example profiles
+
+A small private server (a few people, modest disk):
+
+```
+DD_MAX_FILE_BYTES=500MiB
+DD_MAX_DROP_BYTES=1GiB
+DD_MAX_TOTAL_BYTES=10GiB
+DD_KEY_DAILY_BYTES=2GiB
+DD_KEY_LIVE_BYTES=2GiB
+DD_MIN_FREE_BYTES=2GiB
+```
+
+A larger server with long-lived drops:
+
+```
+DD_MAX_FILE_BYTES=4GiB
+DD_MAX_DROP_BYTES=8GiB
+DD_MAX_TOTAL_BYTES=500GiB
+DD_KEY_DAILY_BYTES=50GiB
+DD_KEY_LIVE_BYTES=50GiB
+DD_TTL_CHOICES=1h,1d,7d,30d
+DD_DEFAULT_TTL=1d
+DD_MAX_TTL=30d
+DD_BLOB_FALLBACK_WARN_BYTES=512MiB
+```
+
+Large files on iPhones and iPads go through memory (see `DD_BLOB_FALLBACK_WARN_BYTES`), so very large
+limits mainly help desktop users.
+
+## 9. Upload keys
+
+Nobody can upload until you add a key; downloading needs only a drop's password. Run the CLI the way your
+install option provides:
+
+| Option        | Command prefix                                                                      |
+| ------------- | ----------------------------------------------------------------------------------- |
+| A: Compose    | `sudo docker compose -f deploy/docker-compose.example.yml exec dead-drop dead-drop` |
+| B: docker run | `sudo docker exec dead-drop dead-drop`                                              |
+| C: systemd    | `sudo dead-drop` (the wrapper from [§5.5](#55-a-dead-drop-command-for-the-cli))     |
+
+```sh
+dead-drop keys add alice                                 # prints the key once
+dead-drop keys add "partner team" --expires 2026-12-31 --live 2GiB --daily 5GiB
+dead-drop keys list                                      # status, expiry, quotas, usage
+dead-drop keys revoke alice                              # stop accepting it
+dead-drop keys revoke alice --purge                      # …and delete everything uploaded with it
+dead-drop keys help
+```
+
+- The key (`ddk_…`) is printed once on stdout and everything else on stderr, so
+  `KEY=$(dead-drop keys add alice)` captures just the key. With Compose, use `exec -T` when capturing
+  output, so no terminal merges the two streams. Only its SHA-256 hash is stored; a lost key
+  can't be recovered, so revoke it and add a new one.
+- `--expires` takes `YYYY-MM-DD` (valid through that day, UTC), an ISO timestamp with a time zone, or a
+  duration such as `30d`.
+- Changes reach the running server within about 2 seconds. A revoked key stops uploads in progress.
+- Labels are unique among active keys (ignoring case); `revoke` accepts a label or the key's ID from
+  `keys list`.
+- `keys list` usage figures can lag the server by up to a minute.
+
+## 10. Data, backups and upgrades
+
+### 10.1 What's in the data directory
+
+| Path             | Written by | Content                                                                                          |
+| ---------------- | ---------- | ------------------------------------------------------------------------------------------------ |
+| `instance.json`  | server     | Key-derivation salt and iterations, and the server secret. Created on first start.               |
+| `keys.json`      | CLI        | Upload keys (hashes), labels, expiry, quotas, revocations.                                       |
+| `key-usage.json` | server     | Per-key usage counters, written every minute and at shutdown.                                    |
+| `drops/<id>/`    | server     | One folder per drop: a `.json` record and a `.bin` ciphertext per file; `.part` while uploading. |
+
+Everything is created with owner-only permissions. Nothing in it is plaintext, but none of it is
+harmless either: `instance.json` holds the server's signing secret, and the file records in `drops/`
+(together with the public key-derivation salt) let anyone who copies them try passwords offline, at the
+speed of their hardware rather than the server's rate limits. Generated codes withstand that; short
+custom passwords may not. Treat the data directory and every backup or snapshot of it as secret.
+
+### 10.2 Backups
+
+`instance.json` is the one file you can't lose: without it every existing drop becomes unreachable, and
+the server refuses to start on a data directory that has drops but no `instance.json`. It never changes,
+so one copy taken after the first start is enough. Back up `keys.json` after you change keys. Drops expire
+within days, so backing them up is optional; if you do, protect those backups as described above.
+
+```sh
+# Option A
+dd-compose cp dead-drop:/data/instance.json ./instance.json.backup
+dd-compose cp dead-drop:/data/keys.json ./keys.json.backup
+# Option B
+sudo docker cp dead-drop:/data/instance.json ./instance.json.backup
+# Option C
+sudo cp -p /var/lib/dead-drop/instance.json /var/lib/dead-drop/keys.json /root/backup/
+```
+
+Copying the directory of a running server is safe: files are replaced atomically, and anything half
+finished is cleaned up at the next start. To restore, stop the server, put the files back (owned by the
+service user, mode 600) and start it; it rebuilds its index from the files.
+
+### 10.3 Upgrading
+
+```sh
+cd /opt/dead-drop && sudo git pull
+# Option A
+dd-compose up -d --build
+# Option B: rebuild, then remove and re-run the container as in §4
+# Option C
+sudo npm ci --ignore-scripts --no-audit --no-fund && sudo npm run build && sudo systemctl restart dead-drop
+```
+
+On restart the server stops accepting connections, gives requests in flight up to 8 seconds, saves its
+counters and exits. Uploads and downloads in progress at that moment usually fail and have to be started
+again (the page retries each request for only a few seconds). Opened drops stay open: the new process
+accepts their sessions.
+
+### 10.4 Uninstalling
+
+Stop and remove the service (`dd-compose down`, `docker rm -f dead-drop`, or
+`systemctl disable --now dead-drop`), remove the nginx site and reload nginx. The data stays until you
+delete the volume (`docker volume rm dead-drop_dead-drop-data` or `dead-drop-data`) or
+`/var/lib/dead-drop`.
+
+## 11. Troubleshooting
+
+**`Configuration error: unknown setting(s): DD_…`.** A `DD_*` variable the server doesn't know, usually a
+typo. Every `DD_*` name in the environment is checked, including ones meant for something else.
+
+**`Configuration error: DD_…: …` or `… exceeds …`.** A value that can't be parsed or contradicts another;
+the message names it. See [§8](#8-configuration-reference).
+
+**`Refusing to start: …/instance.json is missing but …/drops holds data`.** The instance file was lost or
+the data directory was copied without it. Restore `instance.json` from a backup. Creating a new one would
+make every existing drop unreachable, which is why the server stops instead.
+
+**The page says it needs HTTPS.** You opened it over plain HTTP (for example `http://server:8080`).
+Browsers only allow its encryption code on HTTPS pages (and on `http://127.0.0.1`). Use the nginx site.
+
+**Everyone gets "Too many attempts" quickly.** The app sees every visitor at the proxy's address: check
+`DD_TRUSTED_PROXIES` against where the proxy connects from ([§6.5](#65-the-client-address)). For Docker,
+find the network's gateway with
+`sudo docker network inspect dead-drop_default --format '{{(index .IPAM.Config 0).Gateway}}'`.
+
+**Uploads fail with "413" or stop at the first chunk.** The proxy's body limit is below 5 MB
+(`client_max_body_size`).
+
+**Large uploads or downloads fail after a minute on slow connections.** The proxy's timeouts are too short;
+allow 300 s (`proxy_read_timeout`, `proxy_send_timeout`).
+
+**The page says "This upload key isn’t valid" for a new key.** The CLI and the server are looking at different data directories,
+or the CLI ran as another user and the server can't read `keys.json`. Run the CLI as shown in
+[§9](#9-upload-keys), then check the log for `keys.loaded` (or `keys.unreadable` / `keys.invalid`).
+
+**`Permission denied` on `/data` (Docker with a host directory).** The directory must be writable by UID
+1000; see [§4](#4-option-b-plain-docker-run).
+
+**The container is `unhealthy`.** Look at `docker compose logs` (or `docker logs dead-drop`): usually a
+configuration error at startup, which the container then repeats on every restart.
+
+**"The server is running out of space" / "The server is full right now".** Free disk space fell below
+the floor (`DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`), or the stored total reached
+`DD_MAX_TOTAL_BYTES`. Files
+expire on their own; you can also raise the limits or add disk.
+
+**Where are the access logs?** There are none, on purpose: neither the app nor the shipped nginx config
+records visitors' addresses. The app logs events and error codes only.

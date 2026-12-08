@@ -22,6 +22,9 @@ The server is Node 24 running its TypeScript source directly. It has no runtime 
 everything on the filesystem (one data directory) and must run as a single process. Put it behind nginx (or
 another TLS proxy) on the same host: browsers only allow the encryption code on HTTPS or on `127.0.0.1`.
 
+[docs/INSTALL.md](docs/INSTALL.md) walks through each option step by step, including TLS certificates,
+every setting, and troubleshooting. The summary:
+
 ### Docker (recommended)
 
 ```sh
@@ -67,8 +70,8 @@ value, and says why.
 ## Operations
 
 Examples use `dead-drop …`. With Compose that's `docker compose -f deploy/docker-compose.example.yml exec
-dead-drop dead-drop …`; with systemd, `sudo -u dead-drop env DD_DATA_DIR=/var/lib/dead-drop node
-/opt/dead-drop/server/cli.ts …`.
+dead-drop dead-drop …`; with systemd, the wrapper from [docs/INSTALL.md §5.5](docs/INSTALL.md#55-a-dead-drop-command-for-the-cli),
+which runs the CLI as the service user with the settings in `/etc/dead-drop/env`.
 
 ### Upload keys
 
