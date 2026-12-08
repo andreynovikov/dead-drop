@@ -36,7 +36,7 @@ File references are `path:line` at `c139b29`.
 | L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Fixed                                      |
 | L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Fixed                                      |
 | L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Fixed                                      |
-| L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Open                                       |
+| L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Fixed                                      |
 | L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Fixed                                      |
 | L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Open                                       |
 | L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Open                                       |
@@ -486,6 +486,14 @@ is loaded even if its content is unchanged.
   running the CLI as root.)
 
 ### L5. Taking over a stale `keys.json.lock` is racy and can lose a revoke
+
+**Status:** Fixed. A stale lock is no longer removed and re-created: a takeover first takes a second lock
+(`keys.json.lock.takeover`), checks the lock again under it, and renames a freshly written lock over the stale
+one, so the lock path is never empty and two takeovers can't both win (tested with concurrent takeovers, and
+with one that judged the lock stale just before another took it over). A lock younger than 10 s counts as held
+whatever its PID says, which covers PID namespaces (`docker run` next to `docker exec`); one older than 10
+minutes is stale even if its PID was reused. Each lock carries a token of its run, and a run removes only its
+own lock.
 
 **Confirmed** (code; needs a prior crash plus two truly concurrent CLI runs).
 

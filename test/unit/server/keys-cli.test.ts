@@ -207,7 +207,7 @@ describe('dead-drop keys', () => {
       await writeFile(join(dataDir, `${KEYS_FILE}.lock`), `${process.pid}\n`);
       const result = await keys('add', 'bob');
       assert.equal(result.code, 1);
-      assert.match(result.stderr, /held by another running process/);
+      assert.match(result.stderr, /keys\.json\.lock is held by another process/);
       assert.equal((await readKeys(dataDir)).keys.length, 1);
     });
 
