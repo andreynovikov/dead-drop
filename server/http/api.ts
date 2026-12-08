@@ -45,7 +45,9 @@ export function createApiRouter(services: Services): Router {
   const enforce = (limiter: RateLimiter, ip: string, bucket: string): void => {
     const result = limiter.take(rateLimitKey(ip));
     if (!result.ok) {
-      rateLog.add(bucket); // logged once a minute per bucket, with a count
+      // Logged once a minute per bucket, with a count. Refusals by the shared overflow bucket
+      // mean the limiter's table is full, which an operator should see.
+      rateLog.add(result.overflow ? `${bucket}.overflow` : bucket);
       throw new ApiError(
         'RATE_LIMITED',
         'Too many requests; try again later',

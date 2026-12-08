@@ -251,6 +251,7 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 
 - `config.ts` (units like `1GiB`, `7d`; fails fast on bad values), `instance.json` bootstrap plus the orphan-protection check, atomic fs, the store, and index rebuild with crash recovery.
 - PoW issue/verify (HMAC-signed, expiry, single-use set), tickets, per-IP token buckets with trusted-proxy handling, security headers, the error envelope, static file serving.
+  - **As built (review M6):** each limiter tracks at most 100,000 clients. Full buckets (the same as none) are swept when a new client finds the table full, at most once a minute; a bucket that isn't full is never dropped, so cycling through addresses can't reset one's own. While the table is full, new clients share one overflow bucket, whose refusals are logged as `<limit>.overflow`.
 - Endpoints: `config`, `pow`, `session`, `files` (list), `healthz`.
 - **Tests:** unit tests for config parsing, PoW (valid, wrong difficulty, expired, replayed), tickets (tampered, expired), the rate limiter and CIDR trust, and index rebuild from fixture dirs (corrupt JSON, orphan `.bin`, leftover `.part`). Integration tests for the full session flow, 429 with `Retry-After`, ticket expiry via an injected clock, and the absence of IDs or IPs in log output.
 

@@ -2,12 +2,22 @@
  * In-memory token buckets, one per key (client IP or IPv6 /64). Capacity = the hourly limit, refilled
  * continuously, so a client gets at most `perHour` actions in any burst and `perHour` per hour
  * sustained. Nothing is persisted (privacy rule); a restart resets all buckets.
+ *
+ * The table holds at most `maxKeys` buckets. A full bucket is the same as none, so full buckets are
+ * dropped when room is needed, at most once per SWEEP_MS. A bucket that isn't full is never
+ * dropped: otherwise a client could reset its own spent bucket by making enough others. While the
+ * table is full of such buckets, new keys share one overflow bucket (REVIEW.md M6).
  */
 import type { Clock } from '../lib/clock.ts';
 
 export type TakeResult =
   | { readonly ok: true }
-  | { readonly ok: false; readonly retryAfterSeconds: number };
+  | {
+      readonly ok: false;
+      readonly retryAfterSeconds: number;
+      /** Refused from the shared overflow bucket: the table was full. */
+      readonly overflow: boolean;
+    };
 
 interface Bucket {
   tokens: number;
@@ -15,6 +25,8 @@ interface Bucket {
 }
 
 const HOUR_MS = 3_600_000;
+/** Full buckets are swept at most this often, and only when a new key finds the table full. */
+export const SWEEP_MS = 60_000;
 
 export class RateLimiter {
   private readonly capacity: number;
@@ -22,6 +34,8 @@ export class RateLimiter {
   private readonly clock: Clock;
   private readonly maxKeys: number;
   private readonly buckets = new Map<string, Bucket>();
+  private readonly overflow: Bucket;
+  private sweptAt = Number.NEGATIVE_INFINITY;
 
   constructor(perHour: number, clock: Clock, maxKeys = 100_000) {
     if (!(perHour > 0)) throw new RangeError('perHour must be positive');
@@ -29,24 +43,26 @@ export class RateLimiter {
     this.perMs = perHour / HOUR_MS;
     this.clock = clock;
     this.maxKeys = maxKeys;
+    this.overflow = { tokens: perHour, at: clock.now() };
   }
 
   take(key: string): TakeResult {
     const now = this.clock.now();
-    const bucket = this.buckets.get(key);
-    const tokens = bucket ? this.refilled(bucket, now) : this.capacity;
+    const bucket = this.buckets.get(key) ?? this.newBucket(key, now);
+    const tokens = this.refilled(bucket, now);
     if (tokens >= 1) {
-      this.buckets.delete(key); // re-insert so Map order tracks recency
-      this.buckets.set(key, { tokens: tokens - 1, at: now });
-      if (this.buckets.size > this.maxKeys) this.evict(now);
+      bucket.tokens = tokens - 1;
+      bucket.at = now;
       return { ok: true };
     }
     return {
       ok: false,
       retryAfterSeconds: Math.max(1, Math.ceil((1 - tokens) / this.perMs / 1000)),
+      overflow: bucket === this.overflow,
     };
   }
 
+  /** Buckets in the table (the overflow bucket not included). */
   get size(): number {
     return this.buckets.size;
   }
@@ -55,14 +71,20 @@ export class RateLimiter {
     return Math.min(this.capacity, bucket.tokens + Math.max(0, now - bucket.at) * this.perMs);
   }
 
-  /** Drops full buckets first (indistinguishable from absent ones), then the least recently used. */
-  private evict(now: number): void {
+  /** A full bucket for `key`, or the shared overflow bucket if there's no room for one. */
+  private newBucket(key: string, now: number): Bucket {
+    if (this.buckets.size >= this.maxKeys && now - this.sweptAt >= SWEEP_MS) this.sweep(now);
+    if (this.buckets.size >= this.maxKeys) return this.overflow;
+    const bucket = { tokens: this.capacity, at: now };
+    this.buckets.set(key, bucket);
+    return bucket;
+  }
+
+  /** Drops full buckets, which are indistinguishable from absent ones. */
+  private sweep(now: number): void {
+    this.sweptAt = now;
     for (const [key, bucket] of this.buckets) {
       if (this.refilled(bucket, now) >= this.capacity) this.buckets.delete(key);
-    }
-    for (const key of this.buckets.keys()) {
-      if (this.buckets.size <= this.maxKeys) break;
-      this.buckets.delete(key);
     }
   }
 }

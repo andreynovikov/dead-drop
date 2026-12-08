@@ -27,7 +27,7 @@ File references are `path:line` at `c139b29`.
 | M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Fixed                                            |
 | M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Open                                             |
 | M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed                                            |
-| M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Open                                             |
+| M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Partly fixed (2); 1, 3 open                      |
 | M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Fixed                                            |
 | M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Open                                             |
 | M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Open                                             |
@@ -252,6 +252,13 @@ the fix was reverted to check that they fail.
 - **Fix:** let `abort()` (and the transfer's signal) wake the waiting writer and make it throw.
 
 ### M6. Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets
+
+**Status:** Partly fixed. Fix 2: a limiter never drops a bucket that isn't full, so an exhausted bucket can't
+be reset by cycling through prefixes. When a new key finds the table (100,000 keys) full, full buckets are
+swept, at most once a minute; if there's still no room, new keys share one overflow bucket of the same
+capacity, and its refusals are logged as `<limit>.overflow`. A new key against a full table now costs 0.32 µs
+instead of 1.24 ms. Open, for a decision: fix 1 (layered /64, /56 and /48 buckets: their capacities) and fix 3
+(a global budget for sessions that open an empty drop, and how far to raise the PoW difficulty past it).
 
 **Confirmed** (code); rates are estimates. Design challenge.
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { RateLimiter } from '../../../server/domain/rate-limit.ts';
+import { RateLimiter, SWEEP_MS } from '../../../server/domain/rate-limit.ts';
 import { TestClock } from '../../helpers/clock.ts';
 
 describe('RateLimiter', () => {
@@ -39,7 +39,7 @@ describe('RateLimiter', () => {
     assert.equal(limiter.take('b').ok, true);
   });
 
-  test('memory stays bounded; idle (full) buckets are evicted first', () => {
+  test('memory stays bounded; idle (full) buckets make room for new ones', () => {
     const clock = new TestClock();
     const limiter = new RateLimiter(10, clock, 100);
     for (let i = 0; i < 100; i++) limiter.take(`idle-${i}`);
@@ -47,9 +47,56 @@ describe('RateLimiter', () => {
     for (let i = 0; i < 5; i++) limiter.take('busy');
     for (let i = 0; i < 50; i++) limiter.take(`new-${i}`);
     assert.ok(limiter.size <= 100, `size ${limiter.size}`);
-    // The busy client's spent tokens survived eviction.
+    assert.equal(limiter.size, 51, 'only the full buckets went');
+    // The busy client's spent tokens survived.
     let left = 0;
     while (limiter.take('busy').ok) left++;
     assert.equal(left, 5);
+  });
+
+  test('a spent bucket is never evicted, however many new keys come (M6)', () => {
+    const clock = new TestClock();
+    const limiter = new RateLimiter(2, clock, 10);
+    limiter.take('attacker');
+    limiter.take('attacker');
+    // Cycling through fresh prefixes used to push the attacker's bucket out, refilling it.
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 1000; i++) limiter.take(`prefix-${round}-${i}`);
+      clock.advance(SWEEP_MS);
+    }
+    assert.equal(limiter.size, 10);
+    const refused = limiter.take('attacker');
+    assert.equal(refused.ok, false);
+    assert.equal(!refused.ok && refused.overflow, false, 'its own bucket, not the shared one');
+  });
+
+  test('while the table is full of spent buckets, new keys share one overflow bucket', () => {
+    const clock = new TestClock();
+    const limiter = new RateLimiter(3, clock, 2);
+    limiter.take('a');
+    limiter.take('b');
+    for (const key of ['c', 'd', 'e']) assert.equal(limiter.take(key).ok, true, key);
+    const refused = limiter.take('f');
+    assert.equal(refused.ok, false);
+    assert.equal(!refused.ok && refused.overflow, true);
+    assert.equal(limiter.take('a').ok, true, 'known keys keep their own buckets');
+    assert.equal(limiter.size, 2);
+  });
+
+  test('full buckets are swept at most once per SWEEP_MS, not on every new key', () => {
+    const clock = new TestClock();
+    const limiter = new RateLimiter(3600, clock, 2); // a token per second
+    limiter.take('a');
+    limiter.take('b');
+    clock.advance(1000); // both full again
+    limiter.take('c'); // the table is full: a sweep makes room
+    assert.equal(limiter.size, 1);
+    limiter.take('a');
+    clock.advance(1000); // 'a' and 'c' full again, but a sweep ran a second ago
+    limiter.take('d');
+    assert.equal(limiter.size, 2, "'d' went to the overflow bucket");
+    clock.advance(SWEEP_MS);
+    limiter.take('e');
+    assert.equal(limiter.size, 1, "a sweep is due again: only 'e' is left");
   });
 });

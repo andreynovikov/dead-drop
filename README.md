@@ -135,7 +135,9 @@ The server logs JSON lines on stdout: events, byte counts and error codes, never
 passwords, keys or file names. `DD_LOG_LEVEL` sets the level (`debug`, `info`, `warn`, `error`). Errors are
 the server's own failures: `http.unhandled` names the route and the error code (`EIO`, `ENOSPC` …). A client
 that gives up mid-upload is logged at `debug`. Refusals by the rate limits are logged once a minute per
-limit, with a count (`rate.limited`).
+limit, with a count (`rate.limited`). A limit named `….overflow` (say `session.overflow`) means its table of
+100,000 clients was full of active ones, so new clients shared one budget: a sign of an attack from many
+addresses.
 `GET /healthz` (below `DD_BASE_PATH`, if set) answers `{"ok":true,"version":"…"}`; the Docker image uses
 it as its health check.
 
