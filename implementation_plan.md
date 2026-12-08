@@ -124,7 +124,7 @@ The format is frozen by golden vectors computed independently with node:crypto (
 | `DELETE /api/v1/files`                      | ticket + key   | Delete every published file in the drop → `{deleted}`                                             |
 | `GET /healthz`                              | —              | Liveness                                                                                          |
 
-Every path is below `DD_BASE_PATH` (§6): with `/drop`, the config is at `/drop/api/v1/config` and liveness at `/drop/healthz`. `/drop` itself redirects to `/drop/`; nothing outside the base path is answered.
+Every path is below `DD_BASE_PATH` (§6): with `/drop`, the config is at `/drop/api/v1/config` and liveness at `/drop/healthz`. `/drop` itself redirects to `/drop/`; nothing outside the base path is answered. A request target that isn't canonical, i.e. not exactly what a browser sends (a `\`, dot segments, a leading `//`, a fragment, characters the URL parser would escape), gets 400 `BAD_REQUEST` before any routing: nginx could have read it differently (review L1).
 
 Errors use one envelope, `{ "error": { "code": "QUOTA_DROP_BYTES", "message": "…" } }`, with stable codes: `RATE_LIMITED` (+`Retry-After`), `POW_INVALID`, `TICKET_INVALID`, `UPLOADS_DISABLED`, `KEY_REQUIRED`, `KEY_INVALID`, `KEY_EXPIRED`, `QUOTA_FILE_SIZE`, `QUOTA_DROP_BYTES`, `QUOTA_DROP_FILES`, `QUOTA_KEY_DAILY`, `QUOTA_KEY_LIVE`, `QUOTA_GLOBAL`, `DISK_LOW`, `BAD_CHUNK`, `UPLOAD_INCOMPLETE`, `BAD_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `GONE`, `TTL_INVALID`, `PAYLOAD_TOO_LARGE`, `INTERNAL`. `shared/contract.ts` (`ERROR_STATUS`) maps each code to its HTTP status. All timestamps are epoch milliseconds.
 

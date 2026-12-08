@@ -85,11 +85,32 @@ describe('HTTP basics', () => {
     assert.equal(res.body, '');
   });
 
-  for (const path of ['/../outside.js', '/%2e%2e/outside.js', '/.secret.js', '/nope.js', '/a/']) {
+  for (const path of ['/.secret.js', '/nope.js', '/a/', '/a//app.js']) {
     test(`does not serve ${path}`, async () => {
       const res = await rawRequest(server.url, 'GET', path);
       assert.equal(res.status, 404);
       assert.doesNotMatch(res.body, /outside web dir|nope/);
+    });
+  }
+
+  // Paths no browser sends get 400 before any routing: nginx may have read them differently.
+  for (const path of [
+    '/../outside.js',
+    '/%2e%2e/outside.js',
+    '/x/../app.js',
+    '/api\\v1/config',
+    '/api\\v1/session',
+    '//localhost/app.js',
+    '//[',
+    '/app.js#x',
+  ]) {
+    test(`refuses the non-canonical path ${path} with 400`, async () => {
+      const res = await rawRequest(server.url, 'GET', path);
+      assert.equal(res.status, 400);
+      assert.deepEqual(JSON.parse(res.body), {
+        error: { code: 'BAD_REQUEST', message: 'Malformed request path' },
+      });
+      assert.match(String(res.headers['content-security-policy']), /default-src 'self'/);
     });
   }
 
@@ -109,6 +130,28 @@ describe('HTTP basics', () => {
       ((await res.json()) as { error: { code: string } }).error.code,
       'METHOD_NOT_ALLOWED',
     );
+  });
+});
+
+describe('non-canonical paths', () => {
+  let server: TestServer;
+
+  // One session per hour, so 4 proof-of-work challenges.
+  before(async () => {
+    server = await startTestServer({ env: { DD_SESSIONS_PER_IP_HOUR: '1' } });
+  });
+
+  after(() => server.close());
+
+  test('never reach the API, so they spend nothing from its rate limits', async () => {
+    // Before, `/api\v1/pow` was served as `/api/v1/pow` (nginx had applied no API limits to it).
+    for (let i = 0; i < 10; i++) {
+      assert.equal((await rawRequest(server.url, 'POST', '/api\\v1/pow')).status, 400);
+    }
+    for (let i = 0; i < 4; i++) {
+      assert.equal((await rawRequest(server.url, 'POST', '/api/v1/pow')).status, 200);
+    }
+    assert.equal((await rawRequest(server.url, 'POST', '/api/v1/pow')).status, 429);
   });
 });
 

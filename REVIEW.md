@@ -32,7 +32,7 @@ File references are `path:line` at `c139b29`.
 | M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Open               |
 | M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Open               |
 | M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Open               |
-| L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Open               |
+| L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Fixed              |
 | L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Open               |
 | L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Open               |
 | L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Open               |
@@ -306,6 +306,13 @@ arithmetic).
 ## Low
 
 ### L1. A backslash in the path skips nginx's rate limits
+
+**Status:** fixed. `server/http/request-target.ts` accepts a request target only in canonical origin form,
+exactly as the URL parser reads it; anything else (a `\`, dot segments, `%2e%2e`, a leading `//`, a fragment,
+characters the parser would escape, `*`, the absolute form) gets 400 `BAD_REQUEST` before routing, so it can't
+reach the API or its rate limits. This also answers `//[` with 400 instead of a 500 (M7, fix 3). nginx is
+unchanged: it passes such paths on, and the app refuses them. Tests: unit tests of the rule, integration tests
+for 400s and for rate limits left untouched, checked by mutation.
 
 **Confirmed** (Node probe, and an `nginx:alpine` container with the same `location` layout).
 

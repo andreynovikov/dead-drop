@@ -6,6 +6,7 @@ import { buildBlockList, clientIp } from '../lib/ip.ts';
 import { createApiRouter } from './api.ts';
 import { matchBasePath } from './base-path.ts';
 import { applySecurityHeaders } from './headers.ts';
+import { canonicalPath } from './request-target.ts';
 import { sendApiError, sendError, sendJson } from './respond.ts';
 import { serveStatic } from './static.ts';
 
@@ -20,7 +21,8 @@ export function createRequestHandler(services: Services): RequestHandler {
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     applySecurityHeaders(res);
     // Only the path matters; never trust or log the Host header.
-    const requestPath = new URL(req.url ?? '/', 'http://localhost').pathname;
+    const requestPath = canonicalPath(req.url ?? '');
+    if (requestPath === null) return sendError(res, 'BAD_REQUEST', 'Malformed request path');
     const method = req.method ?? 'GET';
 
     // Everything the app serves lives below DD_BASE_PATH; from here on, paths are relative to it.

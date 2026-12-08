@@ -91,16 +91,26 @@ describe('serving under DD_BASE_PATH', () => {
     '/tools/dropbox/app.js',
     '/tools/drop.js',
     '/tools/drop%2Fapp.js',
-    `${BASE}/../app.js`,
-    `${BASE}/%2e%2e/app.js`,
-    `${BASE}/../../api/v1/config`,
     `${BASE}/..%2f..%2foutside.js`,
-    `${BASE}/../../outside.js`,
     `${BASE}//app.js`,
   ]) {
     test(`does not serve ${path}`, async () => {
       const res = await rawRequest(server.url, 'GET', path);
       assert.equal(res.status, 404);
+      assert.doesNotMatch(res.body, /Dead Drop|console\.log|outside web dir|"ok"|kdf/);
+    });
+  }
+
+  // Climbing out of the base never gets that far: such paths are refused as non-canonical.
+  for (const path of [
+    `${BASE}/../app.js`,
+    `${BASE}/%2e%2e/app.js`,
+    `${BASE}/../../api/v1/config`,
+    `${BASE}/../../outside.js`,
+  ]) {
+    test(`refuses ${path} with 400`, async () => {
+      const res = await rawRequest(server.url, 'GET', path);
+      assert.equal(res.status, 400);
       assert.doesNotMatch(res.body, /Dead Drop|console\.log|outside web dir|"ok"|kdf/);
     });
   }
