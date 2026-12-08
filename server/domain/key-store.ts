@@ -35,6 +35,8 @@ export interface KeyStoreOptions {
   readonly onPurge?: (keyIds: readonly string[]) => Promise<void>;
   /** Injectable for tests (e.g. a watcher that fails). */
   readonly watch?: typeof fsWatch;
+  /** How long a burst of watch events must be quiet before a reload; KEYS_SETTLE_MS by default. */
+  readonly settleMs?: number;
 }
 
 const MISSING = Symbol('missing');
@@ -153,7 +155,7 @@ export class KeyStore {
     this.settle = setTimeout(() => {
       this.settle = undefined;
       void this.reload();
-    }, KEYS_SETTLE_MS);
+    }, this.options.settleMs ?? KEYS_SETTLE_MS);
     this.settle.unref();
   }
 

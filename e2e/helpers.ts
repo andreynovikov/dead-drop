@@ -6,7 +6,7 @@ import { ApiClient } from '../web/src/core/api.ts';
 import { checkPassword, generateCode } from '../web/src/core/password.ts';
 import { DropSession } from '../web/src/core/session.ts';
 import { uploadFile } from '../web/src/core/upload.ts';
-import { MAIN_PORT, uploadKey } from './env.ts';
+import { MAIN_URL, uploadKey } from './env.ts';
 import { expect, type PageWatch } from './fixtures.ts';
 
 export interface UploadPayload {
@@ -148,7 +148,7 @@ export async function uploadFromNode(
   const password = generateCode();
   const check = checkPassword(password);
   if (!check.ok) throw new Error('generated code rejected');
-  const api = new ApiClient({ baseUrl: `http://127.0.0.1:${MAIN_PORT}` });
+  const api = new ApiClient({ baseUrl: MAIN_URL });
   const session = await DropSession.open(api, await api.config(), check.password);
   for (const file of files) {
     // Not a File: Node would make its name well-formed.

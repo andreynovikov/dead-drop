@@ -235,18 +235,25 @@ describe('KeyStore', () => {
   });
 
   test('a hand edit saved in several steps is read once, when complete', async () => {
+    // A wide settle window, so a stalled event loop (parallel test files) can't outlast it.
+    const settleMs = 1000;
+    const settled = new KeyStore(path, { clock, logger: log.logger, settleMs });
     const alice = addKey(EMPTY_KEYS_FILE, { label: 'alice' }, clock.now());
     await write(alice.file);
-    await store.reload();
-    store.start(60_000);
-    const text = serializeKeysFile(addKey(alice.file, { label: 'bob' }, clock.now()).file);
-    const handle = await open(path, 'w'); // in place, like many editors
-    await handle.write(text.slice(0, 40));
-    await sleep(KEYS_SETTLE_MS / 5); // a pause, but well inside the settle window
-    await handle.write(text.slice(40));
-    await handle.close();
-    await waitFor(() => events().filter((e) => e === 'keys.loaded').length === 2, 1000);
-    assert.ok(!events().includes('keys.invalid'), 'the half-written file was never parsed');
+    await settled.reload();
+    settled.start(60_000);
+    try {
+      const text = serializeKeysFile(addKey(alice.file, { label: 'bob' }, clock.now()).file);
+      const handle = await open(path, 'w'); // in place, like many editors
+      await handle.write(text.slice(0, 40));
+      await sleep(KEYS_SETTLE_MS / 5); // a pause, but well inside the settle window
+      await handle.write(text.slice(40));
+      await handle.close();
+      await waitFor(() => events().filter((e) => e === 'keys.loaded').length === 2, 5000);
+      assert.ok(!events().includes('keys.invalid'), 'the half-written file was never parsed');
+    } finally {
+      settled.stop();
+    }
   });
 
   test('if watching fails, polling still applies changes', async () => {

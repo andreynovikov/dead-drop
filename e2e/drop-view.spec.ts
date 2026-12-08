@@ -115,6 +115,9 @@ test('the list refreshes by itself every 20 seconds while the page is visible', 
   const password = await openNewDrop(page);
   await openDrop(watcher, password);
   await expect(watcher.getByText('No files yet.', { exact: false })).toBeVisible();
+  // Until paused, the fake clock runs in real time, so a slow upload below would use up the
+  // 20 s. Pause it 1 s from now: the timer started a little (well under 2 s) before that.
+  await watcher.clock.pauseAt((await watcher.evaluate(() => Date.now())) + 1_000);
 
   await enterKey(page, uploadKey());
   await chooseFiles(page, [
@@ -122,9 +125,9 @@ test('the list refreshes by itself every 20 seconds while the page is visible', 
   ]);
   await expect(fileList(page).getByText('fresh.txt')).toBeVisible();
 
-  await watcher.clock.fastForward(19_000);
+  await watcher.clock.fastForward(17_000); // 18 s and a little: not yet
   await expect(fileList(watcher).getByText('fresh.txt')).toBeHidden();
-  await watcher.clock.fastForward(1_000);
+  await watcher.clock.fastForward(2_000); // 20 s and a little
   await expect(fileList(watcher).getByText('fresh.txt')).toBeVisible();
   await expect(watcher.getByText(/^1 file · /)).toBeVisible();
   await pageWatch.closeContext(watcherContext);

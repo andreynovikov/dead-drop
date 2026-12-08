@@ -53,7 +53,7 @@ File references are `path:line` at `c139b29`.
 | I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Open                                                |
 | I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open                                                |
 | D   | —        | Docs                | Documentation drift                                                                        | Fixed                                               |
-| T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    | Open                                                |
+| T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    | Fixed                                               |
 | X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              | Fixed                                               |
 
 ## High
@@ -751,6 +751,23 @@ reads `/etc/dead-drop/env`, and to §8 for settings. `DD_LOG_LEVEL=debug` now sh
 - `DD_LOG_LEVEL=debug` is documented, but nothing logs at debug level (M8).
 
 ## Tests (T)
+
+**Status:** Fixed. Each gap has a test now. A client that stops mid-chunk
+(`test/integration/failure-logs.test.ts`, M7), a release that fails and a lost `complete` reply
+(`upload-client.test.ts`, H1 and M3) and a lone surrogate in a name (`filename.test.ts`,
+`e2e/download.spec.ts`, M1) came with their fixes. `slow-requests.test.ts` now also sends three chunks side by
+side, slower in all than a total limit would allow, and has Node check deadlines every 100 ms, so a total-time
+limit would cut them (checked by mutation; Node applies `requestTimeout` to the body only when it is at least
+`headersTimeout`). The key-store test gets a settle window of 1 s, so an event-loop stall can't outlast it,
+and still fails when reloads aren't debounced. The e2e test of the 20 s refresh, which failed when an upload
+in the other page took long (the watcher's fake clock ran in real time), pauses that clock first. `npm run
+test:e2e:nginx` runs the e2e suite against the image behind nginx with the shipped configs over HTTPS (the
+path configs for the `sub` server), and `e2e/nginx.spec.ts` checks the site config unchanged: HSTS and no
+version, port 80 for renewals (L14), a backslash path refused by the app (L1), the burst of 10 with the page's
+message, and no address in nginx's logs; each was checked by mutation. That last test found two gaps, now
+fixed: the port-80 block and the path snippet logged nginx's own refusals (a missing challenge file, a 413, a
+429) with the visitor's address. Both keep the error log at `crit` now, pinned by
+`test/unit/deploy/nginx.test.ts`. L13 stays open; the suite can test a fix for it.
 
 **Confirmed.**
 

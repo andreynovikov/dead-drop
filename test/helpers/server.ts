@@ -40,6 +40,8 @@ export interface TestServerOptions {
   readonly dataDir?: string;
   /** How long a request may go without a byte moving (IDLE_TIMEOUT_MS by default). */
   readonly idleTimeoutMs?: number;
+  /** How often Node checks request deadlines (30 s by default). */
+  readonly checkIntervalMs?: number;
 }
 
 /** 1 TiB free out of 2: never the limiting factor unless a test says so. */
@@ -83,10 +85,12 @@ async function launch(dataDir: string, options: TestServerOptions): Promise<Test
   });
   let running: RunningServer;
   try {
-    running = await startServer(
-      services,
-      options.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: options.idleTimeoutMs },
-    );
+    running = await startServer(services, {
+      ...(options.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: options.idleTimeoutMs }),
+      ...(options.checkIntervalMs === undefined
+        ? {}
+        : { checkIntervalMs: options.checkIntervalMs }),
+    });
   } catch (err) {
     await services.close();
     throw err;

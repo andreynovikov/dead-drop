@@ -43,6 +43,11 @@ export interface RunningServer {
 export interface ServerOptions {
   /** Overrides IDLE_TIMEOUT_MS (tests). */
   readonly idleTimeoutMs?: number;
+  /**
+   * How often Node checks requests against their header and total-time limits (30 s by default).
+   * Tests shorten it so a total-time limit, if one came back, would cut their slow requests.
+   */
+  readonly checkIntervalMs?: number;
 }
 
 export async function startServer(
@@ -52,7 +57,11 @@ export async function startServer(
   const handle = createRequestHandler(services);
   const handlers = new Set<Promise<void>>();
   let stopping = false;
-  const server = createServer((req, res) => {
+  const serverOptions =
+    options.checkIntervalMs === undefined
+      ? {}
+      : { connectionsCheckingInterval: options.checkIntervalMs };
+  const server = createServer(serverOptions, (req, res) => {
     // A request that arrives on a kept-alive connection while stopping is served, then closed.
     if (stopping) res.setHeader('Connection', 'close');
     const done = handle(req, res);

@@ -2,8 +2,9 @@
  * The shipped nginx configs agree with the app and the install guide: every upstream that keeps
  * connections alive closes idle ones before the app does, so nginx never sends a request on a
  * connection the app has just closed (a 502 that nginx can't retry for an upload); and the
- * site's port-80 block lets certificate renewals through; and the API's cap on requests in
- * progress per address leaves a page room for all its transfers.
+ * site's port-80 block lets certificate renewals through; the API's cap on requests in progress
+ * per address leaves a page room for all its transfers; and no request leaves the visitor's address
+ * in a log.
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -103,5 +104,28 @@ for (const { http, api } of API_VARIANTS) {
     assert.ok(cap >= 2 * CHUNK_REQUESTS_AT_ONCE, `limit_conn ${cap} is too tight`);
     assert.match(location, /^\s*limit_conn_status 429;$/m);
     assert.match(location, /^\s*error_page 429 = @\w+;$/m);
+  });
+}
+
+/** Each `location … { … }` block (the shipped ones have no nested blocks). */
+function locationBlocks(text: string): string[] {
+  return [...text.matchAll(/^location [^{]*\{[^}]*\}/gm)].map((match) => match[0]);
+}
+
+const QUIET = [
+  { path: 'deploy/nginx/dead-drop.conf', blocks: serverBlocks, kind: 'server block' },
+  { path: 'deploy/nginx/dead-drop-path.locations.conf', blocks: locationBlocks, kind: 'location' },
+];
+
+for (const { path, blocks, kind } of QUIET) {
+  test(`${path}: every ${kind} logs no access, and errors only at crit (no visitor's address)`, async () => {
+    const found = blocks(withoutComments(await read(path)));
+    assert.ok(found.length > 0, `no ${kind}`);
+    for (const block of found) {
+      const name = block.slice(0, block.indexOf('{')).trim();
+      assert.match(block, /^\s*access_log off;$/m, `${name}: access_log off`);
+      // nginx logs its own refusals (429s, 413s, missing files) at `error`, naming the client.
+      assert.match(block, /^\s*error_log \S+ crit;$/m, `${name}: error_log … crit`);
+    }
   });
 }

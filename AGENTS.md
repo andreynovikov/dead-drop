@@ -45,6 +45,7 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
 | `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                                |
 | `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310–4312)           |
 | `npm run test:e2e:docker`         | Builds the image `dead-drop:e2e`, then runs the same suite against containers of it        |
+| `npm run test:e2e:nginx`          | The same, with each container behind nginx (the shipped configs, HTTPS), plus nginx.spec   |
 | `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                             |
 | `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout       |
 
@@ -77,8 +78,11 @@ test/
   integration/     Real server on an ephemeral port + temp data dir; from M4 driven by web/src/core in Node
   helpers/         Test utilities (test server, raw HTTP, drop/upload driver, instrumented fetch, boundaries)
 e2e/               Playwright specs, plus server.ts (starts a test server), env.ts (ports, key and log paths),
-                   fixtures.ts (the `test` with `pageWatch`) and helpers.ts (open a drop, enter the key, …)
-scripts/           build-web.ts, dev.ts, smoke-uploads.ts (20 parallel uploads against any server)
+                   fixtures.ts (the `test` with `pageWatch`), helpers.ts (open a drop, enter the key, …),
+                   global-setup.ts (with Docker, waits for the host's network to settle) and
+                   nginx-config.ts (the configs for test:e2e:nginx, made from deploy/nginx/)
+scripts/           build-web.ts, dev.ts, smoke-uploads.ts (20 parallel uploads against any server),
+                   e2e-nginx.ts (makes the test certificate, then runs Playwright for test:e2e:nginx)
 deploy/            nginx/dead-drop.conf (a site of its own), nginx/dead-drop-path.{http,locations}.conf
                    (under a path of an existing site), systemd/dead-drop.service, docker-compose.example.yml
 Dockerfile         Multi-stage: esbuild in the build stage; the runtime image has no node_modules.
@@ -195,6 +199,14 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   `pageWatch` fails any spec that causes one.
 - `npm run test:e2e:docker` runs the whole suite against the Docker image: `e2e/server.ts` then starts each
   server with `docker run` (read-only, no capabilities, the data dir bind-mounted as the current user).
+- `npm run test:e2e:nginx` puts an nginx container (`E2E_NGINX=1`) in front of each of those, sharing its
+  network namespace, so nginx reaches the app on 127.0.0.1:8080 as in `deploy/`. The configs come from
+  `deploy/nginx/` (`e2e/nginx-config.ts`): the site config for `main` and `closed`, the path configs for
+  `sub`, with rate limits loosened (every test shares one address). A fourth server, `edge` (`EDGE_URL`,
+  port 80 on `EDGE_HTTP_PORT`), runs the site config unchanged for `e2e/nginx.spec.ts`, which runs in one
+  project and in order. URLs are HTTPS then (`MAIN_URL`, `SUB_ORIGIN`… in `e2e/env.ts`; never write
+  `http://127.0.0.1` in a spec), with a self-signed certificate that Node trusts via `NODE_EXTRA_CA_CERTS`.
+  nginx's output goes to `test-results/e2e-<name>-nginx.log` (`nginxLogPath()`).
   `E2E_MEASURE=1 npx playwright test e2e/measure.spec.ts --workers=1` times PBKDF2 and the PoW worker in each
   browser (see M8 in the plan).
 
@@ -243,5 +255,15 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   the grace period; keep that in mind before touching it.
 - **Chromium's CPU throttling (CDP) slows neither workers nor WebCrypto**, and the mobile projects emulate a
   screen, not a CPU. Scale desktop timings by single-core benchmark ratios to estimate phones.
+- **Chromium fails requests in flight with `ERR_NETWORK_CHANGED` when the host's addresses change**: a new
+  Docker network does it, and so does each new container, whose veth gets an IPv6 address about 1.6 s after
+  it starts. So the nginx e2e mode creates no networks, and with Docker `e2e/global-setup.ts` (which runs
+  after the servers start, before any browser) waits until no host address is tentative.
+- **Chromium registers no service worker from an origin whose certificate it only ignores**
+  (`ignoreHTTPSErrors`), so the Chromium projects get the test certificate's key in
+  `--ignore-certificate-errors-spki-list`. Firefox registers it anyway.
+- **Node checks `requestTimeout` and `headersTimeout` only every `connectionsCheckingInterval` (30 s)**, and
+  swaps the two when `requestTimeout` is the smaller. To test a total-time limit, pass `checkIntervalMs` to
+  `startTestServer()` and keep `requestTimeout` above `headersTimeout`.
 - Never assert inside an `after` hook ahead of `server.close()`. If the assertion fails, the server stays up and
   `node --test` hangs instead of failing. Close in `after`, and put log checks in a final `test()` of the suite.

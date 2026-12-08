@@ -5,7 +5,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import type { BrowserContext } from '@playwright/test';
-import { SUB_BASE_PATH, SUB_PORT, SUB_URL, serverLogPath, uploadKey } from './env.ts';
+import { SUB_BASE_PATH, SUB_ORIGIN, SUB_URL, serverLogPath, uploadKey } from './env.ts';
 import { expect, test } from './fixtures.ts';
 import { bytes, download, enterKey, openDrop, openNewDrop, sha256, upload } from './helpers.ts';
 
@@ -91,7 +91,7 @@ test('upload and download work under a base path, and every request stays below 
 });
 
 test('nothing is answered outside the base path', async ({ request }) => {
-  const origin = `http://127.0.0.1:${SUB_PORT}`;
+  const origin = SUB_ORIGIN;
   for (const path of ['/', '/app.js', '/healthz', '/api/v1/config', `${SUB_BASE_PATH}x/`]) {
     expect((await request.get(`${origin}${path}`)).status(), path).toBe(404);
   }

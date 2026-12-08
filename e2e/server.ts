@@ -12,10 +12,20 @@
  * With E2E_DOCKER_IMAGE set (`npm run test:e2e:docker`), both the CLI and the server run in that
  * image instead, the way deploy/ runs it: read-only root filesystem, no capabilities, the data
  * dir mounted at /data (as the current user, so specs can read and delete it).
+ *
+ * With E2E_NGINX=1 as well (`npm run test:e2e:nginx`), an nginx container with the shipped config
+ * (e2e/nginx-config.ts) shares the server container's network namespace, as nginx and the app
+ * share a host in deploy/: it reaches the app on 127.0.0.1:8080, and the server's container
+ * publishes nginx's HTTPS port (with the certificate in test-results/e2e-nginx-tls) instead of
+ * the app's. nginx's output goes to test-results/e2e-<name>-nginx.log. (No Docker network of
+ * its own: a new bridge changes the host's addresses, and Chromium fails requests in flight.)
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { createWriteStream, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { acmeWebrootPath, EDGE_HTTP_PORT, TLS_DIR } from './env.ts';
+import { writeNginxConfig } from './nginx-config.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const [name, port, ...flags] = process.argv.slice(2);
@@ -25,6 +35,15 @@ if (!name || !port || !/^[a-z0-9-]+$/.test(name) || !/^\d+$/.test(port)) {
   process.exit(2);
 }
 const image = process.env.E2E_DOCKER_IMAGE;
+const nginx = process.env.E2E_NGINX === '1';
+if (nginx && !image) {
+  console.error('E2E_NGINX needs E2E_DOCKER_IMAGE (npm run test:e2e:nginx sets both)');
+  process.exit(2);
+}
+/** nginx 1.31.10 (nginx:alpine), pinned by digest. */
+const NGINX_IMAGE =
+  process.env.E2E_NGINX_IMAGE ??
+  'nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae';
 
 const results = resolve(root, 'test-results');
 const dataDir = resolve(results, `e2e-data-${name}`);
@@ -88,25 +107,101 @@ if (flags.includes('--with-key')) {
 }
 
 const container = `dead-drop-e2e-${name}`;
-// A container left over from a run that was killed would hold the port.
-if (image) spawnSync('docker', ['rm', '--force', container], { stdio: 'ignore' });
-const [command, args] = deadDrop(
-  ['serve'],
-  [`--name=${container}`, `--publish=127.0.0.1:${port}:8080`],
-);
-const log = createWriteStream(resolve(results, `e2e-${name}.log`));
+const proxy = `${container}-nginx`;
+const edge = name === 'edge';
+const docker = (...args: string[]) => spawnSync('docker', args, { encoding: 'utf8' });
+// Containers left over from a run that was killed would hold the port.
+if (image) docker('rm', '--force', container, proxy);
+/** Where nginx listens for HTTPS: 443 with the site config, `port` with the path configs. */
+const httpsPort = basePath === undefined ? 443 : Number(port);
+const published = nginx
+  ? [
+      `--publish=127.0.0.1:${port}:${httpsPort}`,
+      ...(edge ? [`--publish=127.0.0.1:${EDGE_HTTP_PORT}:80`] : []),
+    ]
+  : [`--publish=127.0.0.1:${port}:8080`];
+const [command, args] = deadDrop(['serve'], [`--name=${container}`, ...published]);
 // `docker run` passes SIGTERM on to the container, so stopping works the same in both modes.
-const server = spawn(command, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
-server.stdout.pipe(log);
-server.stderr.pipe(log);
-server.stderr.pipe(process.stderr);
+const children: ChildProcess[] = [];
+const run = (
+  logName: string,
+  command: string,
+  args: readonly string[],
+  { echo = true } = {},
+): ChildProcess => {
+  const log = createWriteStream(resolve(results, `${logName}.log`));
+  const child = spawn(command, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout?.pipe(log);
+  child.stderr?.pipe(log);
+  if (echo) child.stderr?.pipe(process.stderr);
+  child.once('exit', () => log.end());
+  children.push(child);
+  return child;
+};
+const server = run(`e2e-${name}`, command, args);
 
+let stopping = false;
+/**
+ * Once: Playwright signals the whole process group too, and `docker run` gives up waiting for its
+ * container on a third signal ("got 3 SIGTERM/SIGINTs, forcefully exiting").
+ */
 const stop = (): void => {
-  server.kill('SIGTERM');
+  if (stopping) return;
+  stopping = true;
+  for (const child of children) child.kill('SIGTERM');
 };
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 server.once('exit', (code, signal) => {
-  log.end();
-  process.exitCode = signal ? 0 : (code ?? 1);
+  process.exitCode = signal || stopping ? 0 : (code ?? 1);
+  stop();
 });
+
+if (nginx) await startNginx();
+
+/** Starts nginx in front of the server, once the server's container (and so its network) is up. */
+async function startNginx(): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    if (stopping) return;
+    const state = docker('inspect', '--format={{.State.Running}}', container);
+    if (state.stdout.trim() === 'true') break;
+    if (tries === 300) {
+      console.error(`${container} did not start`);
+      stop();
+      return;
+    }
+    await sleep(100);
+  }
+  const confDir = resolve(results, `e2e-nginx-${name}`, 'conf.d');
+  writeNginxConfig(confDir, { basePath, port: httpsPort, shipped: edge });
+  if (edge) {
+    // A file as certbot's webroot method leaves it, for the port 80 test in e2e/nginx.spec.ts.
+    const challenges = resolve(acmeWebrootPath(), '.well-known', 'acme-challenge');
+    mkdirSync(challenges, { recursive: true });
+    writeFileSync(resolve(challenges, 'e2e-token'), 'e2e-token.thumbprint');
+  }
+  if (stopping) return;
+  const nginxProcess = run(
+    `e2e-${name}-nginx`,
+    'docker',
+    [
+      'run',
+      '--rm',
+      `--name=${proxy}`,
+      `--network=container:${container}`,
+      `--volume=${confDir}:/etc/nginx/conf.d:ro`,
+      `--volume=${TLS_DIR}:/certs:ro`,
+      ...(edge ? [`--volume=${acmeWebrootPath()}:/var/www/letsencrypt:ro`] : []),
+      '--env=NGINX_ENTRYPOINT_QUIET_LOGS=1',
+      NGINX_IMAGE,
+    ],
+    { echo: false },
+  );
+  nginxProcess.once('exit', (code, signal) => {
+    if (!stopping) {
+      console.error(`nginx stopped (${signal ?? code}): see test-results/e2e-${name}-nginx.log`);
+      process.exitCode = 1;
+    }
+    stop();
+  });
+}

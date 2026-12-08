@@ -2,16 +2,32 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+/**
+ * `npm run test:e2e:nginx`: every server runs in the Docker image behind an nginx container with
+ * the shipped config, and the browsers reach it over HTTPS (see e2e/server.ts).
+ */
+export const NGINX = process.env.E2E_NGINX === '1';
+const origin = (port: number): string => `${NGINX ? 'https' : 'http'}://127.0.0.1:${port}`;
+
 export const MAIN_PORT = 4310;
+export const MAIN_URL = origin(MAIN_PORT);
 export const CLOSED_PORT = 4311;
-export const CLOSED_URL = `http://127.0.0.1:${CLOSED_PORT}`;
+export const CLOSED_URL = origin(CLOSED_PORT);
 /** The `sub` server runs under a base path (DD_BASE_PATH), as on a site shared with other apps. */
 export const SUB_PORT = 4312;
 export const SUB_BASE_PATH = '/tools/dead-drop';
+export const SUB_ORIGIN = origin(SUB_PORT);
 /** The app's root URL on `sub`, with its trailing slash (Playwright resolves `./` against it). */
-export const SUB_URL = `http://127.0.0.1:${SUB_PORT}${SUB_BASE_PATH}/`;
+export const SUB_URL = `${SUB_ORIGIN}${SUB_BASE_PATH}/`;
+/**
+ * Only with nginx: the shipped site config as it is, rate limits included (the other servers
+ * loosen them, as every test comes from one address), and its port 80 on EDGE_HTTP_PORT.
+ */
+export const EDGE_PORT = 4313;
+export const EDGE_URL = origin(EDGE_PORT);
+export const EDGE_HTTP_PORT = 4314;
 
-export type ServerName = 'main' | 'closed' | 'sub';
+export type ServerName = 'main' | 'closed' | 'sub' | 'edge';
 
 const results = resolve(import.meta.dirname, '..', 'test-results');
 
@@ -24,6 +40,19 @@ export function serverLogPath(name: ServerName): string {
   return resolve(results, `e2e-${name}.log`);
 }
 
+/** nginx's output, with `npm run test:e2e:nginx`. */
+export function nginxLogPath(name: ServerName): string {
+  return resolve(results, `e2e-${name}-nginx.log`);
+}
+
 export function dataDirPath(name: ServerName): string {
   return resolve(results, `e2e-data-${name}`);
 }
+
+/** The edge server's webroot for Let's Encrypt's checks (deploy/nginx/dead-drop.conf, port 80). */
+export function acmeWebrootPath(): string {
+  return resolve(results, 'e2e-nginx-edge', 'acme');
+}
+
+/** The self-signed certificate nginx serves, which Node trusts through NODE_EXTRA_CA_CERTS. */
+export const TLS_DIR = resolve(results, 'e2e-nginx-tls');

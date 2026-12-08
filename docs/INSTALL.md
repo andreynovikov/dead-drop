@@ -397,8 +397,8 @@ The setup has two nginx files, both written for the path `/drop/`:
   context);
 - `deploy/nginx/dead-drop-path.locations.conf` holds the locations, to include in the site's existing
   `server { listen 443 ssl; … }` block. They do what the full-site config does for the app's paths: no
-  access log, 5 MB bodies, streaming, 300 s timeouts between reads and writes, `X-Real-IP`, rate limits, a
-  cap of 32 API requests in progress per address, and the JSON 429 reply.
+  access log and an error log at `crit`, 5 MB bodies, streaming, 300 s timeouts between reads and writes,
+  `X-Real-IP`, rate limits, a cap of 32 API requests in progress per address, and the JSON 429 reply.
 
 ```sh
 sudo cp /opt/dead-drop/deploy/nginx/dead-drop-path.http.conf /etc/nginx/conf.d/
@@ -431,7 +431,9 @@ Things to know:
 - Headers that the site's `server` block sets with `add_header` (HSTS, say) are added to Dead Drop's
   responses too. That's fine, except for a site-wide `Content-Security-Policy`: browsers enforce it together
   with the app's own, so one stricter than the app's breaks the page.
-- The site's own access log stays as it is; the snippet turns it off only for Dead Drop's paths.
+- The site's own access and error logs stay as they are. For Dead Drop's paths only, the snippet turns the
+  access log off and sends errors at `crit` to `/var/log/nginx/dead-drop.error.log`: nginx logs its own
+  refusals (rate limits, oversized bodies) at `error`, with the visitor's address.
 
 ## 7. First run: check it works
 
