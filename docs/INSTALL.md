@@ -354,7 +354,8 @@ Any TLS proxy works if it:
 
 - sets `X-Real-IP` to the client's address, **replacing** any value the client sent;
 - accepts request bodies of at least 5 MB;
-- allows at least 300 seconds per request in both directions;
+- doesn't limit a request's total time (slow links need it), and tolerates at least 2 minutes without data
+  in either direction;
 - ideally streams request bodies instead of buffering them;
 - closes idle connections to the app within 5 seconds, or doesn't reuse them: the app closes an idle
   connection after 5 seconds, and a request the proxy sends on it just then fails (nginx answers 502, and
@@ -689,8 +690,10 @@ serves.
 the app longer than the app keeps them (5 s). In nginx, set `keepalive_timeout 4s;` in the `upstream`
 block, as the shipped configs do.
 
-**Large uploads or downloads fail after a minute on slow connections.** The proxy's timeouts are too short;
-allow 300 s (`proxy_read_timeout`, `proxy_send_timeout`).
+**Large uploads or downloads fail after a minute on slow connections.** The proxy's timeouts are too short,
+or it limits a request's total time. nginx's `proxy_read_timeout` and `proxy_send_timeout` apply between two
+reads or writes; the shipped configs allow 300 s. The app itself cuts a request only after 2 minutes in which
+no data moved.
 
 **The page says "This upload key isn’t valid" for a new key.** The CLI and the server are looking at different data directories,
 or the CLI ran as another user and the server can't read `keys.json`. Run the CLI as shown in

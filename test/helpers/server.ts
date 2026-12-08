@@ -38,6 +38,8 @@ export interface TestServerOptions {
   readonly sweepIntervalMs?: number;
   /** Start on an existing data dir (a restart) instead of a fresh one. */
   readonly dataDir?: string;
+  /** How long a request may go without a byte moving (IDLE_TIMEOUT_MS by default). */
+  readonly idleTimeoutMs?: number;
 }
 
 /** 1 TiB free out of 2: never the limiting factor unless a test says so. */
@@ -81,7 +83,10 @@ async function launch(dataDir: string, options: TestServerOptions): Promise<Test
   });
   let running: RunningServer;
   try {
-    running = await startServer(services);
+    running = await startServer(
+      services,
+      options.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: options.idleTimeoutMs },
+    );
   } catch (err) {
     await services.close();
     throw err;

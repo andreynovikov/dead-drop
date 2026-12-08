@@ -16,6 +16,13 @@ export const SHUTDOWN_GRACE_MS = 8_000;
  * close idle connections sooner: the shipped nginx configs use `keepalive_timeout 4s`.
  */
 export const KEEP_ALIVE_TIMEOUT_MS = 5_000;
+/**
+ * A connection with a request in progress is cut after this long without a byte moving either
+ * way: a stalled client, or one that reads a download a few bytes at a time. There's no limit on a
+ * request's total time, so a chunk on a slow but steady link always arrives (review M4: a total
+ * of 5 minutes cut every chunk below ~335 kbit/s, as the page sends three at once).
+ */
+export const IDLE_TIMEOUT_MS = 120_000;
 /** While stopping, keep-alive connections are closed as soon as they go idle. */
 const IDLE_SWEEP_MS = 100;
 
@@ -33,7 +40,15 @@ export interface RunningServer {
   close(graceMs?: number): Promise<void>;
 }
 
-export async function startServer(services: Services): Promise<RunningServer> {
+export interface ServerOptions {
+  /** Overrides IDLE_TIMEOUT_MS (tests). */
+  readonly idleTimeoutMs?: number;
+}
+
+export async function startServer(
+  services: Services,
+  options: ServerOptions = {},
+): Promise<RunningServer> {
   const handle = createRequestHandler(services);
   const handlers = new Set<Promise<void>>();
   let stopping = false;
@@ -44,10 +59,10 @@ export async function startServer(services: Services): Promise<RunningServer> {
     handlers.add(done);
     void done.finally(() => handlers.delete(done));
   });
-  // Slow-loris protection for headers. Bodies are at most one 4 MiB chunk, which takes ~130 s at
-  // 256 kbit/s, so a whole request may take up to 5 minutes.
+  // Slow-loris protection for headers; after them only inactivity counts, never total time.
   server.headersTimeout = 20_000;
-  server.requestTimeout = 300_000;
+  server.requestTimeout = 0;
+  server.timeout = options.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
   server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
 
   const { host, port } = services.config;

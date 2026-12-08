@@ -25,7 +25,7 @@ File references are `path:line` at `c139b29`.
 | M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              | Fixed (fix 4 open)                               |
 | M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Partly fixed (2 in part, 3, 4, recovery); 1 open |
 | M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Fixed                                            |
-| M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Open                                             |
+| M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Fixed                                            |
 | M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed                                            |
 | M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Partly fixed (2); 1, 3 open                      |
 | M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Fixed                                            |
@@ -214,6 +214,14 @@ file, no release); each change was reverted to check that a test fails.
   idempotency key) in `withRetries`.
 
 ### M4. The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s
+
+**Status:** Fixed (your choice: an inactivity limit). `server/http/server.ts` sets `requestTimeout` to 0, so
+no request has a total time limit, and `server.timeout` to `IDLE_TIMEOUT_MS` (2 minutes): a connection is cut
+only after that long without a byte moving either way. Without nginx, a stalled client now gets its connection
+closed (a network error the client retries) instead of a 408. The wrong 256 kbit/s figure is gone from the
+plan, both nginx configs and `docs/INSTALL.md` (§6.6 now asks proxies to limit inactivity rather than total
+time). Tests: `test/integration/slow-requests.test.ts` (with a 300 ms limit: a chunk sent in 15 parts over 1.4
+s arrives; one that stops is cut; the settings are pinned), checked by mutation.
 
 **Confirmed** (code; the cut-off was reproduced with a short `requestTimeout`; the bandwidth is
 arithmetic).
