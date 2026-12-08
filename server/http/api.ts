@@ -28,6 +28,7 @@ import type { LayeredLimiter } from '../domain/rate-limit.ts';
 import { isValidFileSalt, isValidMeta } from '../domain/records.ts';
 import type { Services } from '../domain/services.ts';
 import { rateLimitKey, rateLimitKeys } from '../lib/ip.ts';
+import { errorCode } from '../lib/logger.ts';
 import { readJsonBody, requireJsonType } from './body.ts';
 import { sendJson, sendNoContent } from './respond.ts';
 import { Router } from './router.ts';
@@ -38,6 +39,16 @@ const SMALL_BODY_BYTES = 4096;
 const UPLOAD_INIT_BODY_BYTES = 8192;
 const MIN_TTL_SECONDS = 60;
 const MAX_POW_TOKEN_LENGTH = 512;
+/**
+ * How a download ends when the connection goes first: the client left, or the server cut an idle
+ * or lingering connection. Any other code is a failed read.
+ */
+const CLIENT_GONE: ReadonlySet<string> = new Set([
+  'ERR_STREAM_PREMATURE_CLOSE',
+  'ERR_STREAM_DESTROYED',
+  'ECONNRESET',
+  'EPIPE',
+]);
 
 export function createApiRouter(services: Services): Router {
   const { config, instance, logger, store, keys, uploads, files, pow, tickets, limiters, rateLog } =
@@ -295,9 +306,11 @@ export function createApiRouter(services: Services): Router {
         });
         try {
           await pipeline(stream, res);
-        } catch {
-          // The client went away (or the read failed): the response is cut short and the client
-          // sees a network error, which it retries. Nothing to report.
+        } catch (err) {
+          // Either way the response is cut short, and the client sees a network error it retries.
+          const error = errorCode(err);
+          if (CLIENT_GONE.has(error)) logger.debug('chunk.download_cut', { error });
+          else logger.error('chunk.read_failed', { error }); // EIO …: the disk needs a look (M8)
         }
       });
     })

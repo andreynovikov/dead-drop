@@ -25,6 +25,9 @@ const KEY_CHECKS_PER_SESSION = 4;
 /** Refusals by the rate limits are logged as one line per bucket and interval, with a count. */
 export const RATE_LOG_MS = 60_000;
 
+/** Refusals that need the operator: the disk floor or a global cap is reached. */
+const SERVER_FULL_CODES: ReadonlySet<string> = new Set(['DISK_LOW', 'QUOTA_GLOBAL']);
+
 export interface Services {
   readonly config: Config;
   readonly logger: Logger;
@@ -48,6 +51,11 @@ export interface Services {
   };
   /** Counts refusals by bucket; logged as `rate.limited` once a minute. */
   readonly rateLog: LogTally;
+  /**
+   * Counts every other refused API request by error code; logged as `request.refused` once a
+   * minute, as a warning for the codes that mean the server itself is full (review M8).
+   */
+  readonly refusalLog: LogTally;
   /**
    * Stops background timers, waits for a sweep or key reload in progress, and flushes key usage
    * and the refusal counts. Call after the HTTP server has closed.
@@ -131,7 +139,14 @@ export async function createServices(options: ServiceOptions): Promise<Services>
   );
   flushTimer.unref();
   const rateLog = new LogTally(logger, 'rate.limited', 'bucket');
-  const rateLogTimer = setInterval(() => rateLog.flush(), options.rateLogMs ?? RATE_LOG_MS);
+  const refusalLog = new LogTally(logger, 'request.refused', 'code', (code) =>
+    SERVER_FULL_CODES.has(code) ? 'warn' : 'info',
+  );
+  const flushTallies = (): void => {
+    rateLog.flush();
+    refusalLog.flush();
+  };
+  const rateLogTimer = setInterval(flushTallies, options.rateLogMs ?? RATE_LOG_MS);
   rateLogTimer.unref();
   sweeper.start(options.sweepIntervalMs ?? SWEEP_INTERVAL_MS);
 
@@ -158,12 +173,13 @@ export async function createServices(options: ServiceOptions): Promise<Services>
       uploads: new LayeredLimiter(config.rates.uploadsPerIpHour, clock),
     },
     rateLog,
+    refusalLog,
     close: async () => {
       keys.stop();
       sweeper.stop();
       clearInterval(flushTimer);
       clearInterval(rateLogTimer);
-      rateLog.flush();
+      flushTallies();
       await Promise.all([keys.idle(), sweeper.idle()]);
       await keyUsage.flush();
     },

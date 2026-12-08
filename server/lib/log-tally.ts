@@ -10,13 +10,20 @@ export class LogTally {
   private readonly logger: Logger;
   private readonly event: string;
   private readonly field: string;
+  private readonly levelOf: (label: string) => 'info' | 'warn';
   private readonly counts = new Map<string, number>();
 
-  /** Lines read `{ event, [field]: label, count }`. */
-  constructor(logger: Logger, event: string, field: string) {
+  /** Lines read `{ event, [field]: label, count }`, at the level `levelOf` gives (info by default). */
+  constructor(
+    logger: Logger,
+    event: string,
+    field: string,
+    levelOf: (label: string) => 'info' | 'warn' = () => 'info',
+  ) {
     this.logger = logger;
     this.event = event;
     this.field = field;
+    this.levelOf = levelOf;
   }
 
   add(label: string): void {
@@ -26,7 +33,7 @@ export class LogTally {
   /** Logs each label seen since the last flush, with how often; then starts counting afresh. */
   flush(): void {
     for (const [label, count] of this.counts) {
-      this.logger.info(this.event, { [this.field]: label, count });
+      this.logger[this.levelOf(label)](this.event, { [this.field]: label, count });
     }
     this.counts.clear();
   }

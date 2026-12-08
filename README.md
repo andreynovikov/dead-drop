@@ -133,9 +133,12 @@ file record); an upgrade that changes it says so.
 
 The server logs JSON lines on stdout: events, byte counts and error codes, never addresses, drop IDs,
 passwords, keys or file names. `DD_LOG_LEVEL` sets the level (`debug`, `info`, `warn`, `error`). Errors are
-the server's own failures: `http.unhandled` names the route and the error code (`EIO`, `ENOSPC` …). A client
-that gives up mid-upload is logged at `debug`. Refusals by the rate limits are logged once a minute per
-limit, with a count (`rate.limited`). A limit named `….overflow` (say `session.overflow`) means its table of
+the server's own failures: `http.unhandled` names the route and the error code (`EIO`, `ENOSPC` …), and
+`chunk.read_failed` a failed read of a stored file. A client that gives up mid-upload or mid-download is
+logged at `debug`. Refusals by the rate limits are logged once a minute per limit, with a count
+(`rate.limited`). Every other refused request is counted by error code and logged once a minute as
+`request.refused` (say `KEY_EXPIRED`, `QUOTA_KEY_LIVE`); `DISK_LOW` and `QUOTA_GLOBAL` are warnings, since
+they mean the server refuses all uploads until files expire or you add room. A limit named `….overflow` (say `session.overflow`) means its table of
 100,000 clients was full of active ones, so new clients shared one budget: a sign of an attack from many
 addresses. `proxy.no_header` and `proxy.untrusted` warn, once each, that the
 trusted-proxy setting doesn't match how requests arrive (docs/INSTALL.md §6.5).

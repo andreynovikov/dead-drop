@@ -7,8 +7,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { access, unlink } from 'node:fs/promises';
-import { request as httpRequest } from 'node:http';
-import { after, before, describe, test } from 'node:test';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { Readable } from 'node:stream';
+import { after, before, describe, type TestContext, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ROUTES } from '../../shared/contract.ts';
 import { addKeyWithCli } from '../helpers/cli.ts';
@@ -21,6 +22,7 @@ import {
   fakeChunk,
   openDrop,
   partFiles,
+  publish,
   rejectsWith,
   sendChunks,
 } from '../helpers/drops.ts';
@@ -182,8 +184,91 @@ describe('failures in the log', () => {
     ]);
   });
 
+  describe('a download that ends early', () => {
+    /** Serves chunk 0 of a published file from `stream`, which claims to be 1000 bytes long. */
+    const download = async (t: TestContext, stream: Readable) => {
+      const file = await publish(drop, key, SIZE);
+      secrets.push(file.id);
+      t.mock.method(server.services.files, 'openChunk', async () => ({ stream, length: 1000 }));
+      const ticket = await drop.session.withTicket(async (ticket) => ticket);
+      const req = httpRequest(`${server.url}${ROUTES.fileChunk(file.id, 0)}`, {
+        headers: { authorization: `Bearer ${ticket}` },
+      });
+      req.on('error', () => undefined); // a cut response is the point
+      req.end();
+      const [res] = (await once(req, 'response')) as [IncomingMessage];
+      res.on('error', () => undefined);
+      await once(res, 'data');
+      return req;
+    };
+    const event = (name: string) => () => server.logs.some((line) => line.event === name);
+
+    test('when the client leaves, is a debug line', async (t) => {
+      const endless = new Readable({ read() {} });
+      endless.push(Buffer.alloc(100));
+      const req = await download(t, endless);
+      const from = server.logs.length;
+      req.destroy();
+      await until(event('chunk.download_cut'), 'the debug line');
+      const lines = server.logs.slice(from);
+      assert.deepEqual(lines, [
+        { t: lines[0]?.t, level: 'debug', event: 'chunk.download_cut', error: lines[0]?.error },
+      ]);
+      assert.match(String(lines[0]?.error), /^(ERR_STREAM_PREMATURE_CLOSE|ECONNRESET|EPIPE)$/);
+    });
+
+    test('when the read fails, is an error naming the errno', async (t) => {
+      const failing = new Readable({ read() {} });
+      failing.push(Buffer.alloc(100));
+      const req = await download(t, failing);
+      const from = server.logs.length;
+      failing.destroy(Object.assign(new Error('read failed'), { code: 'EIO' }));
+      await until(event('chunk.read_failed'), 'the error line');
+      req.destroy();
+      const lines = server.logs.slice(from);
+      assert.deepEqual(lines, [
+        { t: lines[0]?.t, level: 'error', event: 'chunk.read_failed', error: 'EIO' },
+      ]);
+    });
+  });
+
   test('logs never contain tickets, IDs, keys or the client address', () => {
     assertLogsFree(server, secrets);
+  });
+});
+
+describe('other refusals', () => {
+  let server: TestServer;
+  let key: string;
+
+  before(async () => {
+    server = await startTestServer({
+      env: { DD_MAX_TOTAL_FILES: '1', DD_MAX_DROP_FILES: '1' },
+      setup: async (dir) => {
+        key = (await addKeyWithCli(dir, 'alice')).key;
+      },
+    });
+  });
+  after(() => server.close());
+
+  test('are counted by code and logged once a flush; a full server is a warning', async () => {
+    const [first, drop] = [await openDrop(server), await openDrop(server)];
+    await begin(first, key, 1);
+    await rejectsWith(begin(drop, key, 1), 'QUOTA_GLOBAL');
+    await rejectsWith(begin(drop, `ddk_${'A'.repeat(43)}`, 1), 'KEY_INVALID');
+    await rejectsWith(begin(drop, key, 1), 'QUOTA_GLOBAL');
+    assert.ok(!server.logText().includes('request.refused'), 'nothing until the flush');
+
+    server.services.refusalLog.flush();
+    const logged = server.logs.filter((line) => line.event === 'request.refused');
+    assert.deepEqual(
+      logged.map(({ level, code, count }) => ({ level, code, count })),
+      [
+        { level: 'warn', code: 'QUOTA_GLOBAL', count: 2 },
+        { level: 'info', code: 'KEY_INVALID', count: 1 },
+      ],
+    );
+    assertLogsFree(server, [key, ...dropSecrets(first), ...dropSecrets(drop)]);
   });
 });
 
@@ -222,5 +307,13 @@ describe('refusals by the rate limits', () => {
     // The next flush starts from zero, and has nothing to say.
     server.services.rateLog.flush();
     assert.equal(server.logs.filter((line) => line.event === 'rate.limited').length, 2);
+    // Not counted twice: request.refused leaves RATE_LIMITED to rate.limited. (The one session
+    // request that got past the limit had no body: BAD_REQUEST.)
+    server.services.refusalLog.flush();
+    const others = server.logs.filter((line) => line.event === 'request.refused');
+    assert.deepEqual(
+      others.map(({ code, count }) => ({ code, count })),
+      [{ code: 'BAD_REQUEST', count: 1 }],
+    );
   });
 });

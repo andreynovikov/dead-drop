@@ -718,8 +718,9 @@ configuration error at startup, which the container then repeats on every restar
 
 **"The server is running out of space" / "The server is full right now".** Free disk space fell below
 the floor (`DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`, of bytes or of inodes: `df -i` shows those), or the
-stored total reached `DD_MAX_TOTAL_BYTES` or `DD_MAX_TOTAL_FILES`. Files
-expire on their own; you can also raise the limits or add disk.
+stored total reached `DD_MAX_TOTAL_BYTES` or `DD_MAX_TOTAL_FILES`. The log shows a `request.refused`
+warning with `DISK_LOW` or `QUOTA_GLOBAL` once a minute while it lasts. Files expire on their own; you can
+also raise the limits or add disk.
 
 **Where are the access logs?** There are none, on purpose: neither the app nor the shipped nginx config
 records visitors' addresses. The app logs events and error codes only.

@@ -83,8 +83,10 @@ export function createRequestHandler(services: Services): RequestHandler {
         if (isCrossSite(req)) throw new ApiError('BAD_REQUEST', 'Cross-site requests are refused');
         await match.handler({ req, res, params: match.params, ip });
       } catch (err) {
-        if (err instanceof ApiError) return sendApiError(res, err);
-        throw err;
+        if (!(err instanceof ApiError)) throw err;
+        // Rate-limit refusals are counted by bucket where they happen (rate.limited).
+        if (err.code !== 'RATE_LIMITED') services.refusalLog.add(err.code);
+        return sendApiError(res, err);
       }
       return;
     }
