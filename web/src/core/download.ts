@@ -131,7 +131,12 @@ export async function downloadFile(
   const readAhead = Math.max(0, options.readAhead ?? DOWNLOAD_READ_AHEAD);
   const fetchChunk = (index: number): Promise<Bytes> =>
     withRetries(
-      () => session.withTicket((ticket) => api.getChunk(ticket, file.id, index, signal), signal),
+      () =>
+        session.chunkSlots.run(
+          () =>
+            session.withTicket((ticket) => api.getChunk(ticket, file.id, index, signal), signal),
+          signal,
+        ),
       options,
       signal,
     );

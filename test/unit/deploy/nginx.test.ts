@@ -2,12 +2,14 @@
  * The shipped nginx configs agree with the app and the install guide: every upstream that keeps
  * connections alive closes idle ones before the app does, so nginx never sends a request on a
  * connection the app has just closed (a 502 that nginx can't retry for an upload); and the
- * site's port-80 block lets certificate renewals through.
+ * site's port-80 block lets certificate renewals through; and the API's cap on requests in
+ * progress per address leaves a page room for all its transfers.
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { KEEP_ALIVE_TIMEOUT_MS } from '../../../server/http/server.ts';
+import { CHUNK_REQUESTS_AT_ONCE } from '../../../shared/contract.ts';
 
 const CONFIGS = ['deploy/nginx/dead-drop.conf', 'deploy/nginx/dead-drop-path.http.conf'];
 const read = (path: string) => readFile(new URL(`../../../${path}`, import.meta.url), 'utf8');
@@ -77,3 +79,29 @@ test("dead-drop.conf: port 80 answers Let's Encrypt from the guide's webroot, an
   const serverLevel = plain.slice(plain.indexOf('{') + 1).replace(/location[^{]*\{[^}]*\}/g, '');
   assert.doesNotMatch(serverLevel, /\breturn\b/);
 });
+
+const API_VARIANTS = [
+  { http: 'deploy/nginx/dead-drop.conf', api: 'deploy/nginx/dead-drop.conf' },
+  {
+    http: 'deploy/nginx/dead-drop-path.http.conf',
+    api: 'deploy/nginx/dead-drop-path.locations.conf',
+  },
+];
+
+for (const { http, api } of API_VARIANTS) {
+  test(`${api}: the API caps requests in progress per address, with the app's 429 reply`, async () => {
+    const zone = /^limit_conn_zone \$binary_remote_addr zone=(\w+):\w+;$/m.exec(
+      withoutComments(await read(http)),
+    )?.[1];
+    assert.ok(zone, `no limit_conn_zone in ${http}`);
+    const location = /location [^{]*\/api\/ \{([^}]*)\}/.exec(
+      withoutComments(await read(api)),
+    )?.[1];
+    assert.ok(location, 'no API location');
+    const cap = Number(new RegExp(`^\\s*limit_conn ${zone} (\\d+);$`, 'm').exec(location)?.[1]);
+    // A page's chunk transfers, plus its other requests, plus a few more people behind one address.
+    assert.ok(cap >= 2 * CHUNK_REQUESTS_AT_ONCE, `limit_conn ${cap} is too tight`);
+    assert.match(location, /^\s*limit_conn_status 429;$/m);
+    assert.match(location, /^\s*error_page 429 = @\w+;$/m);
+  });
+}

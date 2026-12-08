@@ -5,6 +5,7 @@
 import type { IncomingMessage } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import {
+  CHUNK_REQUESTS_PER_TICKET,
   type ClaimResponse,
   type CompleteUploadResponse,
   type CreateUploadResponse,
@@ -70,6 +71,30 @@ export function createApiRouter(services: Services): Router {
   /** Without the header, the answer `keys.authorize` would give after the limit (it throws). */
   const requireKeyHeader = (req: IncomingMessage): void => {
     if (req.headers[UPLOAD_KEY_HEADER] === undefined) keys.authorize(undefined);
+  };
+
+  /** Chunk requests in progress per ticket (in memory only; a ticket is never logged). */
+  const chunkRequests = new Map<string, number>();
+
+  /**
+   * Runs a chunk transfer, at most CHUNK_REQUESTS_PER_TICKET at once per ticket, so someone with
+   * a password can't hold connections and file handles open without bound by reading or writing
+   * slowly (review L3). Call after `requireDrop`, so only valid tickets are counted.
+   */
+  const chunkRequest = async (req: IncomingMessage, run: () => Promise<void>): Promise<void> => {
+    const ticket = req.headers.authorization ?? '';
+    const count = chunkRequests.get(ticket) ?? 0;
+    if (count >= CHUNK_REQUESTS_PER_TICKET) {
+      throw new ApiError('RATE_LIMITED', 'Too many transfers at once', 1);
+    }
+    chunkRequests.set(ticket, count + 1);
+    try {
+      await run();
+    } finally {
+      const left = (chunkRequests.get(ticket) ?? 1) - 1;
+      if (left > 0) chunkRequests.set(ticket, left);
+      else chunkRequests.delete(ticket);
+    }
   };
 
   /** Upload IDs are random; anything else can't be one, so it's simply unknown. */
@@ -216,7 +241,9 @@ export function createApiRouter(services: Services): Router {
       if (!/^\d{1,10}$/.test(lengthText)) {
         throw new ApiError('BAD_CHUNK', 'Chunks need a Content-Length header');
       }
-      await uploads.writeChunk(dropKey, uploadId, index, Number(lengthText), req);
+      await chunkRequest(req, () =>
+        uploads.writeChunk(dropKey, uploadId, index, Number(lengthText), req),
+      );
       sendNoContent(res);
     })
 
@@ -257,18 +284,21 @@ export function createApiRouter(services: Services): Router {
     .add('GET', ROUTES.fileChunk(':fileId', ':index'), async ({ req, res, params }) => {
       const dropKey = requireDrop(req);
       const fileId = fileIdParam(params);
-      const { stream, length } = await files.openChunk(dropKey, fileId, chunkIndexParam(params));
-      res.writeHead(200, {
-        'Content-Type': 'application/octet-stream',
-        'Content-Length': length,
-        'Cache-Control': 'no-store',
+      const index = chunkIndexParam(params);
+      await chunkRequest(req, async () => {
+        const { stream, length } = await files.openChunk(dropKey, fileId, index);
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': length,
+          'Cache-Control': 'no-store',
+        });
+        try {
+          await pipeline(stream, res);
+        } catch {
+          // The client went away (or the read failed): the response is cut short and the client
+          // sees a network error, which it retries. Nothing to report.
+        }
       });
-      try {
-        await pipeline(stream, res);
-      } catch {
-        // The client went away (or the read failed): the response is cut short and the client
-        // sees a network error, which it retries. Nothing to report.
-      }
     })
 
     .add('POST', ROUTES.fileClaim(':fileId'), async ({ req, res, params }) => {

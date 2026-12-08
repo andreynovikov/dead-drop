@@ -356,7 +356,8 @@ Any TLS proxy works if it:
 - accepts request bodies of at least 5 MB;
 - doesn't limit a request's total time (slow links need it), and tolerates at least 2 minutes without data
   in either direction;
-- ideally streams request bodies instead of buffering them;
+- ideally streams request bodies instead of buffering them, and caps requests in progress per client
+  address (the shipped nginx configs allow 32; a page runs up to 8 transfers at once);
 - closes idle connections to the app within 5 seconds, or doesn't reuse them: the app closes an idle
   connection after 5 seconds, and a request the proxy sends on it just then fails (nginx answers 502, and
   can't retry an upload);
@@ -387,7 +388,8 @@ The setup has two nginx files, both written for the path `/drop/`:
   context);
 - `deploy/nginx/dead-drop-path.locations.conf` holds the locations, to include in the site's existing
   `server { listen 443 ssl; … }` block. They do what the full-site config does for the app's paths: no
-  access log, 5 MB bodies, streaming, 300 s timeouts, `X-Real-IP`, rate limits and the JSON 429 reply.
+  access log, 5 MB bodies, streaming, 300 s timeouts between reads and writes, `X-Real-IP`, rate limits, a
+  cap of 32 API requests in progress per address, and the JSON 429 reply.
 
 ```sh
 sudo cp /opt/dead-drop/deploy/nginx/dead-drop-path.http.conf /etc/nginx/conf.d/

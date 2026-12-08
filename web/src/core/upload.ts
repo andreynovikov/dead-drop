@@ -86,8 +86,12 @@ export async function uploadFile(
         const data = await encryptBlobChunk(fileKey, file, index);
         await withRetries(
           () =>
-            session.withTicket(
-              (ticket) => api.putChunk(ticket, uploadId, index, data, signal),
+            session.chunkSlots.run(
+              () =>
+                session.withTicket(
+                  (ticket) => api.putChunk(ticket, uploadId, index, data, signal),
+                  signal,
+                ),
               signal,
             ),
           options,

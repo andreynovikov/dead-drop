@@ -46,6 +46,16 @@ export const META_AAD_PREFIX = 'dd1-meta';
 
 export const MAX_POW_DIFFICULTY = 64;
 
+// ─── Transfers ───────────────────────────────────────────────────────────────
+
+/**
+ * Chunk requests (uploads and downloads together) one session ticket may have in progress at
+ * once; more get RATE_LIMITED. Slow readers or writers can't hold connections without bound.
+ */
+export const CHUNK_REQUESTS_PER_TICKET = 16;
+/** What the page itself runs at most, across all its transfers: well under the server's cap. */
+export const CHUNK_REQUESTS_AT_ONCE = 8;
+
 // ─── Identifiers & headers ───────────────────────────────────────────────────
 
 /** uploadId / fileId: 16 random bytes, base64url without padding. */

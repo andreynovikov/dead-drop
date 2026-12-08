@@ -337,8 +337,8 @@ describe('downloads', () => {
       assert.equal(sink.aborted, reason);
       assert.equal(
         wire.count('GET', /\/chunks\//),
-        2,
-        'chunk 1 was asked for (and aborted); chunk 2 never',
+        1,
+        'chunk 0 only: once cancelled, nothing more is asked for',
       );
     });
 

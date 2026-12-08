@@ -3,13 +3,15 @@
  * key derivation and the proof of work in parallel. When the ticket expires, `withTicket` quietly
  * opens a new session (one new proof of work, no new key derivation) and retries once.
  */
-import type {
-  DropUsage,
-  FileInfo,
-  FilesResponse,
-  PowSolution,
-  PublicConfig,
-  SessionResponse,
+
+import {
+  CHUNK_REQUESTS_AT_ONCE,
+  type DropUsage,
+  type FileInfo,
+  type FilesResponse,
+  type PowSolution,
+  type PublicConfig,
+  type SessionResponse,
 } from '../../../shared/contract.ts';
 import { base64urlDecode } from '../../../shared/encoding.ts';
 import { type ApiClient, ApiClientError } from './api.ts';
@@ -17,6 +19,7 @@ import { type DropKeys, deriveDropKeys } from './crypto.ts';
 import type { CanonicalPassword } from './password.ts';
 import { solvePow } from './pow.ts';
 import { type RetryPolicy, untilAborted, withRetries } from './retry.ts';
+import { Slots } from './slots.ts';
 
 /** Solves a challenge; the UI passes one that runs in a Web Worker. */
 export type PowSolver = (
@@ -62,6 +65,11 @@ export class DropSession {
   private current: SessionResponse;
   private renewal: Renewal | undefined;
   /** Uploads begun from this page that are still running. */
+  /**
+   * Every chunk request of this page's transfers runs in one of these, so uploads and downloads
+   * together stay under the server's cap per ticket (CHUNK_REQUESTS_PER_TICKET).
+   */
+  readonly chunkSlots = new Slots(CHUNK_REQUESTS_AT_ONCE);
   private readonly uploading = new Set<string>();
   /** Uploads that stopped (failed or cancelled) whose release hasn't reached the server yet. */
   private readonly unreleased = new Set<string>();

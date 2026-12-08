@@ -34,7 +34,7 @@ File references are `path:line` at `c139b29`.
 | M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Open                                             |
 | L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Fixed                                            |
 | L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Fixed                                            |
-| L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Open                                             |
+| L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Fixed                                            |
 | L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Open                                             |
 | L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Open                                             |
 | L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Fixed                                            |
@@ -417,6 +417,17 @@ checks the key and starts an upload within budgets of one; each guard was checke
   Require `application/json` on `/pow` too.
 
 ### L3. Slow clients hold connections and file handles indefinitely
+
+**Status:** Fixed. (1) Both nginx variants cap API requests in progress per address (`limit_conn`, 32,
+answered with the app's 429 envelope); `nginx -t` passes on both. (2) The app cuts a connection after 2
+minutes in which no data moved (`server.timeout`, from M4). (3) A ticket may have at most 16 chunk requests in
+progress (`CHUNK_REQUESTS_PER_TICKET` in `shared/contract.ts`; more get `RATE_LIMITED` with `Retry-After: 1`),
+and the page queues its own chunk requests so that all its uploads and downloads together run at most 8
+(`CHUNK_REQUESTS_AT_ONCE`, `web/src/core/slots.ts`): the client doesn't retry `RATE_LIMITED`, so it must never
+meet the cap. Tests: `test/integration/chunk-limits.test.ts` (16 stalled PUTs: a 17th request of that ticket,
+PUT or GET, is refused, another ticket's isn't, and a slot frees once one ends; three uploads and four
+downloads at once peak at exactly 8), `test/unit/web/slots.test.ts`, and `test/unit/deploy/nginx.test.ts`;
+each checked by mutation.
 
 **Confirmed** (configuration); impact **plausible**, not load-tested.
 
