@@ -6,6 +6,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { PowChallenge } from '../../shared/contract.ts';
 import { base64urlEncode } from '../../shared/encoding.ts';
+import { leadingZeroBits } from '../../shared/pow.ts';
 import type { Clock } from '../lib/clock.ts';
 import { ApiError } from './errors.ts';
 import { openToken, signToken } from './secrets.ts';
@@ -39,15 +40,6 @@ export function powDigest(token: string, nonce: number): Buffer {
   const n = Buffer.alloc(8);
   n.writeBigUInt64BE(BigInt(nonce));
   return createHash('sha256').update(seed).update(n).digest();
-}
-
-export function leadingZeroBits(bytes: Uint8Array): number {
-  let count = 0;
-  for (const byte of bytes) {
-    if (byte !== 0) return count + Math.clz32(byte) - 24;
-    count += 8;
-  }
-  return count;
 }
 
 export class PowService {

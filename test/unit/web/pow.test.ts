@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { describe, test } from 'node:test';
 import { bytesToHex } from '../../../shared/encoding.ts';
+import { leadingZeroBits } from '../../../shared/pow.ts';
 import {
   assertDifficulty,
-  leadingZeroBits,
   PowHasher,
   powDigest,
   powSeed,
@@ -21,13 +21,6 @@ function referenceDigest(token: string, nonce: number): string {
 }
 
 describe('proof of work', () => {
-  test('leadingZeroBits', () => {
-    assert.equal(leadingZeroBits(new Uint8Array([0x80])), 0);
-    assert.equal(leadingZeroBits(new Uint8Array([0x01])), 7);
-    assert.equal(leadingZeroBits(new Uint8Array([0x00, 0x00, 0x0f])), 20);
-    assert.equal(leadingZeroBits(new Uint8Array([0, 0])), 16);
-  });
-
   test('digest construction matches an independent node:crypto implementation', () => {
     const token = 'eyJ0ZXN0Ijp0cnVlfQ.signature';
     for (const nonce of [
@@ -89,19 +82,11 @@ describe('proof of work', () => {
     }
   });
 
-  test('solving can be aborted and reports progress', async () => {
+  test('solving can be aborted', async () => {
     const controller = new AbortController();
-    let reported = 0;
-    const solving = solvePow('t', 60, {
-      signal: controller.signal,
-      batchSize: 10_000,
-      onProgress: (n) => {
-        reported = n;
-      },
-    });
+    const solving = solvePow('t', 60, { signal: controller.signal, batchSize: 10_000 });
     setTimeout(() => controller.abort(), 30);
     await assert.rejects(solving, { name: 'AbortError' });
-    assert.ok(reported > 0);
   });
 
   test('throughput (diagnostic only)', (t) => {

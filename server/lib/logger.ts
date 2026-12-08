@@ -33,8 +33,6 @@ export function createLogger(
   };
 }
 
-export const silentLogger: Logger = createLogger(() => {}, 'error');
-
 /** A loggable identifier for an error: its errno code or class name, never its message. */
 export function errorCode(err: unknown): string {
   if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {

@@ -51,8 +51,8 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
 ## Folder structure
 
 ```
-shared/            Contract shared by server and browser: types, routes, error codes, format constants.
-                   Platform-neutral: no node:* imports, no DOM.
+shared/            Contract shared by server and browser: types, routes, error codes, format constants,
+                   the chunk layout and the PoW bit count. Platform-neutral: no node:* imports, no DOM.
 server/
   cli.ts           Entry point: `serve`, `keys …`
   keys-cli.ts      The `keys` commands: the only writer of keys.json (under keys.json.lock)

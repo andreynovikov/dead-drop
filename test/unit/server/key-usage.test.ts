@@ -9,6 +9,7 @@ import { captureLogger } from '../../helpers/fixtures.ts';
 
 const HOUR = 3_600_000;
 const MiB = 1024 ** 2;
+const NONE = { totalBytes: 0, dailyBytes: 0, lastUsedDay: null };
 
 describe('KeyUsage', () => {
   let dir: string;
@@ -23,6 +24,11 @@ describe('KeyUsage', () => {
   afterEach(() => rm(dir, { recursive: true, force: true }));
 
   const load = () => KeyUsage.load(dir, { clock, logger: log.logger });
+  /** A key's figures as `keys list` reads them: flushed, then read back from the file. */
+  const statsOf = async (usage: KeyUsage, keyId: string) => {
+    await usage.flush();
+    return (await readKeyUsageStats(dir, clock.now())).get(keyId) ?? NONE;
+  };
 
   test('counts bytes per key over a rolling 24 h window of hourly buckets', async () => {
     const usage = await load();
@@ -39,18 +45,18 @@ describe('KeyUsage', () => {
     assert.equal(usage.dailyBytes('k1'), 16 * MiB);
     clock.advance(30 * 60_000); // 12:00 next day: the 12:00 bucket rolls off
     assert.equal(usage.dailyBytes('k1'), 1 * MiB);
-    assert.deepEqual(usage.stats('k1'), {
+    assert.deepEqual(await statsOf(usage, 'k1'), {
       totalBytes: 16 * MiB,
       dailyBytes: 1 * MiB,
       lastUsedDay: '2026-12-08',
     });
-    assert.deepEqual(usage.stats('nobody'), { totalBytes: 0, dailyBytes: 0, lastUsedDay: null });
+    assert.deepEqual(await statsOf(usage, 'nobody'), NONE);
   });
 
   test('ignores zero, negative and fractional amounts', async () => {
     const usage = await load();
     for (const bytes of [0, -5, 1.5, Number.NaN]) usage.add('k1', bytes);
-    assert.deepEqual(usage.stats('k1'), { totalBytes: 0, dailyBytes: 0, lastUsedDay: null });
+    assert.equal(usage.dailyBytes('k1'), 0);
     await usage.flush();
     assert.deepEqual(await readdir(dir), [], 'nothing to write');
   });
@@ -77,10 +83,10 @@ describe('KeyUsage', () => {
     });
 
     const reloaded = await load();
-    assert.deepEqual(reloaded.stats('k1'), usage.stats('k1'));
+    assert.equal(reloaded.dailyBytes('k1'), 7);
     assert.deepEqual(
       await readKeyUsageStats(dir, clock.now()),
-      new Map([['k1', usage.stats('k1')]]),
+      new Map([['k1', { totalBytes: 107, dailyBytes: 7, lastUsedDay: '2026-12-08' }]]),
     );
   });
 

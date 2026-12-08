@@ -32,12 +32,7 @@ import {
   utf8Decode,
   utf8Encode,
 } from '../../../shared/encoding.ts';
-import {
-  chunkCount,
-  cipherChunkSize,
-  isFinalChunk,
-  plainChunkRange,
-} from '../../../shared/layout.ts';
+import { cipherChunkSize, isFinalChunk, plainChunkRange } from '../../../shared/layout.ts';
 import type { CanonicalPassword } from './password.ts';
 
 export type CryptoErrorCode = 'BAD_PARAMS' | 'BAD_LENGTH' | 'BAD_META' | 'DECRYPT_FAILED';
@@ -230,17 +225,6 @@ export async function encryptBlobChunk(
   const [start, end] = plainChunkRange(blob.size, index);
   const plaintext = new Uint8Array(await blob.slice(start, end).arrayBuffer());
   return encryptChunk(fileKey, index, isFinalChunk(blob.size, index), plaintext);
-}
-
-/** Encrypts a whole Blob/File in order, one chunk at a time (bounded memory). */
-export async function* encryptBlob(
-  fileKey: WebCryptoKey,
-  blob: Blob,
-): AsyncGenerator<{ readonly index: number; readonly data: Bytes }> {
-  const count = chunkCount(blob.size);
-  for (let index = 0; index < count; index++) {
-    yield { index, data: await encryptBlobChunk(fileKey, blob, index) };
-  }
 }
 
 /**

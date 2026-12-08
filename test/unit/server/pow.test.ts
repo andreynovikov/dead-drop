@@ -2,16 +2,11 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { describe, test } from 'node:test';
 import { ApiError } from '../../../server/domain/errors.ts';
-import {
-  leadingZeroBits,
-  POW_TOKEN_PREFIX,
-  POW_TTL_MS,
-  PowService,
-  powDigest,
-} from '../../../server/domain/pow.ts';
+import { POW_TOKEN_PREFIX, POW_TTL_MS, PowService, powDigest } from '../../../server/domain/pow.ts';
 import { signToken } from '../../../server/domain/secrets.ts';
 import { TICKET_PREFIX } from '../../../server/domain/tickets.ts';
 import { base64urlEncode, utf8Encode } from '../../../shared/encoding.ts';
+import { leadingZeroBits } from '../../../shared/pow.ts';
 import { powDigest as corePowDigest, powSeed, solvePow } from '../../../web/src/core/pow.ts';
 import { TestClock } from '../../helpers/clock.ts';
 
@@ -43,13 +38,6 @@ describe('server PoW digest', () => {
         `nonce ${nonce}`,
       );
     }
-  });
-
-  test('leadingZeroBits', () => {
-    assert.equal(leadingZeroBits(new Uint8Array([0x80])), 0);
-    assert.equal(leadingZeroBits(new Uint8Array([0x01])), 7);
-    assert.equal(leadingZeroBits(new Uint8Array([0, 0x10])), 11);
-    assert.equal(leadingZeroBits(new Uint8Array([0, 0])), 16);
   });
 });
 

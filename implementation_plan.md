@@ -201,7 +201,7 @@ Space is **reserved when an upload starts**: the declared size counts against th
 dead-drop/
 ├─ AGENTS.md · README.md · implementation_plan.md
 ├─ package.json · tsconfig.json (+ web, worker, e2e) · biome.json · playwright.config.ts
-├─ shared/                 contract.ts (types, routes, error codes, format constants), encoding.ts, layout.ts
+├─ shared/                 contract.ts (types, routes, error codes, format constants), encoding.ts, layout.ts, pow.ts
 ├─ server/
 │  ├─ cli.ts               entry: `dead-drop serve | keys add|list|revoke`
 │  ├─ keys-cli.ts          the `keys` commands (only writer of keys.json)

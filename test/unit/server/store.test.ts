@@ -39,7 +39,7 @@ describe('Store', () => {
   test('starts empty and creates drops/', async () => {
     const { store, report } = await open();
     assert.equal(report.files, 0);
-    assert.deepEqual(store.totals(), { files: 0, bytes: 0, cipherBytes: 0 });
+    assert.deepEqual(store.totals(), { files: 0, bytes: 0 });
     assert.deepEqual(await readdir(join(dataDir, DROPS_DIR)), []);
   });
 
@@ -200,11 +200,7 @@ describe('Store', () => {
     assert.deepEqual(store.usage(a), { files: 2, bytes: 500 });
     assert.deepEqual(store.usage(newDropKey()), { files: 0, bytes: 0 });
     assert.deepEqual(store.keyQuotaUsage('k1'), { files: 2, bytes: 305 });
-    assert.deepEqual(store.totals(), {
-      files: 3,
-      bytes: 505,
-      cipherBytes: cipherSize(300) + cipherSize(200) + cipherSize(5),
-    });
+    assert.deepEqual(store.totals(), { files: 3, bytes: 505 });
 
     // Expired files vanish from listings at once, but count against quotas until swept.
     clock.advance(HOUR);
@@ -221,7 +217,7 @@ describe('Store', () => {
     assert.deepEqual(store.keyQuotaUsage('k2'), { files: 0, bytes: 0 });
     store.removeRecord(a, later.id);
     assert.equal(store.getRecord(a, later.id), undefined);
-    assert.deepEqual(store.totals(), { files: 1, bytes: 5, cipherBytes: cipherSize(5) });
+    assert.deepEqual(store.totals(), { files: 1, bytes: 5 });
   });
 
   test('deleteFile removes record and ciphertext, and updates every counter', async () => {
@@ -234,7 +230,7 @@ describe('Store', () => {
     assert.equal((await store.deleteFile(drop, gone.id))?.id, gone.id);
     assert.equal(await store.deleteFile(drop, gone.id), undefined);
     assert.deepEqual(await ls(drop), [`${kept.id}.bin`, `${kept.id}.json`].sort());
-    assert.deepEqual(store.totals(), { files: 1, bytes: 10, cipherBytes: cipherSize(10) });
+    assert.deepEqual(store.totals(), { files: 1, bytes: 10 });
     assert.deepEqual(store.keyQuotaUsage('k1'), { files: 1, bytes: 10 });
   });
 
@@ -254,7 +250,7 @@ describe('Store', () => {
     assert.equal(report.removed.purged, 1);
     assert.equal(report.removed.emptyDrop, 1);
     assert.deepEqual(store.filesOfKey('bad'), []);
-    assert.deepEqual(store.totals(), { files: 1, bytes: 4, cipherBytes: cipherSize(4) });
+    assert.deepEqual(store.totals(), { files: 1, bytes: 4 });
     assert.deepEqual(await readdir(join(dataDir, DROPS_DIR)), [b]);
   });
 
@@ -280,7 +276,7 @@ describe('Store', () => {
       (await store.listFiles(b)).map((f) => f.id),
       [other.id],
     );
-    assert.deepEqual(store.totals(), { files: 1, bytes: 4, cipherBytes: cipherSize(4) });
+    assert.deepEqual(store.totals(), { files: 1, bytes: 4 });
   });
 
   test('scanKeyUsage counts live files per key without touching anything', async () => {

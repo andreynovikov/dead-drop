@@ -5,13 +5,12 @@
  */
 import { join } from 'node:path';
 import { readJsonFile, writeFileAtomic } from '../lib/atomic-fs.ts';
-import type { Clock } from '../lib/clock.ts';
+import { type Clock, HOUR_MS } from '../lib/clock.ts';
 import { errorCode, type Logger } from '../lib/logger.ts';
 import { KEY_ID_PATTERN } from './records.ts';
 
 export const KEY_USAGE_FILE = 'key-usage.json';
 export const USAGE_FLUSH_MS = 60_000;
-const HOUR_MS = 3_600_000;
 /** The daily quota counts the current hour and the 23 before it. */
 const WINDOW_HOURS = 24;
 
@@ -150,15 +149,6 @@ export class KeyUsage {
 
   dailyBytes(keyId: string): number {
     return dailyOf(this.entries.get(keyId), this.clock.now());
-  }
-
-  stats(keyId: string): KeyUsageStats {
-    const entry = this.entries.get(keyId);
-    return {
-      totalBytes: entry?.totalBytes ?? 0,
-      dailyBytes: dailyOf(entry, this.clock.now()),
-      lastUsedDay: entry?.lastUsedDay ?? null,
-    };
   }
 
   /** Writes the file if anything changed since the last flush. Flushes never overlap. */

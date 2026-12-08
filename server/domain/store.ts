@@ -56,8 +56,6 @@ export interface Totals {
   readonly files: number;
   /** Plaintext bytes (user-facing quotas). */
   readonly bytes: number;
-  /** Ciphertext bytes (actual disk usage). */
-  readonly cipherBytes: number;
 }
 
 interface Usage {
@@ -144,7 +142,7 @@ export class Store {
   private readonly drops = new Map<string, Map<string, IndexedFile>>();
   private readonly dropUsage = new Map<string, Usage>();
   private readonly keyUsage = new Map<string, Usage>();
-  private total: Usage & { cipherBytes: number } = { files: 0, bytes: 0, cipherBytes: 0 };
+  private total: Usage = { files: 0, bytes: 0 };
   /** Tail of the queue of claim/delete operations per file (see `exclusive`). */
   private readonly queues = new Map<string, Promise<unknown>>();
 
@@ -379,7 +377,6 @@ export class Store {
     bump(this.keyUsage, record.keyId);
     this.total.files += sign;
     this.total.bytes += sign * record.size;
-    this.total.cipherBytes += sign * cipherSize(record.size);
   }
 
   private async rebuild(): Promise<RebuildReport> {

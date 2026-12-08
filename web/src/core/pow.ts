@@ -6,6 +6,7 @@
  */
 import { MAX_POW_DIFFICULTY } from '../../../shared/contract.ts';
 import { type Bytes, concatBytes, utf8Encode } from '../../../shared/encoding.ts';
+import { leadingZeroBits } from '../../../shared/pow.ts';
 import { compress, SHA256_INITIAL_STATE, sha256 } from './sha256.ts';
 
 const TWO_POW_32 = 0x1_0000_0000;
@@ -37,18 +38,6 @@ function u64be(value: number): Bytes {
 export function powDigest(seed: Uint8Array, nonce: number): Bytes {
   if (!isValidNonce(nonce)) throw new RangeError(`invalid nonce: ${nonce}`);
   return sha256(concatBytes(seed, u64be(nonce)));
-}
-
-export function leadingZeroBits(bytes: Uint8Array): number {
-  let count = 0;
-  for (const byte of bytes) {
-    if (byte === 0) {
-      count += 8;
-      continue;
-    }
-    return count + Math.clz32(byte) - 24;
-  }
-  return count;
 }
 
 export function verifyPow(token: string, nonce: number, difficulty: number): boolean {
@@ -105,9 +94,7 @@ export class PowHasher {
 
 export interface SolveOptions {
   readonly signal?: AbortSignal;
-  /** Called after every batch with the total number of attempts so far. */
-  readonly onProgress?: (attempts: number) => void;
-  /** Attempts between yields to the event loop (cancellation + progress granularity). */
+  /** Attempts between yields to the event loop (how quickly a cancel takes effect). */
   readonly batchSize?: number;
   readonly startNonce?: number;
 }
@@ -119,7 +106,7 @@ export async function solvePow(
   options: SolveOptions = {},
 ): Promise<number> {
   assertDifficulty(difficulty);
-  const { signal, onProgress, batchSize = 50_000, startNonce = 0 } = options;
+  const { signal, batchSize = 50_000, startNonce = 0 } = options;
   if (!isValidNonce(startNonce)) throw new RangeError(`invalid start nonce: ${startNonce}`);
   const hasher = new PowHasher(powSeed(token));
   let nonce = startNonce;
@@ -130,7 +117,6 @@ export async function solvePow(
       if (hasher.meets(nonce, difficulty)) return nonce;
     }
     if (nonce > Number.MAX_SAFE_INTEGER) throw new Error('nonce space exhausted');
-    onProgress?.(nonce - startNonce);
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 }

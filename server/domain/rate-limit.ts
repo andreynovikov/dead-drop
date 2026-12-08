@@ -8,7 +8,7 @@
  * dropped: otherwise a client could reset its own spent bucket by making enough others. While the
  * table is full of such buckets, new keys share one overflow bucket (REVIEW.md M6).
  */
-import type { Clock } from '../lib/clock.ts';
+import { type Clock, HOUR_MS } from '../lib/clock.ts';
 
 export type TakeResult =
   | { readonly ok: true }
@@ -24,7 +24,6 @@ interface Bucket {
   at: number;
 }
 
-const HOUR_MS = 3_600_000;
 /** Full buckets are swept at most this often, and only when a new key finds the table full. */
 export const SWEEP_MS = 60_000;
 

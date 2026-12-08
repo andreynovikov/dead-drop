@@ -31,7 +31,7 @@ import {
   decryptMeta,
   deriveDropKeys,
   deriveFileKey,
-  encryptBlob,
+  encryptBlobChunk,
   encryptChunk,
   encryptMeta,
   type FileMeta,
@@ -43,6 +43,16 @@ import {
   type WebCryptoKey,
 } from '../../../web/src/core/crypto.ts';
 import { type CanonicalPassword, checkPassword } from '../../../web/src/core/password.ts';
+
+/** Every chunk of `blob`, encrypted in order, as an upload sends them. */
+async function* encryptBlob(
+  fileKey: WebCryptoKey,
+  blob: Blob,
+): AsyncGenerator<{ readonly index: number; readonly data: Bytes }> {
+  for (let index = 0; index < chunkCount(blob.size); index++) {
+    yield { index, data: await encryptBlobChunk(fileKey, blob, index) };
+  }
+}
 
 const SALT = hexToBytes('000102030405060708090a0b0c0d0e0f');
 const FILE_SALT = hexToBytes('101112131415161718191a1b1c1d1e1f');

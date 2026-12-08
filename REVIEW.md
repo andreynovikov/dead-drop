@@ -54,7 +54,7 @@ File references are `path:line` at `c139b29`.
 | I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open                                                |
 | D   | —        | Docs                | Documentation drift                                                                        | Fixed                                               |
 | T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    | Open                                                |
-| X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              | Open                                                |
+| X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              | Fixed                                               |
 
 ## High
 
@@ -762,6 +762,13 @@ reads `/etc/dead-drop/env`, and to §8 for settings. `DD_LOG_LEVEL=debug` now sh
   stall of more than 80 ms under parallel `node --test` makes it fail.
 
 ## Maintainability (X)
+
+**Status:** Fixed. `keyLimits` resolves a key's limits everywhere (with H1 fix 4). `leadingZeroBits` now lives
+once in `shared/pow.ts` (one test, in `test/unit/shared/pow.test.ts`), and `HOUR_MS` once in
+`server/lib/clock.ts`. Removed: `silentLogger`, `KeyUsage.stats` (its tests read the flushed file, as `keys
+list` does), `Totals.cipherBytes`, `encryptBlob` (now a helper inside the crypto test) and the PoW
+`onProgress` option. Every log line that carries an error already uses `errorCode()` (since M7), so the error
+logging needed no change.
 
 **Confirmed.**
 
