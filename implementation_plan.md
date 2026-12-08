@@ -257,6 +257,7 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 - `keys.json` schema; `dead-drop keys add <label> [--expires DATE] [--daily SIZE] [--live SIZE]` prints the key once; `keys list` shows stats; `keys revoke <label> [--purge]`.
 - Hot reload (a data-directory watcher, plus a 2 s poll as the safety net, keeping the last good set on parse errors); expiry; `uploadsEnabled`; `POST /keys/check`; `key-usage.json` persistence (rolling 24 h hourly buckets, last-used day).
 - **Tests:** CLI against a temp dir (add/list/revoke, duplicate labels, bad dates and sizes). Integration: with an empty key list uploads are disabled; a new key works within 3 s; a revoked or expired key is rejected; `--purge` removes that key's files and nobody else's; a malformed `keys.json` keeps the old keys.
+- **As built:** key IDs are 8 random base64url characters that never start with "-": the CLI takes an ID as an argument (`keys revoke <id>`), where a leading "-" would read as an option. An existing ID that does needs `--` before it.
 
 ### M4 — Upload pipeline & quotas
 

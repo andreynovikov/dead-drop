@@ -242,8 +242,9 @@ export function addKey(
 
   const key = `${UPLOAD_KEY_PREFIX}${base64urlEncode(random(KEY_SECRET_BYTES))}`;
   let id: string;
+  // An ID is typed on the command line (`keys revoke <id>`), where a leading "-" reads as an option.
   do id = base64urlEncode(random(KEY_ID_BYTES));
-  while (file.keys.some((k) => k.id === id));
+  while (id.startsWith('-') || file.keys.some((k) => k.id === id));
 
   const record: KeyRecord = {
     id,

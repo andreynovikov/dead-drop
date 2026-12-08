@@ -76,6 +76,15 @@ describe('addKey', () => {
     assert.notEqual(y.record.id, x.record.id);
   });
 
+  test('an ID never starts with "-", which the command line would take for an option', () => {
+    // 0xf8 encodes as "-Pj4-Pj4"; the second draw, zeros, as "AAAAAAAA".
+    let idCalls = 0;
+    const random = (n: number) =>
+      n === 6 ? new Uint8Array(6).fill(idCalls++ === 0 ? 0xf8 : 0) : randomBytes(n);
+    assert.equal(addKey(EMPTY_KEYS_FILE, { label: 'a' }, NOW, random).record.id, 'AAAAAAAA');
+    assert.equal(idCalls, 2);
+  });
+
   for (const label of [
     '',
     '   ',
