@@ -41,7 +41,7 @@ File references are `path:line` at `c139b29`.
 | L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Open                                                |
 | L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Open                                                |
 | L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        | Fixed (floor, §2); server secret needs a new format |
-| L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Open                                                |
+| L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Documented (by decision)                            |
 | L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Open                                                |
 | L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Fixed                                               |
 | L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open                                                |
@@ -584,6 +584,11 @@ offline guessing. `MIN_KDF_ITERATIONS` is unchanged.
     `drops/` without `instance.json` is useless.
 
 ### L10. Burn-after-download relies on the downloader's client to claim
+
+**Status:** Documented, by decision. Claiming on the server after the last chunk would burn a file whose
+download fails at its very end, so the claim stays with the client. `implementation_plan.md` (§2's list of
+what isn't protected, and the burn rules) and `docs/INSTALL.md` §8.4 now say that burn depends on the
+downloader's client, and that expiry is the limit to count on.
 
 **Confirmed** (code). Design challenge.
 
