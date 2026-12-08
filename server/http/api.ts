@@ -124,7 +124,7 @@ export function createApiRouter(services: Services): Router {
 
       const dropKey = services.secrets.dropKeyFor(lookupId);
       const { ticket, expiresAt } = tickets.issue(dropKey);
-      const files = store.listFiles(dropKey);
+      const files = await store.listFiles(dropKey);
       logger.info('session.opened', { files: files.length });
       const response: SessionResponse = { ticket, expiresAt, files, usage: store.usage(dropKey) };
       sendJson(res, 200, response);
@@ -222,10 +222,10 @@ export function createApiRouter(services: Services): Router {
       sendNoContent(res);
     })
 
-    .add('GET', ROUTES.files, ({ req, res }) => {
+    .add('GET', ROUTES.files, async ({ req, res }) => {
       const dropKey = requireDrop(req);
       const response: FilesResponse = {
-        files: store.listFiles(dropKey),
+        files: await store.listFiles(dropKey),
         usage: store.usage(dropKey),
       };
       sendJson(res, 200, response);

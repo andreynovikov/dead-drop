@@ -30,6 +30,18 @@ export interface FileRecord {
   readonly keyId: string;
 }
 
+/**
+ * What the in-memory index keeps of a record: all but `meta`, which is up to 4 KiB per file and
+ * only needed to list files, so it is read from the record on disk then (REVIEW.md M2).
+ */
+export type IndexedFile = Omit<FileRecord, 'meta'>;
+
+/** `record` without its meta (a FileRecord carries one even when typed as IndexedFile). */
+export function indexed(record: IndexedFile): IndexedFile {
+  const { v, id, size, fileSalt, burn, createdAt, expiresAt, claimedAt, keyId } = record;
+  return { v, id, size, fileSalt, burn, createdAt, expiresAt, claimedAt, keyId };
+}
+
 function isDecodable(text: unknown, length?: number): boolean {
   if (typeof text !== 'string') return false;
   try {

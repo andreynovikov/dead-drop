@@ -221,7 +221,7 @@ describe('key lifecycle', () => {
     assert.deepEqual(store.filesOfKey(alice.record.id), []);
     const bobFile = files.bob[0];
     assert.deepEqual(
-      store.listFiles(bobFile?.dropKey ?? '').map((f) => f.id),
+      (await store.listFiles(bobFile?.dropKey ?? '')).map((f) => f.id),
       [bobFile?.record.id],
     );
 

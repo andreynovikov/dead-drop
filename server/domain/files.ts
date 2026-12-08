@@ -16,7 +16,7 @@ import { isNotFound } from '../lib/atomic-fs.ts';
 import type { Clock } from '../lib/clock.ts';
 import type { Logger } from '../lib/logger.ts';
 import { ApiError } from './errors.ts';
-import type { FileRecord } from './records.ts';
+import type { IndexedFile } from './records.ts';
 import type { Store } from './store.ts';
 
 export interface FileServiceOptions {
@@ -99,7 +99,7 @@ export class FileService {
   }
 
   /** The record if the file may be downloaded; NOT_FOUND or GONE otherwise. */
-  private available(dropKey: string, fileId: string): FileRecord {
+  private available(dropKey: string, fileId: string): IndexedFile {
     const { store, clock } = this.options;
     // Another drop's file is indistinguishable from a missing one.
     const record = store.getRecord(dropKey, fileId);

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { DROPS_DIR } from '../../../server/domain/instance.ts';
-import type { FileRecord } from '../../../server/domain/records.ts';
+import type { FileRecord, IndexedFile } from '../../../server/domain/records.ts';
 import { Store, scanKeyUsage } from '../../../server/domain/store.ts';
 import { cipherSize } from '../../../shared/layout.ts';
 import { TestClock } from '../../helpers/clock.ts';
@@ -105,7 +105,7 @@ describe('Store', () => {
     assert.equal(report.drops, 1);
     assert.equal(report.files, 4);
 
-    const kept = store.listFiles(drop).map((f) => f.id);
+    const kept = (await store.listFiles(drop)).map((f) => f.id);
     assert.equal(kept.length, 4);
     for (const r of [intact, big, claimedRecently]) assert.ok(kept.includes(r.id));
 
@@ -117,7 +117,10 @@ describe('Store', () => {
       [drop, 'README', 'lost+found'].sort(),
     );
 
-    assert.equal(store.listFiles(drop).find((f) => f.id === claimedRecently.id)?.claimed, true);
+    assert.equal(
+      (await store.listFiles(drop)).find((f) => f.id === claimedRecently.id)?.claimed,
+      true,
+    );
 
     const rebuilt = lines.find((l) => l.event === 'store.rebuilt');
     assert.equal(rebuilt?.files, 4);
@@ -134,6 +137,40 @@ describe('Store', () => {
     assert.deepEqual(Object.values(second.report.removed), Array(10).fill(0));
   });
 
+  test('the index keeps no meta: a listing reads it from the records on disk', async () => {
+    const drop = newDropKey();
+    const now = clock.now();
+    const [first, second, added] = [now - 2, now - 1, now].map((t) => sampleRecord(t));
+    for (const r of [first, second, added]) await writeDropFile(dataDir, drop, r as FileRecord);
+    const { store } = await open();
+    store.removeRecord(drop, added?.id ?? '');
+    store.addRecord(drop, added as FileRecord); // as a published upload is added
+    for (const r of [first, second, added]) {
+      assert.equal('meta' in (store.getRecord(drop, r?.id ?? '') ?? {}), false);
+    }
+    assert.deepEqual(
+      (await store.listFiles(drop)).map((f) => f.meta),
+      [first, second, added].map((r) => r?.meta),
+    );
+    // A record deleted while the listing runs (a delete racing it) is left out, not an error.
+    await rm(store.paths(drop, second?.id ?? '').record);
+    assert.deepEqual(
+      (await store.listFiles(drop)).map((f) => f.id),
+      [first?.id, added?.id],
+    );
+  });
+
+  test('rebuild scans many drops at once and loses none of them', async () => {
+    const drops = Array.from({ length: 40 }, () => newDropKey());
+    for (const [i, drop] of drops.entries()) {
+      await writeDropFile(dataDir, drop, sampleRecord(clock.now(), { size: i }));
+      await writeFile(join(dataDir, DROPS_DIR, drop, `${newFileId()}.part`), 'x');
+    }
+    const { store, report } = await open();
+    assert.deepEqual([report.drops, report.files, report.removed.partial], [40, 40, 40]);
+    assert.equal(store.totals().bytes, (39 * 40) / 2);
+  });
+
   test('listing, usage and totals', async () => {
     const now = clock.now();
     const a = newDropKey();
@@ -147,10 +184,10 @@ describe('Store', () => {
     const { store } = await open();
 
     assert.deepEqual(
-      store.listFiles(a).map((f) => f.id),
+      (await store.listFiles(a)).map((f) => f.id),
       [earlier.id, later.id],
     );
-    assert.deepEqual(store.listFiles(a)[0], {
+    assert.deepEqual((await store.listFiles(a))[0], {
       id: earlier.id,
       size: 200,
       fileSalt: earlier.fileSalt,
@@ -172,7 +209,7 @@ describe('Store', () => {
     // Expired files vanish from listings at once, but count against quotas until swept.
     clock.advance(HOUR);
     assert.deepEqual(
-      store.listFiles(a).map((f) => f.id),
+      (await store.listFiles(a)).map((f) => f.id),
       [later.id],
     );
     assert.deepEqual(store.usage(a), { files: 1, bytes: 300 });
@@ -240,7 +277,7 @@ describe('Store', () => {
     assert.deepEqual(await ls(a), []);
     assert.deepEqual(await ls(b), [`${other.id}.bin`, `${other.id}.json`].sort());
     assert.deepEqual(
-      store.listFiles(b).map((f) => f.id),
+      (await store.listFiles(b)).map((f) => f.id),
       [other.id],
     );
     assert.deepEqual(store.totals(), { files: 1, bytes: 4, cipherBytes: cipherSize(4) });
@@ -277,17 +314,18 @@ describe('Store', () => {
     const claimed = await store.claim(drop, burn.id, now);
     assert.equal(claimed?.claimedAt, now);
     const onDisk = JSON.parse(await readFile(store.paths(drop, burn.id).record, 'utf8'));
-    assert.equal(onDisk.claimedAt, now, 'persisted');
+    assert.deepEqual(onDisk, { ...burn, claimedAt: now }, 'persisted, meta and all');
+    assert.equal('meta' in (claimed ?? {}), false, 'the index still keeps no meta');
     clock.advance(1000);
     assert.equal((await store.claim(drop, burn.id, clock.now()))?.claimedAt, now, 'idempotent');
     assert.equal((await store.claim(drop, keep.id, clock.now()))?.claimedAt, null, 'keep: no-op');
     assert.equal(await store.claim(drop, newFileId(), clock.now()), undefined);
 
-    const record = store.getRecord(drop, burn.id) as FileRecord;
+    const record = store.getRecord(drop, burn.id) as IndexedFile;
     assert.equal(store.isAvailable(record, now + GRACE - 1), true);
     assert.equal(store.isAvailable(record, now + GRACE), false);
     assert.deepEqual(
-      new Map(store.listFiles(drop).map((f) => [f.id, f.claimed])),
+      new Map((await store.listFiles(drop)).map((f) => [f.id, f.claimed])),
       new Map([
         [burn.id, true],
         [keep.id, false],
@@ -295,7 +333,7 @@ describe('Store', () => {
     );
     clock.advance(GRACE);
     assert.deepEqual(
-      store.listFiles(drop).map((f) => f.id),
+      (await store.listFiles(drop)).map((f) => f.id),
       [keep.id],
     );
     assert.equal(store.totals().files, 2, 'still counted until swept');

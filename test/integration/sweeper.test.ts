@@ -118,7 +118,7 @@ describe('the sweeper', () => {
       assert.equal(report.purged, 1);
       assert.equal(report.bytes, 7);
       assert.deepEqual(
-        server.services.store.listFiles(drop.dropKey).map((f) => f.id),
+        (await server.services.store.listFiles(drop.dropKey)).map((f) => f.id),
         [kept.id],
       );
       assertLogsFree(server, [key, kept.id, left.id, ...dropSecrets(drop)]);

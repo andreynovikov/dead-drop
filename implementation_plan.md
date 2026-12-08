@@ -148,7 +148,7 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 
 - Every JSON write goes to a temp file, then fsync, then rename. Each data file has a single writer: `keys.json` is written by the CLI and `key-usage.json` by the server. Purges requested via the CLI are carried out by the server whenever it loads a changed `keys.json`, and at startup. It deletes each file's record before its `.bin`.
 - A record exists only for a **published** file, so it has no state field. Ciphertext size and chunk count follow from `size` (`shared/layout.ts`). Publish order is `.part` → fsync → rename to `.bin` → atomic write of `.json`.
-- At startup the server reads `keys.json` first, then scans `drops/` and rebuilds the index (files and bytes per drop, per key and globally). The scan doubles as crash recovery. It deletes:
+- At startup the server reads `keys.json` first, then scans `drops/` (16 drop folders at a time) and rebuilds the index (files and bytes per drop, per key and globally). The index keeps each record without its `meta` (about 300 B per file instead of up to 4.4 KB); listing a drop reads the meta from its records. The scan doubles as crash recovery. It deletes:
   - `.part` and temp files (upload sessions are memory-only);
   - `.bin` files without a record, and records without a `.bin`;
   - records that fail strict validation (including an `id` that doesn't match the file name);
