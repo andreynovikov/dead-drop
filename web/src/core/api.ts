@@ -66,6 +66,8 @@ interface RequestOptions {
   readonly signal?: AbortSignal | undefined;
   /** Resolve to the raw response body instead of parsed JSON. */
   readonly binary?: boolean;
+  /** Let the request outlive the page (for a release sent as the page goes away). */
+  readonly keepalive?: boolean;
 }
 
 const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
@@ -131,8 +133,12 @@ export class ApiClient {
     return this.request('POST', ROUTES.uploadComplete(uploadId), { ticket, key, signal });
   }
 
-  cancelUpload(ticket: string, uploadId: string, signal?: AbortSignal): Promise<void> {
-    return this.request('DELETE', ROUTES.upload(uploadId), { ticket, signal });
+  cancelUpload(
+    ticket: string,
+    uploadId: string,
+    options: { readonly signal?: AbortSignal; readonly keepalive?: boolean } = {},
+  ): Promise<void> {
+    return this.request('DELETE', ROUTES.upload(uploadId), { ticket, ...options });
   }
 
   /** One ciphertext chunk of a published file. */
@@ -178,6 +184,7 @@ export class ApiClient {
         headers,
         body,
         signal: options.signal,
+        ...(options.keepalive && { keepalive: true }),
       });
       // Reading the body is part of the try: a connection cut mid-body is a network error.
       if (res.ok && options.binary) raw = new Uint8Array(await res.arrayBuffer());

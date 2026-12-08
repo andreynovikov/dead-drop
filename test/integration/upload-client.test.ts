@@ -160,6 +160,71 @@ describe('the upload client', () => {
     await settled(drop);
   });
 
+  test('a release that fails is retried with backoff', async () => {
+    const { drop, wire } = await open();
+    wire.fault = (call) => {
+      if (chunkOf(call) === 0) return errorReply(400, 'BAD_CHUNK');
+      return call.method === 'DELETE' && call.attempt < 3 ? 'network' : undefined;
+    };
+    await assert.rejects(uploadFile(drop.session, file(10), options()));
+    assert.equal(wire.count('DELETE', /^\/uploads\//), 3);
+    assert.ok(wire.calls.filter((c) => c.method === 'DELETE').every((c) => c.keepalive));
+    await settled(drop);
+  });
+
+  test("a release that can't get through is kept, and sent again once back online", async () => {
+    const { drop, wire } = await open();
+    let offline = true;
+    wire.fault = (call) => {
+      if (chunkOf(call) === 0) return errorReply(400, 'BAD_CHUNK');
+      return call.method === 'DELETE' && offline ? 'network' : undefined;
+    };
+    await assert.rejects(uploadFile(drop.session, file(10), options()));
+    assert.equal(wire.count('DELETE', /^\/uploads\//), 4, 'the first try and 3 retries');
+    assert.equal(server.services.uploads.active, 1, 'still reserved');
+    offline = false;
+    await drop.session.retryReleases(options());
+    assert.equal(wire.count('DELETE', /^\/uploads\//), 5);
+    await settled(drop);
+    // Nothing is left to release.
+    await drop.session.retryReleases(options());
+    assert.equal(wire.count('DELETE', /^\/uploads\//), 5);
+  });
+
+  test('a page that goes away releases its running uploads, in requests that outlive it', async () => {
+    const { drop, wire } = await open();
+    const published = await uploadFile(drop.session, file(10), options());
+    const held = gate();
+    let chunkHeld!: () => void;
+    const isHeld = new Promise<void>((resolve) => {
+      chunkHeld = resolve;
+    });
+    wire.hold = (call) => {
+      if (chunkOf(call) === undefined) return undefined;
+      chunkHeld();
+      return held.opened;
+    };
+    const running = uploadFile(drop.session, file(10), options());
+    running.catch(() => undefined); // awaited below
+    await isHeld;
+    assert.equal(server.services.uploads.active, 1);
+
+    drop.session.releaseOnExit();
+    // Sent at once (nothing runs after pagehide), for the running upload only.
+    const releases = wire.calls.filter((c) => c.method === 'DELETE');
+    assert.equal(releases.length, 1);
+    assert.equal(releases[0]?.keepalive, true);
+    assert.ok(!releases[0]?.path.endsWith(published.id));
+    while (server.services.uploads.active > 0) await new Promise((r) => setTimeout(r, 5));
+
+    held.open(); // its chunk now finds no upload
+    await assert.rejects(
+      running,
+      (err) => err instanceof ApiClientError && err.code === 'NOT_FOUND',
+    );
+    await settled(drop);
+  });
+
   test('cancels: stops sending, rejects with the abort reason, releases the upload', async () => {
     const { drop, wire } = await open();
     const controller = new AbortController();

@@ -16,6 +16,7 @@ import { type ApiClient, ApiClientError } from './api.ts';
 import { type DropKeys, deriveDropKeys } from './crypto.ts';
 import type { CanonicalPassword } from './password.ts';
 import { solvePow } from './pow.ts';
+import { type RetryPolicy, withRetries } from './retry.ts';
 
 /** Solves a challenge; the UI passes one that runs in a Web Worker. */
 export type PowSolver = (
@@ -52,6 +53,10 @@ export class DropSession {
   private readonly solve: PowSolver;
   private current: SessionResponse;
   private renewing: Promise<void> | undefined;
+  /** Uploads begun from this page that are still running. */
+  private readonly uploading = new Set<string>();
+  /** Uploads that stopped (failed or cancelled) whose release hasn't reached the server yet. */
+  private readonly unreleased = new Set<string>();
 
   private constructor(api: ApiClient, keys: DropKeys, response: SessionResponse, solve: PowSolver) {
     this.api = api;
@@ -117,6 +122,52 @@ export class DropSession {
       if (!(err instanceof ApiClientError) || err.code !== 'TICKET_INVALID') throw err;
       if (this.ticket === used) await this.renew(signal);
       return call(this.ticket);
+    }
+  }
+
+  /** An upload began: if the page goes away first, `releaseOnExit()` releases it. */
+  uploadBegun(uploadId: string): void {
+    this.uploading.add(uploadId);
+  }
+
+  /** An upload was published: there's nothing left to release. */
+  uploadPublished(uploadId: string): void {
+    this.uploading.delete(uploadId);
+  }
+
+  /**
+   * Releases an upload that stopped, since its reservation counts against every quota until the
+   * server forgets it. Retried with backoff; a release that still doesn't get through (the
+   * network is down) is tried again by `retryReleases()` and `releaseOnExit()`. Never throws.
+   */
+  async release(uploadId: string, policy: RetryPolicy = {}): Promise<void> {
+    this.uploading.delete(uploadId);
+    this.unreleased.add(uploadId);
+    try {
+      await withRetries(
+        () =>
+          this.withTicket((ticket) => this.api.cancelUpload(ticket, uploadId, { keepalive: true })),
+        policy,
+      );
+    } catch (err) {
+      // Only a failure that a later attempt could fix keeps it; NOT_FOUND means it's gone already.
+      if (err instanceof ApiClientError && err.retryable) return;
+    }
+    this.unreleased.delete(uploadId);
+  }
+
+  /** Tries the releases that didn't get through again (when the browser is back online). */
+  async retryReleases(policy: RetryPolicy = {}): Promise<void> {
+    await Promise.all([...this.unreleased].map((uploadId) => this.release(uploadId, policy)));
+  }
+
+  /**
+   * The page is going away: releases every upload begun here and not published, in requests that
+   * outlive the page (`keepalive`). Synchronous, because nothing runs once the page is gone.
+   */
+  releaseOnExit(): void {
+    for (const uploadId of [...this.uploading, ...this.unreleased]) {
+      this.api.cancelUpload(this.ticket, uploadId, { keepalive: true }).catch(() => undefined);
     }
   }
 

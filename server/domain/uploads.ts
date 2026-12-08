@@ -22,7 +22,7 @@ import type { Logger } from '../lib/logger.ts';
 import { ApiError } from './errors.ts';
 import type { KeyStore } from './key-store.ts';
 import type { KeyUsage } from './key-usage.ts';
-import { keyStatus } from './keys.ts';
+import { type KeyLimits, type KeyRecord, keyLimits, keyStatus } from './keys.ts';
 import { type FileRecord, toFileInfo } from './records.ts';
 import type { Store } from './store.ts';
 
@@ -354,8 +354,26 @@ export class UploadService {
     return upload;
   }
 
+  /**
+   * What a key may still upload: its limits less what it uploaded in the last 24 hours, what it
+   * has stored, and what its uploads in progress have reserved. Negative if an operator lowered
+   * a limit below what's used.
+   */
+  keyRoom(key: KeyRecord): KeyLimits {
+    const { config, store, keyUsage } = this.options;
+    const limits = keyLimits(key, config.limits);
+    const reserved = sum(
+      [...this.uploads.values()].filter((u) => u.request.keyId === key.id),
+      (u) => u.request.size,
+    );
+    return {
+      dailyBytes: limits.dailyBytes - keyUsage.dailyBytes(key.id) - reserved,
+      liveBytes: limits.liveBytes - store.keyQuotaUsage(key.id).bytes - reserved,
+    };
+  }
+
   private checkQuotas(request: StartUpload, disk: DiskSpace): void {
-    const { config, store, keys, keyUsage } = this.options;
+    const { config, store, keys } = this.options;
     const { limits } = config;
     const { size, dropKey, keyId, client } = request;
     const fail = (code: ErrorCode, message: string): never => {
@@ -371,7 +389,6 @@ export class UploadService {
 
     const inFlight = [...this.uploads.values()];
     const ofDrop = inFlight.filter((u) => u.request.dropKey === dropKey);
-    const ofKey = inFlight.filter((u) => u.request.keyId === keyId);
     const bytesOf = (u: Upload) => u.request.size;
 
     const drop = store.dropQuotaUsage(dropKey);
@@ -381,12 +398,11 @@ export class UploadService {
     if (drop.bytes + sum(ofDrop, bytesOf) + size > limits.maxDropBytes) {
       fail('QUOTA_DROP_BYTES', 'Not enough space left in this drop');
     }
-    const dailyLimit = key.quota.dailyBytes ?? limits.keyDailyBytes;
-    if (keyUsage.dailyBytes(keyId) + sum(ofKey, bytesOf) + size > dailyLimit) {
+    const room = this.keyRoom(key);
+    if (size > room.dailyBytes) {
       fail('QUOTA_KEY_DAILY', "This upload key's daily volume is used up");
     }
-    const liveLimit = key.quota.liveBytes ?? limits.keyLiveBytes;
-    if (store.keyQuotaUsage(keyId).bytes + sum(ofKey, bytesOf) + size > liveLimit) {
+    if (size > room.liveBytes) {
       fail('QUOTA_KEY_LIVE', 'This upload key has too much stored already');
     }
     if (store.totals().bytes + sum(inFlight, bytesOf) + size > limits.maxTotalBytes) {

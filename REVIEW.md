@@ -19,46 +19,58 @@ File references are `path:line` at `c139b29`.
 
 ## Summary
 
-| ID  | Severity | Area                | Finding                                                                                    | Status             |
-| --- | -------- | ------------------- | ------------------------------------------------------------------------------------------ | ------------------ |
-| H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour | Open               |
-| M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              | Fixed (fix 4 open) |
-| M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Open               |
-| M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Open               |
-| M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Open               |
-| M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed              |
-| M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Open               |
-| M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Fixed              |
-| M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Open               |
-| M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Open               |
-| M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Open               |
-| L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Fixed              |
-| L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Open               |
-| L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Open               |
-| L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Open               |
-| L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Open               |
-| L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Fixed              |
-| L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Open               |
-| L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Open               |
-| L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        | Open               |
-| L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Open               |
-| L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Open               |
-| L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Fixed              |
-| L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open               |
-| L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Fixed              |
-| L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Open               |
-| L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Open               |
-| L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Open               |
-| I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Open               |
-| I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Open               |
-| I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open               |
-| D   | —        | Docs                | Documentation drift                                                                        | Open               |
-| T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    | Open               |
-| X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              | Open               |
+| ID  | Severity | Area                | Finding                                                                                    | Status                            |
+| --- | -------- | ------------------- | ------------------------------------------------------------------------------------------ | --------------------------------- |
+| H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour | Partly fixed (2, 4); 1, 3, 5 open |
+| M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              | Fixed (fix 4 open)                |
+| M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Open                              |
+| M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Open                              |
+| M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Open                              |
+| M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed                             |
+| M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Open                              |
+| M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Fixed                             |
+| M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Open                              |
+| M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Open                              |
+| M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Open                              |
+| L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Fixed                             |
+| L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Open                              |
+| L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Open                              |
+| L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Open                              |
+| L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Open                              |
+| L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Fixed                             |
+| L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Open                              |
+| L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Open                              |
+| L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        | Open                              |
+| L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Open                              |
+| L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Open                              |
+| L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Fixed                             |
+| L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open                              |
+| L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Fixed                             |
+| L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Open                              |
+| L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Open                              |
+| L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Open                              |
+| I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Open                              |
+| I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Open                              |
+| I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open                              |
+| D   | —        | Docs                | Documentation drift                                                                        | Open                              |
+| T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    | Open                              |
+| X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              | Open                              |
 
 ## High
 
 ### H1. A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour
+
+**Status:** Partly fixed. Fix 2: `DropSession.release` retries the release `DELETE` with backoff and keeps one
+that still fails; the page sends it again on `online`, and on `pagehide` it releases every upload it began and
+didn't publish, with `keepalive` (`web/src/core/session.ts`, `web/src/ui/drop-view.ts`). Fix 4: `/keys/check`
+subtracts the key's reservations (`UploadService.keyRoom`), and `keyLimits` in `server/domain/keys.ts` is now
+the one place that resolves a key's limits (X, first point). Tests: `test/integration/upload-client.test.ts`
+(a release retried; one kept and sent again; `releaseOnExit` sends `keepalive` requests for running uploads
+only), `test/integration/keys.test.ts` (reservations in `/keys/check`), and `e2e/drop-view.spec.ts` (closing
+the tab mid-upload releases it, seen in the server log, in all four browsers); each was checked by mutation.
+**Open, for a decision:** fix 1 (pause and resume instead of giving up, which changes the upload UI and how
+long an upload may sit idle), fix 3 (the `DD_PARTIAL_IDLE` default: 10 minutes suits today's client, but a
+client that resumes wants longer, so it depends on fix 1) and fix 5 (a wake lock).
 
 **Confirmed** (code).
 
@@ -621,7 +633,9 @@ the other file. Key the cache by `id + fileSalt + meta`.
 
 **Confirmed.**
 
-- The per-key limit resolution (`key.quota.x ?? limits.y`) is copied four times and has already drifted:
+- **Fixed** (with H1 fix 4): `keyLimits` in `server/domain/keys.ts` resolves a key's limits everywhere, and
+  `/keys/check` counts uploads in progress. The per-key limit resolution (`key.quota.x ?? limits.y`) is
+  copied four times and has already drifted:
   `/keys/check` ignores uploads in progress (`server/domain/uploads.ts:361`, `:365`,
   `server/http/api.ts:147-148`, `server/keys-cli.ts:192-193`, `:274-275`). One function in `server/domain`
   should own it.

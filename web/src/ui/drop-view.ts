@@ -112,12 +112,20 @@ export function dropView(options: DropViewOptions): DropView {
     event.returnValue = strings.leaveWarning; // older browsers need it set; none show the text
   };
   window.addEventListener('beforeunload', guard);
+  // An upload that stopped keeps its reservation until the server hears so: releases that didn't
+  // get through go again once the browser is back online, and when the page goes away.
+  const onOnline = (): void => void session.retryReleases();
+  const onPageHide = (): void => session.releaseOnExit();
+  window.addEventListener('online', onOnline);
+  window.addEventListener('pagehide', onPageHide);
 
   const destroy = (): void => {
     controller.abort();
     clearInterval(timer);
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('beforeunload', guard);
+    window.removeEventListener('online', onOnline);
+    window.removeEventListener('pagehide', onPageHide);
     uploads?.destroy();
     files.destroy();
   };

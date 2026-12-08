@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import type { Route } from '@playwright/test';
-import { uploadKey } from './env.ts';
+import { serverLogPath, uploadKey } from './env.ts';
 import { expect, test } from './fixtures.ts';
 import {
   bytes,
@@ -68,6 +69,36 @@ test('while files upload, a queued file can be cancelled, and Lock and leaving a
   await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
   await expect.poll(() => released).toEqual([expect.stringMatching(/^\/api\/v1\/uploads\/[^/]+$/)]);
   for (const route of held) await route.abort().catch(() => undefined);
+});
+
+test('leaving the page releases the upload it was sending, so it holds no quota', async ({
+  page,
+}) => {
+  // A size no other upload has (one per worker): the server logs the release with it.
+  const size = 1_200_000 + test.info().workerIndex;
+  const releasedLine = new RegExp(
+    `"event":"upload\\.aborted","reason":"cancelled","bytes":${size}\\}`,
+  );
+  const log = () => readFileSync(serverLogPath('main'), 'utf8');
+  await openNewDrop(page);
+  await enterKey(page, uploadKey());
+  const held: Route[] = [];
+  await page.route(CHUNK_PUT, (route) => {
+    held.push(route);
+  });
+  await chooseFiles(page, [
+    { name: 'left.bin', mimeType: 'application/octet-stream', buffer: bytes(size, 6) },
+  ]);
+  await expect(uploadItems(page).first()).toHaveAttribute('data-state', 'running');
+  await expect.poll(() => held.length).toBe(1);
+  expect(log()).not.toMatch(releasedLine);
+
+  // The user closes the tab and confirms; the page sends the release as it goes. (Leaving by
+  // navigation sends it too, but Playwright's WebKit drops a request that is intercepted, as
+  // `page.route` makes every request, once its page is gone.)
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(log).toMatch(releasedLine);
 });
 
 test('the list refreshes by itself every 20 seconds while the page is visible', async ({

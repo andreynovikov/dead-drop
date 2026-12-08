@@ -17,6 +17,7 @@ import {
   type KeyRecord,
   type KeysFile,
   KeysFileError,
+  keyLimits,
   keyStatus,
   parseExpiry,
   parseKeysFile,
@@ -189,8 +190,7 @@ async function add(args: readonly string[], io: CliIo): Promise<number> {
     addKey(file, { label, expiresAt, dailyBytes, liveBytes }, now),
   );
 
-  const daily = record.quota.dailyBytes ?? config.limits.keyDailyBytes;
-  const live = record.quota.liveBytes ?? config.limits.keyLiveBytes;
+  const { dailyBytes: daily, liveBytes: live } = keyLimits(record, config.limits);
   const lines = [
     `Added upload key "${record.label}" (id ${record.id}).`,
     `  expires: ${record.expiresAt === undefined ? 'never' : minute(record.expiresAt)}`,
@@ -271,8 +271,7 @@ async function list(args: readonly string[], io: CliIo): Promise<number> {
   const rows = file.keys.map((k) => {
     const used = usage.get(k.id);
     const live = stored.get(k.id) ?? { files: 0, bytes: 0 };
-    const daily = k.quota.dailyBytes ?? config.limits.keyDailyBytes;
-    const liveLimit = k.quota.liveBytes ?? config.limits.keyLiveBytes;
+    const { dailyBytes: daily, liveBytes: liveLimit } = keyLimits(k, config.limits);
     return [
       k.id,
       k.label,

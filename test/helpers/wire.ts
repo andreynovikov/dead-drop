@@ -13,6 +13,8 @@ export interface Call {
   readonly path: string;
   /** 1 for the first request with this method and path, 2 for the first retry… */
   readonly attempt: number;
+  /** Sent to outlive the page (`keepalive`). */
+  readonly keepalive: boolean;
 }
 
 /** What to do with a request: pass it on, fail it, fake a reply, or send it and lose the reply. */
@@ -52,7 +54,7 @@ export class Wire {
     const id = `${method} ${path}`;
     const attempt = (this.attempts.get(id) ?? 0) + 1;
     this.attempts.set(id, attempt);
-    const call: Call = { method, path, attempt };
+    const call: Call = { method, path, attempt, keepalive: init.keepalive === true };
     this.calls.push(call);
     const isChunk = CHUNK_PATH.test(path);
     if (isChunk) this.maxInFlightChunks = Math.max(this.maxInFlightChunks, ++this.inFlightChunks);

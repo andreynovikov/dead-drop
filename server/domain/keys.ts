@@ -63,6 +63,25 @@ export function hashKey(key: string): string {
   return createHash('sha256').update(key, 'utf8').digest('hex');
 }
 
+/** A key's byte limits: its own quotas, or the server's defaults where it has none. */
+export interface KeyLimits {
+  /** Bytes uploaded in any 24 hours. */
+  readonly dailyBytes: number;
+  /** Bytes stored at once. */
+  readonly liveBytes: number;
+}
+
+/** The one place that resolves a key's limits (DD_KEY_DAILY_BYTES, DD_KEY_LIVE_BYTES). */
+export function keyLimits(
+  record: KeyRecord,
+  defaults: { readonly keyDailyBytes: number; readonly keyLiveBytes: number },
+): KeyLimits {
+  return {
+    dailyBytes: record.quota.dailyBytes ?? defaults.keyDailyBytes,
+    liveBytes: record.quota.liveBytes ?? defaults.keyLiveBytes,
+  };
+}
+
 export function keyStatus(record: KeyRecord, now: number): KeyStatus {
   if (record.revokedAt !== undefined) return 'revoked';
   if (record.expiresAt !== undefined && record.expiresAt <= now) return 'expired';

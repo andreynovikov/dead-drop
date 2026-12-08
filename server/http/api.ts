@@ -39,20 +39,8 @@ const MIN_TTL_SECONDS = 60;
 const MAX_POW_TOKEN_LENGTH = 512;
 
 export function createApiRouter(services: Services): Router {
-  const {
-    config,
-    instance,
-    logger,
-    store,
-    keys,
-    keyUsage,
-    uploads,
-    files,
-    pow,
-    tickets,
-    limiters,
-    rateLog,
-  } = services;
+  const { config, instance, logger, store, keys, uploads, files, pow, tickets, limiters, rateLog } =
+    services;
 
   const enforce = (limiter: RateLimiter, ip: string, bucket: string): void => {
     const result = limiter.take(rateLimitKey(ip));
@@ -145,12 +133,12 @@ export function createApiRouter(services: Services): Router {
     .add('POST', ROUTES.keyCheck, ({ req, res, ip }) => {
       enforce(limiters.keyCheck, ip, 'keyCheck');
       const key = keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
-      const dailyLimit = key.quota.dailyBytes ?? config.limits.keyDailyBytes;
-      const liveLimit = key.quota.liveBytes ?? config.limits.keyLiveBytes;
+      // Uploads in progress count: they hold their reservations until they finish or are released.
+      const room = uploads.keyRoom(key);
       const response: KeyCheckResponse = {
         ok: true,
-        remainingDailyBytes: Math.max(0, dailyLimit - keyUsage.dailyBytes(key.id)),
-        remainingLiveBytes: Math.max(0, liveLimit - store.keyQuotaUsage(key.id).bytes),
+        remainingDailyBytes: Math.max(0, room.dailyBytes),
+        remainingLiveBytes: Math.max(0, room.liveBytes),
         expiresAt: key.expiresAt ?? null,
       };
       sendJson(res, 200, response);

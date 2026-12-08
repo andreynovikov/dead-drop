@@ -69,6 +69,7 @@ export async function uploadFile(
       ),
     outer,
   );
+  session.uploadBegun(uploadId);
 
   const { controller: inner, dispose } = linkedController(outer);
   const { signal } = inner;
@@ -102,11 +103,13 @@ export async function uploadFile(
       (ticket) => api.completeUpload(ticket, options.key, uploadId, signal),
       signal,
     );
+    session.uploadPublished(uploadId);
     return info;
   } catch (err) {
     inner.abort();
-    // Release the reservation; never let a failure here hide the real error.
-    await session.withTicket((ticket) => api.cancelUpload(ticket, uploadId)).catch(() => undefined);
+    // Release the reservation (retried, and kept for later if the network is down). It never
+    // throws, so it can't hide the real error.
+    await session.release(uploadId, options);
     throw outer?.aborted ? outer.reason : err;
   } finally {
     dispose();

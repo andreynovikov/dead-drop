@@ -19,6 +19,7 @@ import {
 } from '../../shared/contract.ts';
 import { addKeyWithCli, runKeys } from '../helpers/cli.ts';
 import { TestClock } from '../helpers/clock.ts';
+import { begin, cancel, openDrop } from '../helpers/drops.ts';
 import { newDropKey, sampleRecord, writeDropFile, writeInstanceFile } from '../helpers/fixtures.ts';
 import { startTestServer, type TestServer } from '../helpers/server.ts';
 
@@ -161,6 +162,19 @@ describe('key lifecycle', () => {
     });
     const carolReply = await checkKey(server, carol.key);
     assert.equal((carolReply.body as KeyCheckResponse).expiresAt, carol.record.expiresAt);
+  });
+
+  test('uploads in progress count against what remains, until they are released', async () => {
+    const drop = await openDrop(server);
+    const remaining = async () => {
+      const { remainingDailyBytes, remainingLiveBytes } = (await checkKey(server, alice.key))
+        .body as KeyCheckResponse;
+      return [remainingDailyBytes, remainingLiveBytes];
+    };
+    const { uploadId } = await begin(drop, alice.key, 2 * MiB);
+    assert.deepEqual(await remaining(), [5 * GiB - 2 * MiB, 10 * MiB - 3 * MiB - 2 * MiB]);
+    await cancel(drop, uploadId);
+    assert.deepEqual(await remaining(), [5 * GiB, 10 * MiB - 3 * MiB]);
   });
 
   test('missing, malformed and unknown keys', async () => {
