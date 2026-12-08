@@ -85,6 +85,11 @@ export class KeyStore {
     this.closeWatcher();
   }
 
+  /** Resolves when no load (and the purge it may start) is running. */
+  async idle(): Promise<void> {
+    while (this.loading) await this.loading;
+  }
+
   get(id: string): KeyRecord | undefined {
     return this.byId.get(id);
   }

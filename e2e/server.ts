@@ -7,6 +7,10 @@
  * writes it to test-results/e2e-key-<name>.txt, then runs `serve` with test-friendly limits (low
  * proof-of-work difficulty, generous per-IP rates: every test shares 127.0.0.1). The server's
  * output goes to test-results/e2e-<name>.log, which specs scan for leaks.
+ *
+ * With E2E_DOCKER_IMAGE set (`npm run test:e2e:docker`), both the CLI and the server run in that
+ * image instead, the way deploy/ runs it: read-only root filesystem, no capabilities, the data
+ * dir mounted at /data (as the current user, so specs can read and delete it).
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createWriteStream, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,17 +22,15 @@ if (!name || !port || !/^[a-z0-9-]+$/.test(name) || !/^\d+$/.test(port)) {
   console.error('usage: node e2e/server.ts <name> <port> [--with-key]');
   process.exit(2);
 }
+const image = process.env.E2E_DOCKER_IMAGE;
 
 const results = resolve(root, 'test-results');
 const dataDir = resolve(results, `e2e-data-${name}`);
 rmSync(dataDir, { recursive: true, force: true });
 mkdirSync(dataDir, { recursive: true });
 
-const env: NodeJS.ProcessEnv = {
-  ...process.env,
-  DD_HOST: '127.0.0.1',
-  DD_PORT: port,
-  DD_DATA_DIR: dataDir,
+/** Test-friendly limits, for the server and the CLI alike. */
+const settings: Record<string, string> = {
   DD_POW_DIFFICULTY: '12',
   DD_SESSIONS_PER_IP_HOUR: '100000',
   DD_UPLOADS_PER_IP_HOUR: '100000',
@@ -37,14 +39,43 @@ const env: NodeJS.ProcessEnv = {
   DD_BLOB_FALLBACK_WARN_BYTES: '4MiB',
 };
 
+/** The command that runs `dead-drop <args>`: here, or in the image. */
+function deadDrop(
+  args: readonly string[],
+  dockerFlags: readonly string[] = [],
+): [string, string[]] {
+  if (!image) return [process.execPath, ['server/cli.ts', ...args]];
+  return [
+    'docker',
+    [
+      'run',
+      '--rm',
+      '--read-only',
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges',
+      `--user=${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
+      `--volume=${dataDir}:/data`,
+      ...Object.entries(settings).map(([key, value]) => `--env=${key}=${value}`),
+      ...dockerFlags,
+      image,
+      ...args,
+    ],
+  ];
+}
+
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  DD_HOST: '127.0.0.1',
+  DD_PORT: port,
+  DD_DATA_DIR: dataDir,
+  ...settings,
+};
+
 const keyFile = resolve(results, `e2e-key-${name}.txt`);
 rmSync(keyFile, { force: true });
 if (flags.includes('--with-key')) {
-  const added = spawnSync(process.execPath, ['server/cli.ts', 'keys', 'add', 'e2e'], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-  });
+  const [command, args] = deadDrop(['keys', 'add', 'e2e']);
+  const added = spawnSync(command, args, { cwd: root, env, encoding: 'utf8' });
   const key = added.stdout.trim();
   if (added.status !== 0 || !key.startsWith('ddk_')) {
     console.error(`could not add an upload key:\n${added.stderr}`);
@@ -53,12 +84,16 @@ if (flags.includes('--with-key')) {
   writeFileSync(keyFile, key);
 }
 
+const container = `dead-drop-e2e-${name}`;
+// A container left over from a run that was killed would hold the port.
+if (image) spawnSync('docker', ['rm', '--force', container], { stdio: 'ignore' });
+const [command, args] = deadDrop(
+  ['serve'],
+  [`--name=${container}`, `--publish=127.0.0.1:${port}:8080`],
+);
 const log = createWriteStream(resolve(results, `e2e-${name}.log`));
-const server = spawn(process.execPath, ['server/cli.ts', 'serve'], {
-  cwd: root,
-  env,
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
+// `docker run` passes SIGTERM on to the container, so stopping works the same in both modes.
+const server = spawn(command, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
 server.stdout.pipe(log);
 server.stderr.pipe(log);
 server.stderr.pipe(process.stderr);

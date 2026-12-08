@@ -8,7 +8,8 @@ import { applySecurityHeaders } from './headers.ts';
 import { sendApiError, sendError, sendJson } from './respond.ts';
 import { serveStatic } from './static.ts';
 
-export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => void;
+/** Settles when the handler is done with the request (it never rejects). */
+export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 
 export function createRequestHandler(services: Services): RequestHandler {
   const trustedProxies = buildBlockList(services.config.trustedProxies);
@@ -45,7 +46,7 @@ export function createRequestHandler(services: Services): RequestHandler {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
   };
 
-  return (req, res) => {
+  return (req, res) =>
     handle(req, res).catch((err: unknown) => {
       services.logger.error('http.unhandled', {
         error: err instanceof Error ? err.name : 'unknown',
@@ -53,7 +54,6 @@ export function createRequestHandler(services: Services): RequestHandler {
       if (!res.headersSent) sendError(res, 'INTERNAL', 'Internal server error');
       else res.destroy();
     });
-  };
 }
 
 function methodNotAllowed(res: ServerResponse, allow: string): void {

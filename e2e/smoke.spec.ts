@@ -29,3 +29,31 @@ test('responses carry the strict CSP', async ({ request }) => {
   expect(csp).toContain("script-src 'self'");
   expect(csp).not.toContain('unsafe-inline');
 });
+
+test('a CSP violation is a console error in every browser, so no spec passes with one', async ({
+  page,
+  pageWatch,
+}) => {
+  // Every browser words it differently, but each names the blocked URL.
+  const blocked = 'http://127.0.0.2:9/pixel.png';
+  pageWatch.allowConsole(/127\.0\.0\.2:9\/pixel\.png/);
+  const errors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  await page.goto('/');
+  const directive = await page.evaluate(
+    (src) =>
+      new Promise<string>((resolve) => {
+        document.addEventListener('securitypolicyviolation', (e) => resolve(e.effectiveDirective), {
+          once: true,
+        });
+        const img = document.createElement('img');
+        img.src = src;
+        document.body.append(img);
+      }),
+    blocked,
+  );
+  expect(directive).toBe('img-src');
+  await expect.poll(() => errors.some((text) => text.includes(blocked))).toBe(true);
+});

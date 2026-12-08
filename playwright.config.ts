@@ -11,6 +11,9 @@ const server = (name: string, port: number, flags = '') => ({
   url: `http://127.0.0.1:${port}/healthz`,
   reuseExistingServer: false,
   timeout: 30_000,
+  // SIGTERM, not Playwright's default SIGKILL: the server shuts down as in production, and
+  // `docker run` passes the signal on, so no container outlives the run.
+  gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 20_000 },
 });
 
 export default defineConfig({

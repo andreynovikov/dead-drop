@@ -36,7 +36,9 @@ async function serve(): Promise<number> {
         () => process.exit(1),
       );
   };
-  process.once('SIGTERM', () => stop('SIGTERM'));
+  // A repeated SIGTERM (a supervisor, or a whole process group signalled) doesn't cut the stop
+  // short; a second Ctrl-C does (SIGINT's default action, once this listener is gone).
+  process.on('SIGTERM', () => stop('SIGTERM'));
   process.once('SIGINT', () => stop('SIGINT'));
   return 0;
 }

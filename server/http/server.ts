@@ -3,15 +3,38 @@ import type { AddressInfo } from 'node:net';
 import type { Services } from '../domain/services.ts';
 import { createRequestHandler } from './app.ts';
 
+/**
+ * How long a stopping server lets requests in flight finish before it cuts their connections.
+ * Under Docker's default 10 s stop timeout. Quick requests (a publish, a claim, a delete) finish;
+ * a slow chunk upload is cut, and its upload is lost anyway: upload sessions live in memory.
+ */
+export const SHUTDOWN_GRACE_MS = 8_000;
+/** While stopping, keep-alive connections are closed as soon as they go idle. */
+const IDLE_SWEEP_MS = 100;
+
 export interface RunningServer {
   readonly server: Server;
   /** Base URL with the actual bound port, e.g. http://127.0.0.1:41234 */
   readonly url: string;
-  close(): Promise<void>;
+  /**
+   * Stops accepting connections and lets requests in flight finish, for up to `graceMs`; then it
+   * cuts the connections that are left. Resolves once every request handler has returned, so
+   * nothing is still writing when the caller flushes and exits.
+   */
+  close(graceMs?: number): Promise<void>;
 }
 
 export async function startServer(services: Services): Promise<RunningServer> {
-  const server = createServer(createRequestHandler(services));
+  const handle = createRequestHandler(services);
+  const handlers = new Set<Promise<void>>();
+  let stopping = false;
+  const server = createServer((req, res) => {
+    // A request that arrives on a kept-alive connection while stopping is served, then closed.
+    if (stopping) res.setHeader('Connection', 'close');
+    const done = handle(req, res);
+    handlers.add(done);
+    void done.finally(() => handlers.delete(done));
+  });
   // Slow-loris protection for headers. Bodies are at most one 4 MiB chunk, which takes ~130 s at
   // 256 kbit/s, so a whole request may take up to 5 minutes.
   server.headersTimeout = 20_000;
@@ -31,10 +54,26 @@ export async function startServer(services: Services): Promise<RunningServer> {
   return {
     server,
     url: `http://${urlHost}:${boundPort}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async (graceMs = SHUTDOWN_GRACE_MS) => {
+      stopping = true;
+      const closed = new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
-        server.closeIdleConnections();
-      }),
+      });
+      // Node keeps serving a kept-alive connection after close(): close each one once it's idle.
+      server.closeIdleConnections();
+      const sweep = setInterval(() => server.closeIdleConnections(), IDLE_SWEEP_MS);
+      const deadline = setTimeout(() => {
+        services.logger.warn('server.shutdown_cut', { requests: handlers.size });
+        server.closeAllConnections();
+      }, graceMs);
+      try {
+        await closed;
+        // A handler whose connection was cut still runs to its end (e.g. a publish's rename).
+        await Promise.all(handlers);
+      } finally {
+        clearInterval(sweep);
+        clearTimeout(deadline);
+      }
+    },
   };
 }

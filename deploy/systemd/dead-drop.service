@@ -1,0 +1,60 @@
+# Dead Drop without Docker: Node 24 from the distribution or NodeSource, the app in /opt/dead-drop
+# (a checkout with `npm ci && npm run build` done, or just package.json, server/, shared/ and
+# web/dist/ copied there), data in /var/lib/dead-drop. Settings go in /etc/dead-drop/env as
+# DD_*=value lines (see implementation_plan.md §6).
+#
+#   sudo useradd --system --home-dir /var/lib/dead-drop --shell /usr/sbin/nologin dead-drop
+#   sudo cp deploy/systemd/dead-drop.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now dead-drop
+#   sudo -u dead-drop env DD_DATA_DIR=/var/lib/dead-drop node /opt/dead-drop/server/cli.ts keys add alice
+
+[Unit]
+Description=Dead Drop (end-to-end encrypted file drop)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=dead-drop
+Group=dead-drop
+WorkingDirectory=/opt/dead-drop
+Environment=NODE_ENV=production
+Environment=DD_HOST=127.0.0.1
+Environment=DD_PORT=8080
+Environment=DD_DATA_DIR=/var/lib/dead-drop
+EnvironmentFile=-/etc/dead-drop/env
+ExecStart=/usr/bin/node /opt/dead-drop/server/cli.ts serve
+Restart=on-failure
+RestartSec=2s
+# The server gives requests in flight 8 s after SIGTERM, then flushes and exits.
+TimeoutStopSec=20s
+
+# /var/lib/dead-drop, created with these owners and mode; the only writable path.
+StateDirectory=dead-drop
+StateDirectoryMode=0700
+UMask=0077
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Not MemoryDenyWriteExecute: V8's JIT needs writable, executable memory.
+
+[Install]
+WantedBy=multi-user.target

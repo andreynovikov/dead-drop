@@ -38,6 +38,28 @@ describe('HTTP basics', () => {
     }
   });
 
+  test('the CSP allows nothing beyond the page’s own origin', async () => {
+    const csp = (await fetch(`${server.url}/`)).headers.get('content-security-policy') ?? '';
+    const directives = new Map(
+      csp.split(';').map((d) => {
+        const [name = '', ...sources] = d.trim().split(/\s+/);
+        return [name, sources] as const;
+      }),
+    );
+    // No host, scheme (data:, blob:, https:), wildcard, hash, nonce or 'unsafe-*' anywhere.
+    for (const [name, sources] of directives) {
+      for (const source of sources)
+        assert.ok(["'self'", "'none'"].includes(source), `${name} ${source}`);
+    }
+    for (const name of ['default-src', 'script-src', 'style-src', 'connect-src', 'worker-src']) {
+      assert.deepEqual(directives.get(name), ["'self'"], name);
+    }
+    // base-uri, form-action and frame-ancestors don't fall back to default-src at all.
+    for (const name of ['object-src', 'base-uri', 'form-action', 'frame-ancestors']) {
+      assert.deepEqual(directives.get(name), ["'none'"], name);
+    }
+  });
+
   test('serves index.html at / and assets with the right types', async () => {
     const index = await fetch(`${server.url}/`);
     assert.equal(index.status, 200);

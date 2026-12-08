@@ -44,6 +44,7 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
 | `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                       |
 | `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                                |
 | `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310 and 4311)       |
+| `npm run test:e2e:docker`         | Builds the image `dead-drop:e2e`, then runs the same suite against containers of it        |
 | `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                             |
 | `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout       |
 
@@ -75,8 +76,10 @@ test/
   helpers/         Test utilities (test server, raw HTTP, drop/upload driver, instrumented fetch, boundaries)
 e2e/               Playwright specs, plus server.ts (starts a test server), env.ts (ports, key and log paths),
                    fixtures.ts (the `test` with `pageWatch`) and helpers.ts (open a drop, enter the key, …)
-scripts/           build-web.ts, dev.ts
-deploy/            nginx / systemd / compose examples (M8)
+scripts/           build-web.ts, dev.ts, smoke-uploads.ts (20 parallel uploads against any server)
+deploy/            nginx/dead-drop.conf, systemd/dead-drop.service, docker-compose.example.yml
+Dockerfile         Multi-stage: esbuild in the build stage; the runtime image has no node_modules.
+.dockerignore      An allowlist, so data/, .env and test output never enter the build context
 ```
 
 ## Layering rules (enforced by `test/unit/boundaries.test.ts`)
@@ -136,6 +139,8 @@ deploy/            nginx / systemd / compose examples (M8)
   matter (`fetch` normalises `..`).
 - `startTestServer()` reports plenty of free disk unless you pass a `statDisk` stub (`diskRecheckBytes`
   shortens the mid-upload re-check). `stop()` keeps the data dir; start again with `dataDir` to test a restart.
+  `stop(graceMs)` shuts down as SIGTERM does; to know a request's handler is running, wait for
+  `once(server.server, 'request')`.
   The sweeper's timer is set to an hour, so tests call `services.sweeper.run()` (pass `sweepIntervalMs` to
   test the timer itself).
 - `test/helpers/drops.ts` drives the server as the browser does. `openDrop()` derives keys and opens a session
@@ -172,6 +177,12 @@ deploy/            nginx / systemd / compose examples (M8)
   worker, and WebKit uses a Blob (`#app[data-download]` shows which). `test.use({ serviceWorkers: 'block' })`
   forces the Blob path. The e2e servers warn about Blob downloads above 4 MiB
   (`DD_BLOB_FALLBACK_WARN_BYTES`), so a 5 MiB file shows the warning.
+- CSP violations surface as console errors in all four browsers (`e2e/smoke.spec.ts` proves it), so
+  `pageWatch` fails any spec that causes one.
+- `npm run test:e2e:docker` runs the whole suite against the Docker image: `e2e/server.ts` then starts each
+  server with `docker run` (read-only, no capabilities, the data dir bind-mounted as the current user).
+  `E2E_MEASURE=1 npx playwright test e2e/measure.spec.ts --workers=1` times PBKDF2 and the PoW worker in each
+  browser (see M8 in the plan).
 
 ## Gotchas
 
@@ -206,5 +217,12 @@ deploy/            nginx / systemd / compose examples (M8)
 - **WebKit replaces spaces with underscores** in the names of Blob downloads. Compare names accordingly.
 - **The download worker must know an id before its URL is requested:** a fetch can overtake the
   `postMessage` that announced it. So the page creates the iframe only after the worker replies `ready`.
+- **`DD_` is the server's prefix:** it refuses to start on an unknown `DD_*` variable, and the e2e servers
+  inherit the environment. Name test switches otherwise (`E2E_*`).
+- **Node keeps serving kept-alive connections after `server.close()`**, and `close()` waits for them. The
+  shutdown in `server/http/server.ts` sends `Connection: close`, sweeps idle sockets and cuts the rest after
+  the grace period; keep that in mind before touching it.
+- **Chromium's CPU throttling (CDP) slows neither workers nor WebCrypto**, and the mobile projects emulate a
+  screen, not a CPU. Scale desktop timings by single-core benchmark ratios to estimate phones.
 - Never assert inside an `after` hook ahead of `server.close()`. If the assertion fails, the server stays up and
   `node --test` hangs instead of failing. Close in `after`, and put log checks in a final `test()` of the suite.

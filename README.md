@@ -4,7 +4,7 @@ Anonymous, password-protected file exchange. Files are encrypted in the browser 
 stores only ciphertext. Upload keys issued by the operator control who can upload; anyone who knows a drop's
 password can download from it.
 
-> Status: under construction. See `implementation_plan.md` for the design and milestone progress.
+The design, crypto format, API and limits are in `implementation_plan.md`; contributor conventions in `AGENTS.md`.
 
 ## Quick start (development)
 
@@ -16,5 +16,121 @@ npm run check    # typecheck + lint + unit/integration tests
 npm run test:e2e # Playwright: desktop + mobile, Chromium/Firefox/WebKit
 ```
 
-Deployment (Docker + nginx) and operations (upload keys, backups) are documented in milestone M8.
-Contributor conventions: see `AGENTS.md`.
+## Deploying
+
+The server is Node 24 running its TypeScript source directly. It has no runtime npm dependencies, keeps
+everything on the filesystem (one data directory) and must run as a single process. Put it behind nginx (or
+another TLS proxy) on the same host: browsers only allow the encryption code on HTTPS or on `127.0.0.1`.
+
+### Docker (recommended)
+
+```sh
+docker compose -f deploy/docker-compose.example.yml up -d --build
+docker compose -f deploy/docker-compose.example.yml exec dead-drop dead-drop keys add alice
+```
+
+Or without Compose:
+
+```sh
+docker build -t dead-drop .
+docker run -d --name dead-drop --restart unless-stopped --read-only --cap-drop ALL \
+  -p 127.0.0.1:8080:8080 -v dead-drop-data:/data dead-drop
+docker exec dead-drop dead-drop keys add alice
+```
+
+The image runs as the unprivileged `node` user with a read-only root filesystem; all state lives in the
+`/data` volume. To use a host directory instead of a named volume, make it writable by UID 1000.
+
+### nginx
+
+`deploy/nginx/dead-drop.conf` is a complete server block: TLS, HSTS, a 5 MB body limit (one encrypted chunk),
+unbuffered streaming for the API, a second layer of rate limiting, and **no access log** (it would record
+every visitor's address). Replace `drop.example.com` and the certificate paths, then `nginx -t && nginx -s reload`.
+
+The app reads the client address from `X-Real-IP`, and only when the connection comes from a trusted proxy
+(`DD_TRUSTED_PROXIES`, by default loopback and Docker's `172.16.0.0/12`). If nginx runs elsewhere, set it to
+nginx's address; otherwise every visitor shares one rate limit.
+
+### Without Docker (systemd)
+
+`deploy/systemd/dead-drop.service` runs `/opt/dead-drop` (a checkout after `npm ci && npm run build`) as a
+`dead-drop` system user with data in `/var/lib/dead-drop` and a hardened sandbox. The comments at its top
+list the install steps. Settings go in `/etc/dead-drop/env`.
+
+### Settings
+
+Everything is configured with `DD_*` environment variables, listed with their defaults in
+`implementation_plan.md` §6: size limits, quotas, expiry choices, rate limits, proof-of-work difficulty.
+The server refuses to start on an unknown `DD_*` name (a typo would otherwise be ignored) or a contradictory
+value, and says why.
+
+## Operations
+
+Examples use `dead-drop …`. With Compose that's `docker compose -f deploy/docker-compose.example.yml exec
+dead-drop dead-drop …`; with systemd, `sudo -u dead-drop env DD_DATA_DIR=/var/lib/dead-drop node
+/opt/dead-drop/server/cli.ts …`.
+
+### Upload keys
+
+Nobody can upload until you add a key. Downloading needs only a drop's password.
+
+```sh
+dead-drop keys add alice                    # prints the key once: send it to Alice
+dead-drop keys add "bob's team" --expires 30d --live 2GiB --daily 5GiB
+dead-drop keys list                         # status, expiry, quotas and usage of every key
+```
+
+The key is the only thing printed on stdout, so `KEY=$(dead-drop keys add alice)` captures it. Only its
+SHA-256 is stored: a lost key can't be shown again, so revoke it and add a new one.
+
+### Revoking a key
+
+```sh
+dead-drop keys revoke alice           # no more uploads or deletes with it
+dead-drop keys revoke alice --purge   # …and delete every file uploaded with it
+```
+
+The running server picks up the change within about 2 seconds, without a restart. Uploads in progress with
+that key are stopped.
+
+### Backups
+
+Everything is in the data directory (`/data` in Docker):
+
+- `instance.json` holds the key-derivation salt and the server's signing secret. **Without it, every
+  existing drop is unreachable**, and the server refuses to start on data that lacks it. Back it up once;
+  it never changes. Keep it private: it signs session tickets.
+- `keys.json` holds the upload keys (as hashes). Back it up after every `keys` change.
+- `drops/` holds ciphertext that expires within days (7 at most, by default). Backing it up is optional.
+- `key-usage.json` holds per-key usage counters, flushed every minute.
+
+Files are written atomically, so copying a running server's directory is safe: a half-finished upload is
+cleaned up at the next start. To restore, stop the server, put the files back and start it; it rebuilds its
+index from disk.
+
+### Upgrading
+
+```sh
+git pull
+docker compose -f deploy/docker-compose.example.yml up -d --build
+```
+
+On `SIGTERM` the server stops accepting connections, gives requests in flight 8 seconds to finish, flushes
+its usage counters and exits. Uploads in progress at that moment fail and have to be started again (upload
+sessions live in memory). The data format is versioned (`formatVersion` in `instance.json`, `v` in each
+file record); an upgrade that changes it says so.
+
+### Logs and monitoring
+
+The server logs JSON lines on stdout: events, byte counts and error codes, never addresses, drop IDs,
+passwords, keys or file names. `DD_LOG_LEVEL` sets the level (`debug`, `info`, `warn`, `error`).
+`GET /healthz` answers `{"ok":true,"version":"…"}`; the Docker image uses it as its health check.
+
+To check a deployment end to end, `scripts/smoke-uploads.ts` (run from a checkout) opens a drop and
+uploads into it from 20 simulated clients at once, with a key you add for the purpose, then checks that the
+quotas held and deletes its files. Point it at the app itself, not at nginx: the clients are told apart by
+`X-Real-IP`, which nginx replaces.
+
+```sh
+SMOKE_UPLOAD_KEY=ddk_… node scripts/smoke-uploads.ts http://127.0.0.1:8080 --uploads 20 --size 1MB
+```

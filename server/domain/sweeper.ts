@@ -54,6 +54,11 @@ export class Sweeper {
     this.timer = undefined;
   }
 
+  /** Resolves when no pass is running (one in progress is waited for, and its failure ignored). */
+  async idle(): Promise<void> {
+    await this.running?.catch(() => undefined);
+  }
+
   /** One pass. A call while a pass is running waits for that pass instead of starting another. */
   run(): Promise<SweepReport> {
     this.running ??= this.sweep().finally(() => {

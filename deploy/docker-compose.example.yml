@@ -1,0 +1,35 @@
+# Dead Drop with Docker Compose, behind nginx on the same host (deploy/nginx/dead-drop.conf).
+#
+#   docker compose -f deploy/docker-compose.example.yml up -d --build
+#   docker compose -f deploy/docker-compose.example.yml exec dead-drop dead-drop keys add alice
+#
+# Settings are DD_* variables (implementation_plan.md §6); unknown DD_* names stop the server.
+name: dead-drop
+
+services:
+  dead-drop:
+    build: ..
+    image: dead-drop:latest
+    restart: unless-stopped
+    # Only nginx on this host reaches the app.
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - dead-drop-data:/data
+    environment:
+      DD_LOG_LEVEL: info
+      # DD_MAX_TOTAL_BYTES: 20GiB
+      # DD_MIN_FREE_BYTES: 5GiB
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The server gives requests in flight 8 s after SIGTERM, then flushes and exits.
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  dead-drop-data:

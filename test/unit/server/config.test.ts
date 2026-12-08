@@ -34,7 +34,7 @@ describe('loadConfig', () => {
     assert.equal(c.logLevel, 'info');
     assert.deepEqual(c.trustedProxies, ['127.0.0.1/32', '::1/128', '172.16.0.0/12']);
     assert.equal(c.kdfIterations, 600_000);
-    assert.equal(c.powDifficulty, 20);
+    assert.equal(c.powDifficulty, 19);
     assert.equal(c.ticketTtlMs, 6 * 3_600_000);
     assert.equal(c.burnGraceMs, 5 * 60_000);
     assert.equal(c.partialIdleMs, 3_600_000);

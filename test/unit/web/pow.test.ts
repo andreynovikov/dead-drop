@@ -110,6 +110,8 @@ describe('proof of work', () => {
     const start = performance.now();
     for (let i = 0; i < n; i++) hasher.meets(i, 64);
     const perSecond = Math.round(n / ((performance.now() - start) / 1000));
-    t.diagnostic(`~${(perSecond / 1e6).toFixed(2)} M hashes/s (difficulty 20 ≈ 1M attempts)`);
+    t.diagnostic(
+      `~${(perSecond / 1e6).toFixed(2)} M hashes/s (the default, difficulty 19, takes ≈ 0.5M attempts)`,
+    );
   });
 });

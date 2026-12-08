@@ -15,7 +15,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M5 — Download, claim/burn, delete, sweeper
 - [x] M6 — UI: unlock view & upload
 - [x] M7 — UI: download (SW streaming + Blob fallback), delete, download all
-- [ ] M8 — Hardening, Docker, nginx, full E2E on the container
+- [x] M8 — Hardening, Docker, nginx, full E2E on the container
 
 ---
 
@@ -167,7 +167,7 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 | `DD_BURN_GRACE` / `DD_PARTIAL_IDLE`                   | 5m / 1h                              |                                                                                                                     |
 | `DD_SESSIONS_PER_IP_HOUR`                             | 30                                   | Opening drops (the password-guessing surface). PoW challenges and key checks get 4× this. IPv6 shares one per /64   |
 | `DD_UPLOADS_PER_IP_HOUR` / `DD_ACTIVE_UPLOADS_PER_IP` | 200 / 4                              | File inits / concurrent uploads                                                                                     |
-| `DD_POW_DIFFICULTY`                                   | 20 bits                              | About 1 s on a mid-range phone; tuned in M8                                                                         |
+| `DD_POW_DIFFICULTY`                                   | 19 bits                              | About 1 s on a mid-range phone, also in Firefox (measured in M8)                                                    |
 | `DD_TICKET_TTL`                                       | 6h                                   |                                                                                                                     |
 | `DD_KDF_ITERATIONS`                                   | 600000                               | Fixed per instance once data exists                                                                                 |
 | `DD_TRUSTED_PROXIES`                                  | 127.0.0.1/32, ::1/128, 172.16.0.0/12 | `X-Real-IP` is honoured only from these                                                                             |
@@ -208,7 +208,7 @@ dead-drop/
 │  ├─ integration/         real server on an ephemeral port + temp data dir, driven by web/src/core in Node
 │  └─ helpers/
 ├─ e2e/                    Playwright specs (4 projects), server.ts, env.ts, fixtures.ts, helpers.ts
-├─ scripts/                build-web.ts, dev.ts
+├─ scripts/                build-web.ts, dev.ts, smoke-uploads.ts
 ├─ deploy/                 nginx/dead-drop.conf, systemd/dead-drop.service, docker-compose.example.yml
 └─ Dockerfile · .dockerignore
 ```
@@ -282,6 +282,13 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 - `Dockerfile` (multi-stage; the runtime image has no `node_modules`; `dead-drop` shim on PATH; `USER node`; healthcheck), `.dockerignore`, `deploy/nginx/dead-drop.conf` (TLS placeholders, `client_max_body_size 5m`, `proxy_request_buffering off`, `X-Real-IP`, `access_log off` for `/api/`, HSTS, `limit_req` as a second layer), a systemd unit, a compose example, and a README operations section (first key, revocation, backups, upgrades).
 - Graceful shutdown (finish in-flight writes, flush usage). PoW difficulty and KDF timing measured in Chromium and on the mobile emulations, with defaults adjusted. A CSP audit (no violations in any e2e run).
 - **Done when** the full e2e suite passes against the **Docker container**, a smoke run of 20 parallel uploads stays within quotas, and AGENTS.md is updated.
+- **As built:**
+  - **Shutdown.** On SIGTERM the server stops accepting connections, answers new requests on kept-alive connections with `Connection: close`, and closes idle connections. Requests in flight get 8 s (under Docker's 10 s stop timeout); then their connections are cut. A cut chunk upload is lost anyway, since upload sessions live in memory. The server then waits for every handler and for any sweep or key reload, flushes key usage, and exits. A repeated SIGTERM doesn't cut that short; a second Ctrl-C does.
+  - **Docker.** The image is `node:24-alpine` without its package managers (no `node_modules` at all), `USER node`, a `dead-drop` shim on PATH, and a health check on `/healthz`. `.dockerignore` is an allowlist, so `data/` and `.env` can't enter the build context.
+  - **nginx.** It has no access log at all, not only for `/api/`: a log of the static pages would still record every visitor's address. Its 429 replies use the app's error envelope (`RATE_LIMITED`, `Retry-After`), so the UI shows its usual message. The config was run in front of the image (official nginx image, self-signed certificate): redirect, HSTS, the app's CSP passing through, 413 above 5 MB, the 429 envelope after the burst, and multi-chunk uploads through it.
+  - **Timing (i7-7700K desktop; `E2E_MEASURE=1`, `e2e/measure.spec.ts`).** PBKDF2 at 600k takes 0.19 s in Chromium and WebKit and 0.58 s in Firefox. The PoW worker does 2.0 M hashes/s in Chromium and WebKit, but 0.75 M in Firefox. The mobile projects emulate a screen, not a CPU, and Chromium's CPU throttling slows neither workers nor WebCrypto, so phone figures are scaled by single-core benchmarks: a 2024 mid-range Android is about 1.5× slower than this desktop. At difficulty 20 that is about 0.8 s in Chrome but 2.1 s (p90 4.9 s) in Firefox, so the default dropped to **19**: about 1 s or less in both. PBKDF2 stays at 600k.
+  - **CSP audit.** `img-src` lost `data:`, which nothing used. An integration test pins the policy (only `'self'` and `'none'`, with the four directives that need `'none'`). An e2e test shows that a violation is a console error in all four browsers, so `pageWatch` fails any spec that causes one.
+  - **Verification.** `npm run test:e2e:docker` runs the whole suite against containers of the image (read-only, no capabilities). `scripts/smoke-uploads.ts` was run against a container with production defaults: 20 clients (by `X-Real-IP`) raced uploads under a 10 MB live quota; 10 published, 10 got `QUOTA_KEY_LIVE`, and the drop held exactly 10 MB. An integration test runs the same script against a test server.
 
 ---
 

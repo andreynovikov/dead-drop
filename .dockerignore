@@ -1,0 +1,12 @@
+# An allowlist: only what the image is built from enters the build context. Everything else stays
+# out, above all data/ (instance secret, keys.json), .env files, logs and test output.
+*
+!package.json
+!package-lock.json
+!scripts/build-web.ts
+!shared/
+!server/
+!web/index.html
+!web/styles.css
+!web/favicon.svg
+!web/src/

@@ -43,7 +43,10 @@ export interface Services {
     readonly keyCheck: RateLimiter;
     readonly uploads: RateLimiter;
   };
-  /** Stops background timers and flushes key usage. Call after the HTTP server has closed. */
+  /**
+   * Stops background timers, waits for a sweep or key reload in progress, and flushes key usage.
+   * Call after the HTTP server has closed.
+   */
   close(): Promise<void>;
 }
 
@@ -138,6 +141,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
       keys.stop();
       sweeper.stop();
       clearInterval(flushTimer);
+      await Promise.all([keys.idle(), sweeper.idle()]);
       await keyUsage.flush();
     },
   };

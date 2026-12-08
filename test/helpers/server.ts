@@ -16,8 +16,11 @@ export interface TestServer extends RunningServer {
   readonly logs: Record<string, unknown>[];
   /** All log output as one string, for "never logs X" assertions. */
   logText(): string;
-  /** Stops the server but keeps the data dir (to restart on it with `dataDir`). */
-  stop(): Promise<void>;
+  /**
+   * Stops the server as SIGTERM does (requests in flight get `graceMs`), but keeps the data dir
+   * (to restart on it with `dataDir`).
+   */
+  stop(graceMs?: number): Promise<void>;
 }
 
 export interface TestServerOptions {
@@ -89,8 +92,8 @@ async function launch(dataDir: string, options: TestServerOptions): Promise<Test
     services,
     logs,
     logText: () => logs.map((l) => JSON.stringify(l)).join('\n'),
-    stop: async () => {
-      await running.close();
+    stop: async (graceMs) => {
+      await running.close(graceMs);
       await services.close();
     },
     close: async () => {
