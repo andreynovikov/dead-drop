@@ -258,6 +258,7 @@ you already run, under a path, see [§6.8](#68-under-a-path-of-an-existing-site)
 - streams API requests and responses without buffering, with 300-second timeouts (a 4 MiB chunk on a slow
   mobile link can take minutes);
 - passes the client address in `X-Real-IP`;
+- reuses its connections to the app, but closes idle ones after 4 seconds, before the app does (after 5);
 - rate-limits the API (20 requests/s per address, bursts of 60) and, more strictly, opening drops
   (30 per minute per address, bursts of 10). Requests over the limit get the app's own JSON error, so the
   page shows its usual "too many attempts" message.
@@ -367,6 +368,9 @@ Any TLS proxy works if it:
 - accepts request bodies of at least 5 MB;
 - allows at least 300 seconds per request in both directions;
 - ideally streams request bodies instead of buffering them;
+- closes idle connections to the app within 5 seconds, or doesn't reuse them: the app closes an idle
+  connection after 5 seconds, and a request the proxy sends on it just then fails (nginx answers 502, and
+  can't retry an upload);
 - doesn't log client addresses, if you care about your users' anonymity.
 
 ### 6.7 Firewall
@@ -690,6 +694,10 @@ serves.
 
 **Uploads fail with "413" or stop at the first chunk.** The proxy's body limit is below 5 MB
 (`client_max_body_size`).
+
+**Now and then a request fails with "502", and the app logs nothing about it.** The proxy reuses idle connections to
+the app longer than the app keeps them (5 s). In nginx, set `keepalive_timeout 4s;` in the `upstream`
+block, as the shipped configs do.
 
 **Large uploads or downloads fail after a minute on slow connections.** The proxy's timeouts are too short;
 allow 300 s (`proxy_read_timeout`, `proxy_send_timeout`).

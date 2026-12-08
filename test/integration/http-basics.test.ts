@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { KEEP_ALIVE_TIMEOUT_MS } from '../../server/http/server.ts';
 import { rawRequest, startTestServer, type TestServer } from '../helpers/server.ts';
 
 describe('HTTP basics', () => {
@@ -24,6 +25,12 @@ describe('HTTP basics', () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await res.json(), { ok: true, version: '0.0.0-test' });
+  });
+
+  test('keeps an idle connection for KEEP_ALIVE_TIMEOUT_MS, and says so', async () => {
+    // Proxies must close idle connections sooner (test/unit/deploy/nginx.test.ts).
+    const res = await rawRequest(server.url, 'GET', '/healthz', { Connection: 'keep-alive' });
+    assert.equal(res.headers['keep-alive'], `timeout=${KEEP_ALIVE_TIMEOUT_MS / 1000}`);
   });
 
   test('every response carries the security headers', async () => {

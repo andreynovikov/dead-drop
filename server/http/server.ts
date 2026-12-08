@@ -9,6 +9,13 @@ import { createRequestHandler } from './app.ts';
  * a slow chunk upload is cut, and its upload is lost anyway: upload sessions live in memory.
  */
 export const SHUTDOWN_GRACE_MS = 8_000;
+/**
+ * How long an idle kept-alive connection stays open (Node's default, pinned). A proxy that keeps
+ * its connections to the app longer may send a request on one the app has just closed, and
+ * nginx answers that with a 502 it can't retry for a POST or a streamed PUT. So proxies must
+ * close idle connections sooner: the shipped nginx configs use `keepalive_timeout 4s`.
+ */
+export const KEEP_ALIVE_TIMEOUT_MS = 5_000;
 /** While stopping, keep-alive connections are closed as soon as they go idle. */
 const IDLE_SWEEP_MS = 100;
 
@@ -41,6 +48,7 @@ export async function startServer(services: Services): Promise<RunningServer> {
   // 256 kbit/s, so a whole request may take up to 5 minutes.
   server.headersTimeout = 20_000;
   server.requestTimeout = 300_000;
+  server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
 
   const { host, port } = services.config;
   await new Promise<void>((resolve, reject) => {

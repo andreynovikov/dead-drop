@@ -43,7 +43,7 @@ File references are `path:line` at `c139b29`.
 | L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        | Open               |
 | L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Open               |
 | L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Open               |
-| L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Open               |
+| L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Fixed              |
 | L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open               |
 | L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Open               |
 | L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Open               |
@@ -479,6 +479,14 @@ triggers no request carrying it (checked by mutation of each layer).
   printing.
 
 ### L12. nginx keeps upstream connections longer than Node does
+
+**Status:** Fixed. The app's keep-alive timeout is pinned at 5 s (`KEEP_ALIVE_TIMEOUT_MS` in
+`server/http/server.ts`), and both shipped upstream blocks (`dead-drop.conf`, `dead-drop-path.http.conf`) set
+`keepalive_timeout 4s;`. `test/unit/deploy/nginx.test.ts` fails if a shipped upstream keeps connections alive
+without a timeout under the app's, and `test/integration/http-basics.test.ts` checks the `Keep-Alive` header
+the app sends; both were checked by mutation. `docs/INSTALL.md` §6.6 asks the same of other proxies, and its
+troubleshooting section names the symptom (a stray 502 the app never logged). Both configs pass `nginx -t`
+(nginx:alpine). The race itself wasn't reproduced.
 
 **Plausible** (a known pattern; not reproduced).
 
