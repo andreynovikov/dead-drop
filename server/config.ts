@@ -30,6 +30,8 @@ export interface Config {
     readonly maxDropFiles: number;
     readonly keyDailyBytes: number;
     readonly keyLiveBytes: number;
+    /** Files a key may have stored at once (default; overridable per key). */
+    readonly keyLiveFiles: number;
     readonly maxTotalBytes: number;
     /** Files stored in total, uploads in progress included: bounds the index and the inodes used. */
     readonly maxTotalFiles: number;
@@ -75,6 +77,7 @@ const DEFAULTS = {
   DD_MAX_DROP_FILES: '50',
   DD_KEY_DAILY_BYTES: '5GiB',
   DD_KEY_LIVE_BYTES: '5GiB',
+  DD_KEY_LIVE_FILES: '10000',
   DD_MAX_TOTAL_BYTES: '20GiB',
   DD_MAX_TOTAL_FILES: '100000',
   DD_MIN_FREE_BYTES: '5GiB',
@@ -153,6 +156,7 @@ export function loadConfig(env: Env = process.env): Config {
       maxDropFiles: field('DD_MAX_DROP_FILES', int(1, 10_000)),
       keyDailyBytes: field('DD_KEY_DAILY_BYTES', bytes(1)),
       keyLiveBytes: field('DD_KEY_LIVE_BYTES', bytes(1)),
+      keyLiveFiles: field('DD_KEY_LIVE_FILES', int(1, 100_000_000)),
       maxTotalBytes: field('DD_MAX_TOTAL_BYTES', bytes(1)),
       maxTotalFiles: field('DD_MAX_TOTAL_FILES', int(1, 100_000_000)),
       minFreeBytes: field('DD_MIN_FREE_BYTES', bytes(0)),

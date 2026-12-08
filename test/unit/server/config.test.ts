@@ -92,6 +92,7 @@ describe('loadConfig', () => {
       maxDropFiles: 50,
       keyDailyBytes: 5 * GiB,
       keyLiveBytes: 5 * GiB,
+      keyLiveFiles: 10_000,
       maxTotalBytes: 20 * GiB,
       maxTotalFiles: 100_000,
       minFreeBytes: 5 * GiB,

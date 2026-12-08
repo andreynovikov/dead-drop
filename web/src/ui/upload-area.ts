@@ -100,10 +100,15 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     session.api.checkKey(key).then(
       (result) => {
         if (seq !== checkSeq) return;
-        keyField.setMessage(
-          strings.keyOk(Math.min(result.remainingDailyBytes, result.remainingLiveBytes)),
-          'ok',
-        );
+        if (result.remainingLiveFiles < 1) {
+          // The key is good, so it's kept, but it may store no more files (review M2).
+          keyField.setMessage(strings.errors.QUOTA_KEY_LIVE);
+        } else {
+          keyField.setMessage(
+            strings.keyOk(Math.min(result.remainingDailyBytes, result.remainingLiveBytes)),
+            'ok',
+          );
+        }
         saveUploadKey(key);
         showForget();
       },

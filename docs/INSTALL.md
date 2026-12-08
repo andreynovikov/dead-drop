@@ -508,6 +508,7 @@ setting.
 | `DD_MIN_FREE_PERCENT` | `10`     | …this percentage of the disk (0–99). Checked when an upload starts and again every 64 MiB written; an upload that crosses the floor is stopped. New uploads also need this percentage of the filesystem's inodes free. |
 | `DD_KEY_DAILY_BYTES`  | `5GiB`   | Default per-key volume in any rolling 24 hours (uploads in progress count; cancelled ones don't). Overridable per key with `keys add --daily`.                                                                         |
 | `DD_KEY_LIVE_BYTES`   | `5GiB`   | Default per-key amount stored at once. Overridable per key with `keys add --live`.                                                                                                                                     |
+| `DD_KEY_LIVE_FILES`   | `10000`  | Default per-key number of files stored at once, including uploads in progress. Overridable per key with `keys add --files`. Empty files cost no bytes, so this is what limits one key's share of them.                 |     |
 
 These must be consistent, or the server won't start: `DD_MAX_FILE_BYTES` ≤ `DD_MAX_DROP_BYTES` ≤
 `DD_MAX_TOTAL_BYTES`, `DD_MAX_DROP_FILES` ≤ `DD_MAX_TOTAL_FILES`, and `DD_MAX_FILE_BYTES` must not exceed
@@ -587,7 +588,7 @@ install option provides:
 
 ```sh
 dead-drop keys add alice                                 # prints the key once
-dead-drop keys add "partner team" --expires 2026-12-31 --live 2GiB --daily 5GiB
+dead-drop keys add "partner team" --expires 2026-12-31 --live 2GiB --daily 5GiB --files 500
 dead-drop keys list                                      # status, expiry, quotas, usage
 dead-drop keys revoke alice                              # stop accepting it
 dead-drop keys revoke alice --purge                      # …and delete everything uploaded with it
@@ -600,6 +601,8 @@ dead-drop keys help
   can't be recovered, so revoke it and add a new one.
 - `--expires` takes `YYYY-MM-DD` (valid through that day, UTC), an ISO timestamp with a time zone, or a
   duration such as `30d`.
+- `--daily` and `--live` take sizes (`500MiB`, `2GB`); `--files` takes a count. Each overrides the
+  server's default (`DD_KEY_DAILY_BYTES`, `DD_KEY_LIVE_BYTES`, `DD_KEY_LIVE_FILES`) for that key.
 - Changes reach the running server within about 2 seconds. A revoked key stops uploads in progress.
 - Labels are unique among active keys (ignoring case); `revoke` accepts a label or the key's ID from
   `keys list`.

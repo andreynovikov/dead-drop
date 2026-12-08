@@ -196,6 +196,26 @@ describe('quotas, each at its exact boundary', () => {
       await ctx.begin(b, 0);
     }));
 
+  test('QUOTA_KEY_LIVE: per-key --files and DD_KEY_LIVE_FILES, across drops', () =>
+    scenario(
+      { env: { DD_KEY_LIVE_FILES: '3' }, keys: { alice: ['--files', '2'], bob: [] } },
+      async (ctx) => {
+        const [a, b] = [await ctx.open(), await ctx.open()];
+        await ctx.publish(a, 0); // empty files count too: they are what this limit is for
+        const reserved = await ctx.begin(b, 0);
+        await rejectsWith(ctx.begin(a, 0), 'QUOTA_KEY_LIVE');
+        await cancel(b, reserved.uploadId);
+        await ctx.publish(b, 5);
+        await rejectsWith(ctx.begin(b, 0), 'QUOTA_KEY_LIVE');
+
+        // bob has the server's default of 3.
+        await ctx.publish(a, 0, 'bob');
+        await ctx.publish(b, 0, 'bob');
+        await ctx.begin(b, 0, 'bob');
+        await rejectsWith(ctx.begin(a, 0, 'bob'), 'QUOTA_KEY_LIVE');
+      },
+    ));
+
   test('QUOTA_GLOBAL: DD_MAX_TOTAL_BYTES across drops and keys', () =>
     scenario(
       {

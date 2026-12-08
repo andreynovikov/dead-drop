@@ -178,6 +178,7 @@ export function createApiRouter(services: Services): Router {
         ok: true,
         remainingDailyBytes: Math.max(0, room.dailyBytes),
         remainingLiveBytes: Math.max(0, room.liveBytes),
+        remainingLiveFiles: Math.max(0, room.liveFiles),
         expiresAt: key.expiresAt ?? null,
       };
       sendJson(res, 200, response);

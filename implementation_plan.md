@@ -113,7 +113,7 @@ The format is frozen by golden vectors computed independently with node:crypto (
 | `POST /api/v1/pow`                          | —              | Issue a stateless, HMAC-signed challenge (2 min, single use). Body `{}` as `application/json`                                                                           |
 | `POST /api/v1/session`                      | PoW in body    | `{lookupId, pow}` → `{ticket, expiresAt, files[], usage}`                                                                                                               |
 | `GET /api/v1/files`                         | ticket         | Refresh the listing: encrypted meta, sizes, expiry, burn flag, claimed state                                                                                            |
-| `POST /api/v1/keys/check`                   | `X-Upload-Key` | Validate a key before sending bytes → `{ok, remainingDailyBytes, remainingLiveBytes, expiresAt}`                                                                        |
+| `POST /api/v1/keys/check`                   | `X-Upload-Key` | Validate a key before sending bytes → `{ok, remainingDailyBytes, remainingLiveBytes, remainingLiveFiles, expiresAt}`                                                    |
 | `POST /api/v1/uploads`                      | ticket + key   | `{size, chunkCount, fileSalt, meta, ttlSeconds, burn, requestId?}` → reserve quota → `{uploadId, fileId}`; a repeat with the same `requestId` gets the same open upload |
 | `PUT /api/v1/uploads/{uploadId}/chunks/{i}` | ticket         | Raw ciphertext chunk; `Content-Length` must be its exact length; idempotent re-PUT                                                                                      |
 | `POST /api/v1/uploads/{uploadId}/complete`  | ticket + key   | All chunks present, same key as at init → atomically publish the file; a repeat within 10 min gets the same file                                                        |
@@ -139,7 +139,7 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 ```
 /data
 ├─ instance.json          {formatVersion, kdfSalt, kdfIterations, serverSecret, createdAt}  (0600, created on first start)
-├─ keys.json              CLI-owned (0600): {version:1, keys:[{id, label, sha256, createdAt, expiresAt?, quota:{dailyBytes?, liveBytes?}, revokedAt?, purge?}]}
+├─ keys.json              CLI-owned (0600): {version:1, keys:[{id, label, sha256, createdAt, expiresAt?, quota:{dailyBytes?, liveBytes?, liveFiles?}, revokedAt?, purge?}]}
 ├─ keys.json.lock         held by a running `keys add|revoke` (PID inside)
 ├─ key-usage.json         server-owned: {version:1, keys:{<keyId>: {totalBytes, hourly24h:[[hourStartMs, bytes]…], lastUsedDay}}}  (flushed ≤ 60 s)
 └─ drops/<dropKey>/
@@ -170,6 +170,7 @@ The app sets these headers itself: a strict CSP (`default-src 'self'`, no inline
 | `DD_MAX_FILE_BYTES`                                   | 1 GiB                                | Per file (plaintext)                                                                                                                                                                               |
 | `DD_MAX_DROP_BYTES` / `DD_MAX_DROP_FILES`             | 2 GiB / 50                           | Per password                                                                                                                                                                                       |
 | `DD_KEY_DAILY_BYTES` / `DD_KEY_LIVE_BYTES`            | 5 GiB / 5 GiB                        | Per key, rolling 24 h / currently stored (CLI can override per key)                                                                                                                                |
+| `DD_KEY_LIVE_FILES`                                   | 10,000                               | Per key, files currently stored plus uploading (CLI can override per key, `--files`). Empty files cost no byte quota (review M2)                                                                   |
 | `DD_MAX_TOTAL_BYTES`                                  | 20 GiB                               | Global stored + reserved                                                                                                                                                                           |
 | `DD_MAX_TOTAL_FILES`                                  | 100,000                              | Global files stored + uploading. Empty files cost no byte quota; this bounds the index and the inodes used                                                                                         |
 | `DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`           | 5 GiB / 10                           | Refuse new uploads below max(of both). Re-checked every 64 MiB written; an upload that crosses the floor is aborted. The percentage also applies to free inodes, where the filesystem reports them |
@@ -261,7 +262,7 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 
 ### M3 — Upload keys & CLI
 
-- `keys.json` schema; `dead-drop keys add <label> [--expires DATE] [--daily SIZE] [--live SIZE]` prints the key once; `keys list` shows stats; `keys revoke <label> [--purge]`.
+- `keys.json` schema; `dead-drop keys add <label> [--expires DATE] [--daily SIZE] [--live SIZE] [--files N]` prints the key once; `keys list` shows stats; `keys revoke <label> [--purge]`.
 - Hot reload (a data-directory watcher, plus a 2 s poll as the safety net, keeping the last good set on parse errors); expiry; `uploadsEnabled`; `POST /keys/check`; `key-usage.json` persistence (rolling 24 h hourly buckets, last-used day).
 - **Tests:** CLI against a temp dir (add/list/revoke, duplicate labels, bad dates and sizes). Integration: with an empty key list uploads are disabled; a new key works within 3 s; a revoked or expired key is rejected; `--purge` removes that key's files and nobody else's; a malformed `keys.json` keeps the old keys.
 - **As built:** key IDs are 8 random base64url characters that never start with "-": the CLI takes an ID as an argument (`keys revoke <id>`), where a leading "-" would read as an option. An existing ID that does needs `--` before it.

@@ -158,6 +158,7 @@ describe('key lifecycle', () => {
       ok: true,
       remainingDailyBytes: 5 * GiB,
       remainingLiveBytes: 10 * MiB - 3 * MiB,
+      remainingLiveFiles: 10_000 - 2, // alice has two files stored
       expiresAt: null,
     });
     const carolReply = await checkKey(server, carol.key);
@@ -167,14 +168,13 @@ describe('key lifecycle', () => {
   test('uploads in progress count against what remains, until they are released', async () => {
     const drop = await openDrop(server);
     const remaining = async () => {
-      const { remainingDailyBytes, remainingLiveBytes } = (await checkKey(server, alice.key))
-        .body as KeyCheckResponse;
-      return [remainingDailyBytes, remainingLiveBytes];
+      const r = (await checkKey(server, alice.key)).body as KeyCheckResponse;
+      return [r.remainingDailyBytes, r.remainingLiveBytes, r.remainingLiveFiles];
     };
     const { uploadId } = await begin(drop, alice.key, 2 * MiB);
-    assert.deepEqual(await remaining(), [5 * GiB - 2 * MiB, 10 * MiB - 3 * MiB - 2 * MiB]);
+    assert.deepEqual(await remaining(), [5 * GiB - 2 * MiB, 10 * MiB - 3 * MiB - 2 * MiB, 9997]);
     await cancel(drop, uploadId);
-    assert.deepEqual(await remaining(), [5 * GiB, 10 * MiB - 3 * MiB]);
+    assert.deepEqual(await remaining(), [5 * GiB, 10 * MiB - 3 * MiB, 9998]);
   });
 
   test('missing, malformed and unknown keys', async () => {

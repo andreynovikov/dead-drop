@@ -39,12 +39,13 @@ export interface CliIo {
 export const KEYS_USAGE = `Usage: dead-drop keys <command>
 
 Commands:
-  add <label> [--expires WHEN] [--daily SIZE] [--live SIZE]
+  add <label> [--expires WHEN] [--daily SIZE] [--live SIZE] [--files N]
       Create an upload key and print it (once). Quote labels that contain spaces.
       WHEN: YYYY-MM-DD (valid through that day, UTC), an ISO timestamp with a
             time zone, or a duration from now such as 30d.
       SIZE: e.g. 500MiB or 2GB. --daily caps bytes per rolling 24 h, --live caps
             bytes stored at once (defaults: DD_KEY_DAILY_BYTES, DD_KEY_LIVE_BYTES).
+      N:    --files caps files stored at once (default: DD_KEY_LIVE_FILES).
   list
       Show every key with its status and usage.
   revoke <label|id> [--purge]
@@ -122,6 +123,13 @@ function option<T>(
   }
 }
 
+function positiveCount(text: string): number {
+  if (!/^\d{1,9}$/.test(text.trim()) || Number(text) < 1) {
+    throw new RangeError('must be a whole number from 1');
+  }
+  return Number(text);
+}
+
 function positiveBytes(text: string): number {
   const bytes = parseBytes(text);
   if (bytes <= 0) throw new RangeError('must be more than 0 bytes');
@@ -173,6 +181,7 @@ async function add(args: readonly string[], io: CliIo): Promise<number> {
       expires: { type: 'string' },
       daily: { type: 'string' },
       live: { type: 'string' },
+      files: { type: 'string' },
     },
     allowPositionals: true,
   });
@@ -184,17 +193,18 @@ async function add(args: readonly string[], io: CliIo): Promise<number> {
   const expiresAt = option('expires', values.expires, (t) => parseExpiry(t, now));
   const dailyBytes = option('daily', values.daily, positiveBytes);
   const liveBytes = option('live', values.live, positiveBytes);
+  const liveFiles = option('files', values.files, positiveCount);
   const config = loadConfig(io.env);
 
   const { record, key } = await updateKeys(config, (file) =>
-    addKey(file, { label, expiresAt, dailyBytes, liveBytes }, now),
+    addKey(file, { label, expiresAt, dailyBytes, liveBytes, liveFiles }, now),
   );
 
-  const { dailyBytes: daily, liveBytes: live } = keyLimits(record, config.limits);
+  const { dailyBytes: daily, liveBytes: live, liveFiles: files } = keyLimits(record, config.limits);
   const lines = [
     `Added upload key "${record.label}" (id ${record.id}).`,
     `  expires: ${record.expiresAt === undefined ? 'never' : minute(record.expiresAt)}`,
-    `  quotas:  ${formatBytes(daily)} per 24 h, ${formatBytes(live)} stored at once`,
+    `  quotas:  ${formatBytes(daily)} per 24 h, ${formatBytes(live)} and ${files} files stored at once`,
   ];
   if (Math.min(daily, live) < config.limits.maxFileBytes) {
     lines.push(
@@ -271,16 +281,16 @@ async function list(args: readonly string[], io: CliIo): Promise<number> {
   const rows = file.keys.map((k) => {
     const used = usage.get(k.id);
     const live = stored.get(k.id) ?? { files: 0, bytes: 0 };
-    const { dailyBytes: daily, liveBytes: liveLimit } = keyLimits(k, config.limits);
+    const limits = keyLimits(k, config.limits);
     return [
       k.id,
       k.label,
       status(k, live.files),
       day(k.createdAt),
       k.expiresAt === undefined ? 'never' : minute(k.expiresAt),
-      `${formatBytes(used?.dailyBytes ?? 0)} / ${formatBytes(daily)}`,
-      `${formatBytes(live.bytes)} / ${formatBytes(liveLimit)}`,
-      String(live.files),
+      `${formatBytes(used?.dailyBytes ?? 0)} / ${formatBytes(limits.dailyBytes)}`,
+      `${formatBytes(live.bytes)} / ${formatBytes(limits.liveBytes)}`,
+      `${live.files} / ${limits.liveFiles}`,
       formatBytes(used?.totalBytes ?? 0),
       used?.lastUsedDay ?? 'never',
     ];

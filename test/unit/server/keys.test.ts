@@ -53,11 +53,11 @@ describe('addKey', () => {
   test('stores expiry and quotas', () => {
     const { record } = addKey(
       EMPTY_KEYS_FILE,
-      { label: 'bob', expiresAt: NOW + DAY, dailyBytes: 100, liveBytes: 200 },
+      { label: 'bob', expiresAt: NOW + DAY, dailyBytes: 100, liveBytes: 200, liveFiles: 3 },
       NOW,
     );
     assert.equal(record.expiresAt, NOW + DAY);
-    assert.deepEqual(record.quota, { dailyBytes: 100, liveBytes: 200 });
+    assert.deepEqual(record.quota, { dailyBytes: 100, liveBytes: 200, liveFiles: 3 });
   });
 
   test('keys and IDs are unique', () => {

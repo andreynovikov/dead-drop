@@ -464,13 +464,13 @@ export class UploadService {
   keyRoom(key: KeyRecord): KeyLimits {
     const { config, store, keyUsage } = this.options;
     const limits = keyLimits(key, config.limits);
-    const reserved = sum(
-      [...this.uploads.values()].filter((u) => u.request.keyId === key.id),
-      (u) => u.request.size,
-    );
+    const ofKey = [...this.uploads.values()].filter((u) => u.request.keyId === key.id);
+    const reserved = sum(ofKey, (u) => u.request.size);
+    const stored = store.keyQuotaUsage(key.id);
     return {
       dailyBytes: limits.dailyBytes - keyUsage.dailyBytes(key.id) - reserved,
-      liveBytes: limits.liveBytes - store.keyQuotaUsage(key.id).bytes - reserved,
+      liveBytes: limits.liveBytes - stored.bytes - reserved,
+      liveFiles: limits.liveFiles - stored.files - ofKey.length,
     };
   }
 
@@ -506,6 +506,9 @@ export class UploadService {
     }
     if (size > room.liveBytes) {
       fail('QUOTA_KEY_LIVE', 'This upload key has too much stored already');
+    }
+    if (room.liveFiles < 1) {
+      fail('QUOTA_KEY_LIVE', 'This upload key has too many files stored already');
     }
     const totals = store.totals();
     if (totals.bytes + sum(inFlight, bytesOf) + size > limits.maxTotalBytes) {

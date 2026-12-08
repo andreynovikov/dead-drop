@@ -219,6 +219,8 @@ export interface KeyCheckResponse {
   readonly ok: true;
   readonly remainingDailyBytes: number;
   readonly remainingLiveBytes: number;
+  /** Files the key may still store; 0 refuses every upload with QUOTA_KEY_LIVE. */
+  readonly remainingLiveFiles: number;
   readonly expiresAt: number | null;
 }
 

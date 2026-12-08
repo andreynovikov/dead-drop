@@ -62,7 +62,10 @@ describe('dead-drop keys', () => {
       assert.equal(result.stdout, `${key}\n`, 'stdout is just the key');
       assert.match(result.stderr, /Added upload key "alice" \(id [\w-]{8}\)/);
       assert.match(result.stderr, /expires: never/);
-      assert.match(result.stderr, /quotas: {2}5 GiB per 24 h, 5 GiB stored at once/);
+      assert.match(
+        result.stderr,
+        /quotas: {2}5 GiB per 24 h, 5 GiB and 10000 files stored at once/,
+      );
       assert.ok(!result.stderr.includes(key));
 
       const text = await keysFile();
@@ -86,15 +89,21 @@ describe('dead-drop keys', () => {
         '1.5GiB',
         '--live',
         '2GB',
+        '--files',
+        '500',
       );
       assert.equal(result.code, 0);
       assert.match(result.stderr, /expires: 2027-01-01 00:00 UTC/);
-      assert.match(result.stderr, /1\.5 GiB per 24 h, 1\.9 GiB stored at once/);
+      assert.match(result.stderr, /1\.5 GiB per 24 h, 1\.9 GiB and 500 files stored at once/);
       assert.doesNotMatch(result.stderr, /note:/);
       const [record] = (await readKeys(dataDir)).keys;
       assert.equal(record?.label, 'Team Berlin');
       assert.equal(record?.expiresAt, Date.UTC(2027, 0, 1));
-      assert.deepEqual(record?.quota, { dailyBytes: 1.5 * 1024 ** 3, liveBytes: 2e9 });
+      assert.deepEqual(record?.quota, {
+        dailyBytes: 1.5 * 1024 ** 3,
+        liveBytes: 2e9,
+        liveFiles: 500,
+      });
 
       const relative = await keys('add', 'temp', '--expires', '7d');
       assert.equal((await readKeys(dataDir)).keys[1]?.expiresAt, NOW + 7 * DAY);
@@ -116,6 +125,9 @@ describe('dead-drop keys', () => {
       [['--daily', '0'], /--daily: must be more than 0 bytes/],
       [['--live', '1PB'], /--live: unknown size unit/],
       [['--live'], /argument missing/],
+      [['--files', '0'], /--files: must be a whole number from 1/],
+      [['--files', '2.5'], /--files: must be a whole number from 1/],
+      [['--files', '1e3'], /--files: must be a whole number from 1/],
     ];
     for (const [options, pattern] of badOptions) {
       test(`rejects ${options.join(' ')}`, async () => {
@@ -234,7 +246,7 @@ describe('dead-drop keys', () => {
     });
 
     test('shows status, quotas and usage per key', async () => {
-      const alice = await addKeyWithCli(dataDir, 'alice', '--live', '2GiB');
+      const alice = await addKeyWithCli(dataDir, 'alice', '--live', '2GiB', '--files', '50');
       const bob = await addKeyWithCli(dataDir, 'bob', '--expires', '1h');
       await addKeyWithCli(dataDir, 'carol');
       await keys('revoke', 'carol', '--purge');
@@ -269,7 +281,7 @@ describe('dead-drop keys', () => {
       assert.match(
         row('alice'),
         new RegExp(
-          `^${alice.record.id}\\s+alice\\s+active\\s+\\d{4}-\\d\\d-\\d\\d\\s+never\\s+4 MiB / 5 GiB\\s+3 MiB / 2 GiB\\s+1\\s+10 MiB\\s+2026-12-07$`,
+          `^${alice.record.id}\\s+alice\\s+active\\s+\\d{4}-\\d\\d-\\d\\d\\s+never\\s+4 MiB / 5 GiB\\s+3 MiB / 2 GiB\\s+1 / 50\\s+10 MiB\\s+2026-12-07$`,
         ),
       );
       assert.match(row('bob'), /\sactive\s/);

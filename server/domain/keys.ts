@@ -25,6 +25,8 @@ export interface KeyQuota {
   readonly dailyBytes?: number;
   /** Bytes stored at once; absent → DD_KEY_LIVE_BYTES. */
   readonly liveBytes?: number;
+  /** Files stored at once; absent → DD_KEY_LIVE_FILES. */
+  readonly liveFiles?: number;
 }
 
 export interface KeyRecord {
@@ -63,22 +65,29 @@ export function hashKey(key: string): string {
   return createHash('sha256').update(key, 'utf8').digest('hex');
 }
 
-/** A key's byte limits: its own quotas, or the server's defaults where it has none. */
+/** A key's limits: its own quotas, or the server's defaults where it has none. */
 export interface KeyLimits {
   /** Bytes uploaded in any 24 hours. */
   readonly dailyBytes: number;
   /** Bytes stored at once. */
   readonly liveBytes: number;
+  /** Files stored at once: empty files cost no bytes, so only this limits them (review M2). */
+  readonly liveFiles: number;
 }
 
-/** The one place that resolves a key's limits (DD_KEY_DAILY_BYTES, DD_KEY_LIVE_BYTES). */
+/** The one place that resolves a key's limits (DD_KEY_DAILY_BYTES, …_LIVE_BYTES, …_LIVE_FILES). */
 export function keyLimits(
   record: KeyRecord,
-  defaults: { readonly keyDailyBytes: number; readonly keyLiveBytes: number },
+  defaults: {
+    readonly keyDailyBytes: number;
+    readonly keyLiveBytes: number;
+    readonly keyLiveFiles: number;
+  },
 ): KeyLimits {
   return {
     dailyBytes: record.quota.dailyBytes ?? defaults.keyDailyBytes,
     liveBytes: record.quota.liveBytes ?? defaults.keyLiveBytes,
+    liveFiles: record.quota.liveFiles ?? defaults.keyLiveFiles,
   };
 }
 
@@ -109,7 +118,7 @@ const RECORD_FIELDS = new Set([
   'revokedAt',
   'purge',
 ]);
-const QUOTA_FIELDS = new Set(['dailyBytes', 'liveBytes']);
+const QUOTA_FIELDS = new Set(['dailyBytes', 'liveBytes', 'liveFiles']);
 
 const isTime = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -183,6 +192,7 @@ export function parseKeysFile(value: unknown): KeysFile {
       quota = {
         ...(isPositive(q.dailyBytes) && { dailyBytes: q.dailyBytes }),
         ...(isPositive(q.liveBytes) && { liveBytes: q.liveBytes }),
+        ...(isPositive(q.liveFiles) && { liveFiles: q.liveFiles }),
       };
     }
 
@@ -222,6 +232,7 @@ export interface NewKeyOptions {
   readonly expiresAt?: number;
   readonly dailyBytes?: number;
   readonly liveBytes?: number;
+  readonly liveFiles?: number;
 }
 
 export interface AddedKey {
@@ -253,7 +264,7 @@ export function addKey(
   if (options.expiresAt !== undefined && options.expiresAt <= now) {
     throw new KeyCommandError('the expiry must be in the future');
   }
-  for (const quota of [options.dailyBytes, options.liveBytes]) {
+  for (const quota of [options.dailyBytes, options.liveBytes, options.liveFiles]) {
     if (quota !== undefined && !isPositive(quota)) {
       throw new KeyCommandError('quotas must be positive');
     }
@@ -274,6 +285,7 @@ export function addKey(
     quota: {
       ...(options.dailyBytes !== undefined && { dailyBytes: options.dailyBytes }),
       ...(options.liveBytes !== undefined && { liveBytes: options.liveBytes }),
+      ...(options.liveFiles !== undefined && { liveFiles: options.liveFiles }),
     },
   };
   return { file: { version: 1, keys: [...file.keys, record] }, record, key };
