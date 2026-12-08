@@ -52,7 +52,7 @@ File references are `path:line` at `c139b29`.
 | I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Open                                                |
 | I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Open                                                |
 | I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open                                                |
-| D   | —        | Docs                | Documentation drift                                                                        | Open                                                |
+| D   | —        | Docs                | Documentation drift                                                                        | Fixed                                               |
 | T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    | Open                                                |
 | X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              | Open                                                |
 
@@ -723,6 +723,12 @@ the other file. Key the cache by `id + fileSalt + meta`.
   (`Dockerfile:40-41`); busybox `wget -q -O /dev/null` is far cheaper.
 
 ## Documentation drift (D)
+
+**Status:** Fixed. The chunk-timing claim went with M4 (an inactivity limit; the plan and
+`server/http/server.ts` now give the ~335 kbit/s figure for three parallel chunks). §2 of the plan was
+corrected with L9. The systemd unit's comment now points to the CLI wrapper of `docs/INSTALL.md` §5.5, which
+reads `/etc/dead-drop/env`, and to §8 for settings. `DD_LOG_LEVEL=debug` now shows `upload.chunk_cut` and
+`chunk.download_cut` (M8).
 
 **Confirmed.**
 
