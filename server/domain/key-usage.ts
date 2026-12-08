@@ -6,7 +6,7 @@
 import { join } from 'node:path';
 import { readJsonFile, writeFileAtomic } from '../lib/atomic-fs.ts';
 import type { Clock } from '../lib/clock.ts';
-import type { Logger } from '../lib/logger.ts';
+import { errorCode, type Logger } from '../lib/logger.ts';
 import { KEY_ID_PATTERN } from './records.ts';
 
 export const KEY_USAGE_FILE = 'key-usage.json';
@@ -184,9 +184,7 @@ export class KeyUsage {
       await writeFileAtomic(this.path, `${JSON.stringify({ version: 1, keys }, null, 2)}\n`);
     } catch (err) {
       this.dirty = true;
-      this.logger.error('key_usage.flush_failed', {
-        error: err instanceof Error ? err.name : 'unknown',
-      });
+      this.logger.error('key_usage.flush_failed', { error: errorCode(err) });
     }
   }
 }

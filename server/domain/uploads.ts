@@ -104,6 +104,22 @@ function isNoSpace(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOSPC';
 }
 
+/** The client stopped sending mid-chunk: cancelled, lost its connection, or the server is stopping. */
+class BodyCut extends Error {
+  override readonly name = 'BodyCut';
+}
+
+/** `body`, except that a failure to read it surfaces as BodyCut; a failed write stays itself. */
+async function* fromClient(body: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  try {
+    for await (const piece of body) yield piece;
+  } catch {
+    // Only the body's own failures land here: one thrown by the consumer (say, a failed write)
+    // closes this generator through return(), which skips catch blocks.
+    throw new BodyCut();
+  }
+}
+
 export class UploadService {
   private readonly options: UploadServiceOptions;
   private readonly uploads = new Map<string, Upload>();
@@ -204,7 +220,7 @@ export class UploadService {
       const handle = await open(upload.partPath, 'r+');
       try {
         let offset = cipherChunkOffset(upload.request.size, index);
-        for await (const piece of body) {
+        for await (const piece of fromClient(body)) {
           received += piece.length;
           // If the upload was cancelled meanwhile, drain (bounded by Content-Length) but don't write.
           if (upload.state !== 'open' || received > expected) continue;
@@ -215,6 +231,13 @@ export class UploadService {
         await handle.close();
       }
     } catch (err) {
+      if (err instanceof BodyCut) {
+        // A client's doing, not the server's: an error line for each would hide real failures.
+        this.options.logger.debug('upload.chunk_cut', { bytes: received });
+        throw new ApiError('BAD_CHUNK', `Chunk ${index} was incomplete`);
+      }
+      // Cancelled meanwhile: its part file may be gone already (ENOENT on open).
+      if (upload.state !== 'open') throw new ApiError('NOT_FOUND', 'The upload was cancelled');
       if (isNoSpace(err)) {
         await this.abort(upload, 'disk');
         throw new ApiError(

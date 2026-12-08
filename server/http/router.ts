@@ -15,12 +15,15 @@ export type RouteMatch =
       readonly kind: 'found';
       readonly handler: RouteHandler;
       readonly params: Record<string, string>;
+      /** The route as registered, e.g. `/api/v1/files/:fileId`: loggable, it holds no IDs. */
+      readonly route: string;
     }
   | { readonly kind: 'method-not-allowed'; readonly allow: string }
   | { readonly kind: 'not-found' };
 
 interface Route {
   readonly method: string;
+  readonly path: string;
   readonly pattern: RegExp;
   readonly keys: readonly string[];
   readonly handler: RouteHandler;
@@ -40,7 +43,7 @@ export class Router {
         return '([^/]+)';
       })
       .join('/');
-    this.routes.push({ method, pattern: new RegExp(`^${source}$`), keys, handler });
+    this.routes.push({ method, path, pattern: new RegExp(`^${source}$`), keys, handler });
     return this;
   }
 
@@ -57,7 +60,7 @@ export class Router {
       route.keys.forEach((key, i) => {
         params[key] = m[i + 1] ?? '';
       });
-      return { kind: 'found', handler: route.handler, params };
+      return { kind: 'found', handler: route.handler, params, route: route.path };
     }
     return allowed.length > 0
       ? { kind: 'method-not-allowed', allow: [...new Set(allowed)].join(', ') }

@@ -3,6 +3,7 @@ import { statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Config } from '../config.ts';
 import type { Clock } from '../lib/clock.ts';
+import { LogTally } from '../lib/log-tally.ts';
 import type { Logger } from '../lib/logger.ts';
 import { FileService } from './files.ts';
 import { type Instance, loadOrCreateInstance } from './instance.ts';
@@ -21,6 +22,8 @@ import { type StatDisk, UploadService } from './uploads.ts';
 const POW_ISSUES_PER_SESSION = 4;
 /** The UI checks a key when the field loses focus; that shouldn't hit the session budget. */
 const KEY_CHECKS_PER_SESSION = 4;
+/** Refusals by the rate limits are logged as one line per bucket and interval, with a count. */
+export const RATE_LOG_MS = 60_000;
 
 export interface Services {
   readonly config: Config;
@@ -43,9 +46,11 @@ export interface Services {
     readonly keyCheck: RateLimiter;
     readonly uploads: RateLimiter;
   };
+  /** Counts refusals by bucket; logged as `rate.limited` once a minute. */
+  readonly rateLog: LogTally;
   /**
-   * Stops background timers, waits for a sweep or key reload in progress, and flushes key usage.
-   * Call after the HTTP server has closed.
+   * Stops background timers, waits for a sweep or key reload in progress, and flushes key usage
+   * and the refusal counts. Call after the HTTP server has closed.
    */
   close(): Promise<void>;
 }
@@ -61,6 +66,7 @@ export interface ServiceOptions {
   readonly statDisk?: StatDisk;
   readonly diskRecheckBytes?: number;
   readonly sweepIntervalMs?: number;
+  readonly rateLogMs?: number;
 }
 
 /** Free and total bytes of the filesystem holding `path`. */
@@ -113,6 +119,9 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     options.usageFlushMs ?? USAGE_FLUSH_MS,
   );
   flushTimer.unref();
+  const rateLog = new LogTally(logger, 'rate.limited', 'bucket');
+  const rateLogTimer = setInterval(() => rateLog.flush(), options.rateLogMs ?? RATE_LOG_MS);
+  rateLogTimer.unref();
   sweeper.start(options.sweepIntervalMs ?? SWEEP_INTERVAL_MS);
 
   const perHour = config.rates.sessionsPerIpHour;
@@ -137,10 +146,13 @@ export async function createServices(options: ServiceOptions): Promise<Services>
       keyCheck: new RateLimiter(perHour * KEY_CHECKS_PER_SESSION, clock),
       uploads: new RateLimiter(config.rates.uploadsPerIpHour, clock),
     },
+    rateLog,
     close: async () => {
       keys.stop();
       sweeper.stop();
       clearInterval(flushTimer);
+      clearInterval(rateLogTimer);
+      rateLog.flush();
       await Promise.all([keys.idle(), sweeper.idle()]);
       await keyUsage.flush();
     },

@@ -28,7 +28,7 @@ File references are `path:line` at `c139b29`.
 | M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Open               |
 | M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed              |
 | M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Open               |
-| M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Open               |
+| M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Fixed              |
 | M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Open               |
 | M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Open               |
 | M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Open               |
@@ -243,6 +243,17 @@ the fix was reverted to check that they fail.
      exceeded.
 
 ### M7. Client disconnects log at error level; real failures look identical
+
+**Status:** Fixed. (1) `writeChunk` tells a body that failed (the client stopped sending) from a write that
+failed: the first is logged at debug as `upload.chunk_cut` and answered `BAD_CHUNK`; and any failure after a
+cancel answers `NOT_FOUND` (ENOENT on the removed part file included). (2) `http.unhandled` logs the route
+template (`PUT /api/v1/uploads/:uploadId/chunks/:index`, or `static`, `health`) and `errorCode(err)`;
+`key_usage.flush_failed` uses `errorCode` too. (3) was done by L1: `//[` gets a 400. (4) Refusals are counted
+per bucket (`LogTally`, `server/lib/log-tally.ts`) and logged once a minute as `rate.limited` with a `count`,
+and once more at shutdown. (5) `test/integration/failure-logs.test.ts` covers a mid-body disconnect (one debug
+line, the chunk can come again), a cancel overtaking a chunk (held at its disk check), a real failure (the
+part file removed under an open upload: route and `ENOENT`, no ID), and the refusal counts; each fix was
+reverted to check that its test fails.
 
 **Confirmed** (code, and reproduced by destroying a PUT mid-body).
 

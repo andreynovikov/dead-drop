@@ -467,6 +467,7 @@ describe('per-client upload limits', () => {
       for (let i = 0; i < 3; i++) await cancel(drop, (await ctx.begin(drop, 1)).uploadId);
       const err = await rejectsWith(ctx.begin(drop, 1), 'RATE_LIMITED');
       assert.ok((err.retryAfterSeconds ?? 0) > 0);
-      assert.match(ctx.server.logText(), /"event":"rate\.limited","bucket":"uploads"/);
+      ctx.server.services.rateLog.flush(); // refusals are logged once a minute, with a count
+      assert.match(ctx.server.logText(), /"event":"rate\.limited","bucket":"uploads","count":1\}/);
     }));
 });

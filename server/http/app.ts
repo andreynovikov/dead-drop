@@ -3,6 +3,7 @@ import { API_PREFIX, HEALTH_PATH, type HealthResponse } from '../../shared/contr
 import { ApiError } from '../domain/errors.ts';
 import type { Services } from '../domain/services.ts';
 import { buildBlockList, clientIp } from '../lib/ip.ts';
+import { errorCode } from '../lib/logger.ts';
 import { createApiRouter } from './api.ts';
 import { matchBasePath } from './base-path.ts';
 import { applySecurityHeaders } from './headers.ts';
@@ -18,7 +19,12 @@ export function createRequestHandler(services: Services): RequestHandler {
   const api = createApiRouter(services);
   const { basePath } = services.config;
 
-  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  /** `at.route` says what the request reached, for the log line if the handler throws. */
+  const handle = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    at: { route: string },
+  ): Promise<void> => {
     applySecurityHeaders(res);
     // Only the path matters; never trust or log the Host header.
     const requestPath = canonicalPath(req.url ?? '');
@@ -38,6 +44,7 @@ export function createRequestHandler(services: Services): RequestHandler {
     const pathname = place.path;
 
     if (pathname === HEALTH_PATH) {
+      at.route = 'health';
       if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
       const body: HealthResponse = { ok: true, version: services.version };
       return sendJson(res, 200, body);
@@ -47,6 +54,7 @@ export function createRequestHandler(services: Services): RequestHandler {
       const match = api.match(method, pathname);
       if (match.kind === 'not-found') return sendError(res, 'NOT_FOUND', 'Unknown API endpoint');
       if (match.kind === 'method-not-allowed') return methodNotAllowed(res, match.allow);
+      at.route = `${method} ${match.route}`;
       const ip = clientIp(req.socket.remoteAddress, req.headers['x-real-ip'], trustedProxies);
       try {
         await match.handler({ req, res, params: match.params, ip });
@@ -58,18 +66,21 @@ export function createRequestHandler(services: Services): RequestHandler {
     }
 
     if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
+    at.route = 'static';
     if (await serveStatic(services.config.webDir, pathname, req, res)) return;
     notFound(res);
   };
 
-  return (req, res) =>
-    handle(req, res).catch((err: unknown) => {
-      services.logger.error('http.unhandled', {
-        error: err instanceof Error ? err.name : 'unknown',
-      });
+  return (req, res) => {
+    const at = { route: 'none' };
+    return handle(req, res, at).catch((err: unknown) => {
+      // The route template and the errno (EIO, ENOSPC …): enough to tell failures apart, and
+      // never an ID, a path or a message.
+      services.logger.error('http.unhandled', { route: at.route, error: errorCode(err) });
       if (!res.headersSent) sendError(res, 'INTERNAL', 'Internal server error');
       else res.destroy();
     });
+  };
 }
 
 function notFound(res: ServerResponse): void {

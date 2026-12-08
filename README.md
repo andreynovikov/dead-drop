@@ -132,7 +132,10 @@ file record); an upgrade that changes it says so.
 ### Logs and monitoring
 
 The server logs JSON lines on stdout: events, byte counts and error codes, never addresses, drop IDs,
-passwords, keys or file names. `DD_LOG_LEVEL` sets the level (`debug`, `info`, `warn`, `error`).
+passwords, keys or file names. `DD_LOG_LEVEL` sets the level (`debug`, `info`, `warn`, `error`). Errors are
+the server's own failures: `http.unhandled` names the route and the error code (`EIO`, `ENOSPC` …). A client
+that gives up mid-upload is logged at `debug`. Refusals by the rate limits are logged once a minute per
+limit, with a count (`rate.limited`).
 `GET /healthz` (below `DD_BASE_PATH`, if set) answers `{"ok":true,"version":"…"}`; the Docker image uses
 it as its health check.
 

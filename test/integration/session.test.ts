@@ -354,8 +354,9 @@ describe('rate limits', () => {
     });
 
     test('rate-limit logs name the bucket, never the client', () => {
+      server.services.rateLog.flush(); // refusals are logged once a minute, with a count
       const logs = server.logText();
-      assert.match(logs, /"event":"rate\.limited","bucket":"session"/);
+      assert.match(logs, /"event":"rate\.limited","bucket":"session","count":\d+\}/);
       assert.doesNotMatch(logs, /203\.0\.113|2001:db8|198\.51\.100|127\.0\.0\.1/);
     });
   });

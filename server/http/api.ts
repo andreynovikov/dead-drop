@@ -51,12 +51,13 @@ export function createApiRouter(services: Services): Router {
     pow,
     tickets,
     limiters,
+    rateLog,
   } = services;
 
   const enforce = (limiter: RateLimiter, ip: string, bucket: string): void => {
     const result = limiter.take(rateLimitKey(ip));
     if (!result.ok) {
-      logger.info('rate.limited', { bucket });
+      rateLog.add(bucket); // logged once a minute per bucket, with a count
       throw new ApiError(
         'RATE_LIMITED',
         'Too many requests; try again later',
