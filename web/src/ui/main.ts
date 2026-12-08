@@ -1,28 +1,88 @@
-import { h } from './dom.ts';
+/**
+ * Entry point: loads the public config, checks that WebCrypto is there, then shows the unlock
+ * view; opening a drop swaps in the drop view, and "Lock" swaps back.
+ */
+import type { PublicConfig } from '../../../shared/contract.ts';
+import { ApiClient } from '../core/api.ts';
+import type { DropSession } from '../core/session.ts';
+import { alert, button, spinner, toast } from './components.ts';
+import { h, setChildren } from './dom.ts';
+import { type DropView, dropView } from './drop-view.ts';
 import { strings } from './strings.ts';
+import { unlockView } from './unlock-view.ts';
 
-function render(root: HTMLElement): void {
-  root.replaceChildren(
+function header(): HTMLElement {
+  return h(
+    'header',
+    { class: 'header' },
+    h('img', { src: '/favicon.svg', alt: '' }),
     h(
-      'header',
-      { class: 'header' },
-      h('img', { src: '/favicon.svg', alt: '' }),
-      h(
-        'div',
-        {},
-        h('h1', { class: 'title' }, strings.appName),
-        h('p', { class: 'muted' }, strings.tagline),
-      ),
-    ),
-    h(
-      'section',
-      { class: 'card' },
-      h('h2', { class: 'card-title' }, strings.underConstructionTitle),
-      h('p', { class: 'muted' }, strings.underConstructionBody),
+      'div',
+      {},
+      h('h1', { class: 'title' }, strings.appName),
+      h('p', { class: 'muted' }, strings.tagline),
     ),
   );
-  root.dataset.ready = 'true';
+}
+
+function start(root: HTMLElement): void {
+  const view = h('div', { class: 'view' });
+  root.replaceChildren(header(), view);
+  const api = new ApiClient();
+  let current: DropView | undefined;
+
+  const ready = (): void => {
+    root.dataset.ready = 'true';
+  };
+
+  const showUnlock = (config: PublicConfig): void => {
+    current?.destroy();
+    current = undefined;
+    setChildren(view, unlockView({ api, config, onOpen: (s) => showDrop(config, s) }));
+  };
+
+  const showDrop = (config: PublicConfig, session: DropSession): void => {
+    current = dropView({
+      session,
+      config,
+      onLock: () => {
+        showUnlock(config);
+        toast(strings.locked);
+      },
+    });
+    setChildren(view, current.el);
+  };
+
+  if (!window.isSecureContext || !globalThis.crypto?.subtle) {
+    setChildren(view, alert(strings.noCryptoTitle, strings.noCryptoBody, 'error'));
+    ready();
+    return;
+  }
+
+  const load = (): void => {
+    setChildren(view, h('p', { class: 'muted loading' }, spinner(), strings.loading));
+    api.config().then(
+      (config) => {
+        showUnlock(config);
+        ready();
+      },
+      () => {
+        const retry = button(strings.retry, { variant: 'outline', onClick: load });
+        setChildren(
+          view,
+          h(
+            'div',
+            { class: 'stack' },
+            alert(strings.configFailedTitle, strings.configFailedBody, 'error'),
+            retry,
+          ),
+        );
+        ready();
+      },
+    );
+  };
+  load();
 }
 
 const root = document.getElementById('app');
-if (root) render(root);
+if (root) start(root);

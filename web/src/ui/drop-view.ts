@@ -1,0 +1,144 @@
+/**
+ * The open drop (decision 17): its file list and the upload area in one view. The list refreshes
+ * every 20 s while the page is visible, after each upload and on demand. "Lock" drops the session
+ * and its derived keys and returns to the unlock view.
+ */
+import type { PublicConfig } from '../../../shared/contract.ts';
+import type { DropSession } from '../core/session.ts';
+import { alert, button, confirmDialog, icons } from './components.ts';
+import { h } from './dom.ts';
+import { isAbort } from './errors.ts';
+import { fileListView } from './file-list.ts';
+import { strings } from './strings.ts';
+import { type UploadArea, uploadArea } from './upload-area.ts';
+
+export const REFRESH_MS = 20_000;
+
+export interface DropViewOptions {
+  readonly session: DropSession;
+  readonly config: PublicConfig;
+  readonly onLock: () => void;
+}
+
+export interface DropView {
+  readonly el: HTMLElement;
+  /** Stops timers and uploads and removes page-wide listeners. */
+  destroy(): void;
+}
+
+export function dropView(options: DropViewOptions): DropView {
+  const { session, config } = options;
+  const controller = new AbortController();
+
+  const usage = h('p', { class: 'muted', 'data-usage': '' });
+  const showUsage = (): void => {
+    usage.textContent = strings.dropUsage(
+      session.usage.files,
+      session.usage.bytes,
+      config.limits.maxDropFiles,
+    );
+  };
+
+  // ── Refreshing ──
+  let refreshing: Promise<void> | undefined;
+  let again = false;
+  let lastRefresh = Date.now();
+
+  const refresh = (): Promise<void> => {
+    if (refreshing) {
+      again = true; // something changed while a refresh was in flight: run once more after it
+      return refreshing;
+    }
+    refreshing = (async () => {
+      do {
+        again = false;
+        try {
+          await session.refresh(controller.signal);
+          lastRefresh = Date.now();
+          files.setStatus('');
+          files.update();
+          showUsage();
+        } catch (err) {
+          if (controller.signal.aborted || isAbort(err)) return;
+          files.setStatus(strings.refreshFailed);
+        }
+      } while (again && !controller.signal.aborted);
+    })().finally(() => {
+      refreshing = undefined;
+    });
+    return refreshing;
+  };
+
+  const files = fileListView({ session, onRefresh: () => void refresh() });
+
+  const timer = setInterval(() => {
+    if (document.visibilityState === 'visible') void refresh();
+  }, REFRESH_MS);
+  const onVisible = (): void => {
+    if (document.visibilityState === 'visible' && Date.now() - lastRefresh >= REFRESH_MS) {
+      void refresh();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisible);
+
+  // ── Uploads ──
+  const uploads: UploadArea | undefined = config.uploadsEnabled
+    ? uploadArea({ session, config, onUploaded: () => void refresh() })
+    : undefined;
+  const uploadSection = uploads
+    ? uploads.el
+    : h(
+        'section',
+        { 'data-section': 'uploads-closed' },
+        alert(strings.uploadsClosedTitle, strings.uploadsClosedBody, 'warning'),
+      );
+
+  const guard = (event: BeforeUnloadEvent): void => {
+    if (!uploads?.busy) return;
+    event.preventDefault();
+    event.returnValue = strings.leaveWarning; // older browsers need it set; none show the text
+  };
+  window.addEventListener('beforeunload', guard);
+
+  const destroy = (): void => {
+    controller.abort();
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('beforeunload', guard);
+    uploads?.destroy();
+  };
+
+  // ── Lock ──
+  const lock = button([icons.lock(), strings.lock], {
+    variant: 'outline',
+    onClick: async () => {
+      if (uploads?.busy) {
+        const confirmed = await confirmDialog({
+          title: strings.lockTitle,
+          body: strings.lockBusy,
+          confirm: strings.lockConfirm,
+          destructive: true,
+        });
+        if (!confirmed) return;
+      }
+      destroy();
+      options.onLock();
+    },
+  });
+
+  showUsage();
+  const el = h(
+    'div',
+    { class: 'stack-lg', 'data-view': 'drop' },
+    h(
+      'section',
+      { class: 'card drop-header', 'aria-labelledby': 'drop-title' },
+      h('div', {}, h('h2', { class: 'card-title', id: 'drop-title' }, strings.dropTitle), usage),
+      lock,
+    ),
+    files.el,
+    uploadSection,
+  );
+
+  return { el, destroy };
+}

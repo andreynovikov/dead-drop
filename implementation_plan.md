@@ -13,7 +13,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M3 — Upload keys & CLI (hot reload, expiry, quotas, purge, stats)
 - [x] M4 — Upload pipeline & quota enforcement
 - [x] M5 — Download, claim/burn, delete, sweeper
-- [ ] M6 — UI: unlock view & upload
+- [x] M6 — UI: unlock view & upload
 - [ ] M7 — UI: download (SW streaming + Blob fallback), delete, download all
 - [ ] M8 — Hardening, Docker, nginx, full E2E on the container
 
@@ -186,7 +186,7 @@ Space is **reserved when an upload starts**: the declared size counts against th
 ```
 dead-drop/
 ├─ AGENTS.md · README.md · implementation_plan.md
-├─ package.json · tsconfig.json (+ tsconfig.web.json) · biome.json · playwright.config.ts
+├─ package.json · tsconfig.json (+ web, worker, e2e) · biome.json · playwright.config.ts
 ├─ shared/                 contract.ts (types, routes, error codes, format constants), encoding.ts, layout.ts
 ├─ server/
 │  ├─ cli.ts               entry: `dead-drop serve | keys add|list|revoke`
@@ -199,14 +199,14 @@ dead-drop/
 │  ├─ index.html · styles.css
 │  ├─ src/core/            business logic, no DOM: crypto, password, sha256, pow, api client, upload, download, session
 │  ├─ src/ui/              DOM rendering/events only; strings.ts holds every UI string
-│  ├─ src/workers/         pow.worker.ts
+│  ├─ src/workers/         pow.ts (→ /pow-worker.js), pow-protocol.ts
 │  ├─ src/sw.ts            service worker: turns a stream from the page into a browser download
 │  └─ dist/                build output (git-ignored)
 ├─ test/
 │  ├─ unit/{shared,server,web}/   node:test
 │  ├─ integration/         real server on an ephemeral port + temp data dir, driven by web/src/core in Node
 │  └─ helpers/
-├─ e2e/                    Playwright specs (4 projects)
+├─ e2e/                    Playwright specs (4 projects), server.ts, env.ts, fixtures.ts, helpers.ts
 ├─ scripts/                build-web.ts, dev.ts
 ├─ deploy/                 nginx/dead-drop.conf, systemd/dead-drop.service, docker-compose.example.yml
 └─ Dockerfile · .dockerignore
@@ -267,6 +267,7 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 - `index.html`, `styles.css` (shadcn tokens, light/dark from system, mobile-first, 44 px touch targets), components (button, input, card, dropzone, progress, toast, confirm dialog).
 - Password field with Generate, Copy and show/hide, plus validation. "Open drop" runs KDF and PoW in parallel (PoW in a worker) with staged progress. The drop view shows the list (auto-refresh every 20 s while visible) and the upload area: key field (remember/forget, checked on blur), TTL select, burn checkbox, drag-drop and browse, per-file progress, a `beforeunload` guard, and error codes mapped to messages in `strings.ts`. A "Lock" button clears keys from memory. Uploads-closed banner.
 - **E2E (4 projects):** generate → open → upload 3 files → list shows decrypted names; custom password < 12 blocked; invalid key message; uploads-closed banner; screenshots for desktop and mobile layouts.
+- **As built:** the PoW worker is a separate IIFE bundle (`/pow-worker.js`, checked by `tsconfig.worker.json`); if it can't start, the PoW runs on the page. The expiry presets are a segmented radio group, not a `<select>` (WebKit reports a `<select>` as a CSP violation). The upload key is remembered once the server accepts it; "Forget key" sits inside the key field. Uploads run one file at a time; a queued file can be cancelled, and a file over the size limit fails before any request. Decrypted names are shown with control and bidi-override characters removed (`web/src/core/filename.ts`). Claimed burn files are hidden from the list. Besides the 20 s timer, the list refreshes after each upload and on a "Refresh" button. E2E also covers cancel while opening, cancelling a queued file, the Lock confirmation and the `beforeunload` prompt during an upload, the remembered key, and the 20 s refresh (with `page.clock`). Two e2e servers: `main` (one key) and `closed` (no keys).
 
 ### M7 — UI: download, delete, download all
 

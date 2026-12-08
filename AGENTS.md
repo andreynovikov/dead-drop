@@ -38,12 +38,12 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
 | Command                           | What it does                                                                         |
 | --------------------------------- | ------------------------------------------------------------------------------------ |
 | `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080          |
-| `npm run build`                   | Production browser bundle into `web/dist` (minified, no source maps)                 |
+| `npm run build`                   | Production bundles into `web/dist`: `app.js` and `pow-worker.js` (minified, no maps) |
 | `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                  |
-| `npm run typecheck`               | `tsc` over three configs: `tsconfig.json`, `tsconfig.web.json`, `tsconfig.e2e.json`  |
+| `npm run typecheck`               | `tsc` over 4 configs: base (server, core, tests), web (DOM), worker (WebWorker), e2e |
 | `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                 |
 | `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                          |
-| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own server on port 4310)      |
+| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310 and 4311) |
 | `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                       |
 | `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout |
 
@@ -62,15 +62,17 @@ server/
 web/
   index.html, styles.css, favicon.svg   Copied as-is into web/dist
   src/core/        Browser business logic (crypto, password, PoW, API client, upload/download). No DOM.
-  src/ui/          DOM rendering and event wiring only. strings.ts holds every user-visible string.
-  src/workers/     Web workers (PoW solver), from M6
+  src/ui/          DOM rendering and event wiring only. strings.ts holds every user-visible string,
+                   errors.ts maps error codes to them, components.ts has the shared widgets
+  src/workers/     Web workers: pow.ts (built to /pow-worker.js); pow-protocol.ts holds its message types
   src/sw.ts        Service worker (streaming downloads), from M7
   dist/            Build output (git-ignored)
 test/
   unit/            node:test unit tests, mirroring source folders
   integration/     Real server on an ephemeral port + temp data dir; from M4 driven by web/src/core in Node
   helpers/         Test utilities (test server, raw HTTP, drop/upload driver, instrumented fetch, boundaries)
-e2e/               Playwright specs
+e2e/               Playwright specs, plus server.ts (starts a test server), env.ts (ports, key and log paths),
+                   fixtures.ts (the `test` with `pageWatch`) and helpers.ts (open a drop, enter the key, …)
 scripts/           build-web.ts, dev.ts
 deploy/            nginx / systemd / compose examples (M8)
 ```
@@ -150,13 +152,30 @@ deploy/            nginx / systemd / compose examples (M8)
 - Every test that touches IDs, tickets or IPs ends with a "logs never contain …" check over everything it sent.
 - Every security-relevant rule gets a negative test (traversal, tampering, replay, quota boundaries, etc.).
 - E2E runs on 4 Playwright projects: `desktop-chromium` (1366×768), `desktop-firefox`, `mobile-chromium`
-  (Pixel 7), `mobile-webkit` (iPhone 14). Specs fail on any console error or page error, and save a
-  screenshot via `testInfo.outputPath()` for visual review.
+  (Pixel 7), `mobile-webkit` (iPhone 14). Two servers start via `e2e/server.ts`, each with a fresh data dir
+  (`test-results/e2e-data-<name>`) and its output in `test-results/e2e-<name>.log`: `main` on 4310 with one
+  upload key (read it with `uploadKey()` from `e2e/env.ts`) and `closed` on 4311 with none. Both use a low
+  PoW difficulty and generous per-IP limits, because every test shares 127.0.0.1.
+- Specs import `test`/`expect` from `e2e/fixtures.ts`. Its auto fixture `pageWatch` fails the test on any
+  console error or page error. A test that expects an HTTP error declares it with `pageWatch.allowStatus()`;
+  pages from extra contexts join with `pageWatch.watch()`. Take screenshots for visual review with
+  `pageWatch.screenshot(page, name)` and close extra contexts with `pageWatch.closeContext()` (see Gotchas).
+- Hold a request with `page.route(pattern, () => undefined)` (or keep the `Route` and release it later) to
+  catch the UI mid-upload or mid-open, and use `page.clock` to test timers such as the 20 s list refresh.
 
 ## Gotchas
 
-- **Playwright screenshots under our CSP:** pass `caret: 'initial'`. The default (`'hide'`) injects a
-  `<style>` element, which the CSP blocks, and WebKit logs that as a console error.
+- **Playwright screenshots under our CSP:** a screenshot injects `<style>` elements, which the CSP blocks
+  and WebKit logs as console errors. `caret: 'initial'` stops one of them, but WebKit always gets
+  `<style>body {}</style>` (Playwright's animation sync). Closing a context also triggers it, because
+  Playwright screenshots the pages first. So use `pageWatch.screenshot()` and `pageWatch.closeContext()`,
+  which ignore that one message while they run.
+- **No `<select>` in the UI:** Linux WebKit (the `mobile-webkit` project) reports any `<select>` as a
+  `style-src-attr` CSP violation. Use radio buttons (the `.segmented` control), which suit few choices anyway.
+  Its radios are transparent and lie over their labels, so tests call `.check()` on the radio.
+- **Invisible characters in tests:** Biome's fixer rewrites `\u202E`-style escapes in strings into the literal
+  characters. Build such strings with `String.fromCodePoint()` so they stay readable.
+- `emulateMedia({ colorScheme })` starts the 0.15 s colour transitions; wait them out before a screenshot.
 - WebCrypto exists only in secure contexts. Dev and tests use `http://127.0.0.1`, which counts as secure;
   any other plain-HTTP host won't work.
 - Node type stripping doesn't run on files inside `node_modules`, and it requires erasable syntax (see above).

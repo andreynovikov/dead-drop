@@ -14,11 +14,9 @@ const outdir = resolve(webDir, 'dist');
 const STATIC_FILES = ['index.html', 'styles.css', 'favicon.svg'] as const;
 const watchMode = process.argv.includes('--watch');
 
-const options: BuildOptions = {
-  entryPoints: { app: resolve(webDir, 'src/ui/main.ts') },
+const common: BuildOptions = {
   outdir,
   bundle: true,
-  format: 'esm',
   platform: 'browser',
   target: ['es2022'],
   minify: !watchMode,
@@ -26,6 +24,16 @@ const options: BuildOptions = {
   legalComments: 'none',
   logLevel: 'info',
 };
+
+/** The page is an ES module; workers are classic scripts (module workers are less portable). */
+const builds: BuildOptions[] = [
+  { ...common, entryPoints: { app: resolve(webDir, 'src/ui/main.ts') }, format: 'esm' },
+  {
+    ...common,
+    entryPoints: { 'pow-worker': resolve(webDir, 'src/workers/pow.ts') },
+    format: 'iife',
+  },
+];
 
 async function copyStatic(): Promise<void> {
   await Promise.all(STATIC_FILES.map((f) => copyFile(resolve(webDir, f), resolve(outdir, f))));
@@ -36,8 +44,7 @@ await mkdir(outdir, { recursive: true });
 await copyStatic();
 
 if (watchMode) {
-  const ctx = await context(options);
-  await ctx.watch();
+  for (const options of builds) await (await context(options)).watch();
   watchFs(webDir, (_event, file) => {
     if (file !== null && (STATIC_FILES as readonly string[]).includes(file)) {
       copyStatic().catch((err: unknown) => console.error('copy failed:', err));
@@ -45,5 +52,5 @@ if (watchMode) {
   });
   console.log('watching web/ for changes…');
 } else {
-  await build(options);
+  await Promise.all(builds.map((options) => build(options)));
 }

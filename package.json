@@ -12,7 +12,7 @@
     "dev": "node scripts/dev.ts",
     "build": "node scripts/build-web.ts",
     "start": "node server/cli.ts serve",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.e2e.json",
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "node --test \"test/**/*.test.ts\"",

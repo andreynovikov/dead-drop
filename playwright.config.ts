@@ -1,7 +1,17 @@
 import { defineConfig, devices } from '@playwright/test';
+import { CLOSED_PORT, MAIN_PORT } from './e2e/env.ts';
 
-const PORT = 4310;
-const baseURL = `http://127.0.0.1:${PORT}`; // loopback = secure context, so WebCrypto is available
+// Loopback is a secure context, so WebCrypto and service workers are available.
+const baseURL = `http://127.0.0.1:${MAIN_PORT}`;
+
+/** One server per scenario; e2e/server.ts prepares its data dir and (optionally) an upload key. */
+const server = (name: string, port: number, flags = '') => ({
+  // `npm run test:e2e` builds web/dist first.
+  command: `node e2e/server.ts ${name} ${port} ${flags}`.trim(),
+  url: `http://127.0.0.1:${port}/healthz`,
+  reuseExistingServer: false,
+  timeout: 30_000,
+});
 
 export default defineConfig({
   testDir: 'e2e',
@@ -15,14 +25,12 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  webServer: {
-    // `npm run test:e2e` builds web/dist first.
-    command: 'node server/cli.ts serve',
-    url: `${baseURL}/healthz`,
-    env: { DD_HOST: '127.0.0.1', DD_PORT: String(PORT), DD_DATA_DIR: 'test-results/e2e-data' },
-    reuseExistingServer: false,
-    timeout: 30_000,
-  },
+  webServer: [
+    // Uploads enabled: one key, written to test-results/e2e-key-main.txt.
+    server('main', MAIN_PORT, '--with-key'),
+    // No keys at all: uploads are closed.
+    server('closed', CLOSED_PORT),
+  ],
   projects: [
     {
       name: 'desktop-chromium',

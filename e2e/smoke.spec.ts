@@ -1,21 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.ts';
 
-test('home page renders, runs the app bundle and has no console errors', async ({
+test('home page renders and runs the app bundle (no console errors: see fixtures.ts)', async ({
   page,
-}, testInfo) => {
-  const problems: string[] = [];
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') problems.push(`console: ${msg.text()}`);
-  });
-  page.on('pageerror', (err) => problems.push(`pageerror: ${err.message}`));
-
+  pageWatch,
+}) => {
   await page.goto('/');
 
   await expect(page).toHaveTitle('Dead Drop');
   await expect(page.getByRole('heading', { level: 1, name: 'Dead Drop' })).toBeVisible();
-  // Set by web/src/ui/main.ts: proves the module script ran under our strict CSP.
+  // Set by web/src/ui/main.ts once the config loaded: the module script ran under our strict CSP.
   await expect(page.locator('#app')).toHaveAttribute('data-ready', 'true');
-  // WebCrypto (needed from M1 on) only exists in secure contexts.
+  await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
+  // WebCrypto only exists in secure contexts.
   expect(await page.evaluate(() => window.isSecureContext && Boolean(crypto.subtle))).toBe(true);
 
   // No horizontal overflow on any viewport.
@@ -23,14 +19,7 @@ test('home page renders, runs the app bundle and has no console errors', async (
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
-
-  expect(problems).toEqual([]);
-  // caret: 'initial' stops Playwright injecting a <style> (which our CSP rightly blocks in WebKit).
-  await page.screenshot({
-    path: testInfo.outputPath('home.png'),
-    fullPage: true,
-    caret: 'initial',
-  });
+  await pageWatch.screenshot(page, 'home');
 });
 
 test('responses carry the strict CSP', async ({ request }) => {

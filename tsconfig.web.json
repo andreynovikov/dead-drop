@@ -1,6 +1,6 @@
 {
-  // Browser bundle (page context). Service worker and web workers get their own
-  // config with the WebWorker lib when they arrive (M6/M7).
+  // Browser bundle (page context). Web workers and the service worker are checked by
+  // tsconfig.worker.json (WebWorker lib).
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "module": "esnext",

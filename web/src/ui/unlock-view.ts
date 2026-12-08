@@ -1,0 +1,200 @@
+/**
+ * The unlock view: enter or generate a password, then "Open drop" derives the keys and solves the
+ * proof of work in parallel (the PoW in a worker), with each step shown as it finishes.
+ */
+import type { PublicConfig } from '../../../shared/contract.ts';
+import type { ApiClient } from '../core/api.ts';
+import { checkPassword, generateCode } from '../core/password.ts';
+import { DropSession, type OpenStep } from '../core/session.ts';
+import { button, field, icons, setBusy, spinner, toast } from './components.ts';
+import { h, setChildren } from './dom.ts';
+import { messageFor } from './errors.ts';
+import { solvePowInWorker } from './pow-client.ts';
+import { strings } from './strings.ts';
+
+export interface UnlockViewOptions {
+  readonly api: ApiClient;
+  readonly config: PublicConfig;
+  readonly onOpen: (session: DropSession) => void;
+}
+
+type StepName = OpenStep | 'session';
+type StepState = 'pending' | 'active' | 'done';
+
+const STEP_LABELS: Readonly<Record<StepName, string>> = {
+  keys: strings.stepKeys,
+  pow: strings.stepPow,
+  session: strings.stepSession,
+};
+
+export function unlockView(options: UnlockViewOptions): HTMLElement {
+  const input = h('input', {
+    type: 'password',
+    name: 'password',
+    class: 'input input-mono',
+    autocomplete: 'off',
+    autocapitalize: 'none',
+    autocorrect: 'off',
+    spellcheck: 'false',
+    placeholder: strings.passwordPlaceholder,
+  });
+  // Icon buttons keep the whole code visible on narrow phones. The toggle's name stays the same
+  // and aria-pressed carries its state.
+  const toggle = button(icons.eye(), {
+    variant: 'ghost',
+    size: 'icon',
+    attrs: {
+      'aria-label': strings.showPassword,
+      'aria-pressed': 'false',
+      title: strings.showPassword,
+    },
+  });
+  const copy = button(icons.copy(), {
+    variant: 'ghost',
+    size: 'icon',
+    attrs: { 'aria-label': strings.copyPassword, title: strings.copyPassword },
+  });
+  const password = field(strings.passwordLabel, input, {
+    hint: strings.passwordHint,
+    addon: h('div', { class: 'input-addons' }, toggle, copy),
+  });
+
+  const generate = button(strings.generate, { variant: 'secondary' });
+  const open = button(strings.openDrop, { type: 'submit' });
+  const cancel = button(strings.cancel, { variant: 'outline', attrs: { hidden: '' } });
+  const steps = h('ol', { class: 'steps', 'aria-live': 'polite', hidden: '' });
+  const failure = h('p', { class: 'form-error', role: 'alert' });
+
+  const form = h(
+    'form',
+    { class: 'stack', novalidate: '' },
+    password.el,
+    h('div', { class: 'actions' }, generate, open, cancel),
+    steps,
+    failure,
+  );
+
+  const setVisible = (visible: boolean): void => {
+    input.type = visible ? 'text' : 'password';
+    setChildren(toggle, visible ? icons.eyeOff() : icons.eye());
+    toggle.setAttribute('aria-pressed', String(visible));
+  };
+
+  toggle.addEventListener('click', () => setVisible(input.type === 'password'));
+
+  generate.addEventListener('click', () => {
+    input.value = generateCode();
+    setVisible(true);
+    failure.textContent = '';
+    password.setMessage(strings.generated, 'info');
+  });
+
+  copy.addEventListener('click', () => {
+    const text = input.value.trim();
+    if (text === '') return;
+    navigator.clipboard.writeText(text).then(
+      () => toast(strings.copied, 'success'),
+      () => toast(strings.copyFailed, 'error'),
+    );
+  });
+
+  input.addEventListener('input', () => {
+    password.setMessage('');
+    failure.textContent = '';
+  });
+
+  let controller: AbortController | undefined;
+
+  const renderSteps = (states: Readonly<Record<StepName, StepState>>): void => {
+    setChildren(
+      steps,
+      ...(Object.keys(STEP_LABELS) as StepName[]).map((name) => {
+        const state = states[name];
+        const marker =
+          state === 'done' ? icons.check() : state === 'active' ? spinner() : h('span', {});
+        return h(
+          'li',
+          { class: 'step', 'data-state': state, 'data-step': name },
+          h('span', { class: 'step-marker' }, marker),
+          STEP_LABELS[name],
+        );
+      }),
+    );
+  };
+
+  const setOpening = (opening: boolean): void => {
+    setBusy(open, opening, strings.opening);
+    generate.disabled = opening;
+    input.readOnly = opening;
+    cancel.hidden = !opening;
+    steps.hidden = !opening;
+  };
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (controller) return;
+    failure.textContent = '';
+    const check = checkPassword(input.value);
+    if (!check.ok) {
+      password.setMessage(
+        check.reason === 'TOO_LONG'
+          ? strings.passwordTooLong
+          : check.reason === 'TOO_SHORT'
+            ? strings.passwordTooShort
+            : strings.passwordEmpty,
+      );
+      input.focus();
+      return;
+    }
+
+    const states: Record<StepName, StepState> = {
+      keys: 'active',
+      pow: 'active',
+      session: 'pending',
+    };
+    renderSteps(states);
+    setOpening(true);
+    const current = new AbortController();
+    controller = current;
+    DropSession.open(options.api, options.config, check.password, {
+      solvePow: solvePowInWorker,
+      signal: current.signal,
+      onStep: (step) => {
+        states[step] = 'done';
+        if (states.keys === 'done' && states.pow === 'done') states.session = 'active';
+        renderSteps(states);
+      },
+    }).then(
+      (session) => {
+        if (current.signal.aborted) return; // cancelled: the UI was already reset
+        controller = undefined;
+        options.onOpen(session);
+      },
+      (err: unknown) => {
+        if (current.signal.aborted) return;
+        controller = undefined;
+        setOpening(false);
+        failure.textContent = messageFor(err);
+      },
+    );
+  });
+
+  cancel.addEventListener('click', () => {
+    controller?.abort();
+    controller = undefined;
+    setOpening(false);
+    input.focus();
+  });
+
+  return h(
+    'section',
+    { class: 'card stack', 'aria-labelledby': 'unlock-title', 'data-view': 'unlock' },
+    h(
+      'div',
+      {},
+      h('h2', { class: 'card-title', id: 'unlock-title' }, strings.unlockTitle),
+      h('p', { class: 'muted' }, strings.unlockIntro),
+    ),
+    form,
+  );
+}

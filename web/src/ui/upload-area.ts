@@ -1,0 +1,374 @@
+/**
+ * The upload area: upload key (remembered on this device, checked when it changes), expiry and
+ * burn options for the next batch, a drop zone with a file picker, and a queue that uploads one
+ * file at a time with per-file progress and cancel.
+ */
+import type { PublicConfig } from '../../../shared/contract.ts';
+import { ApiClientError } from '../core/api.ts';
+import { displayName } from '../core/filename.ts';
+import { formatBytes } from '../core/format.ts';
+import type { DropSession } from '../core/session.ts';
+import { uploadFile } from '../core/upload.ts';
+import { button, field, icons, progressBar, toast } from './components.ts';
+import { h, uid } from './dom.ts';
+import { codeOf, messageFor } from './errors.ts';
+import { forgetUploadKey, loadUploadKey, saveUploadKey } from './settings.ts';
+import { strings } from './strings.ts';
+
+/** Failures that are about the key rather than the file: shown on the key field too. */
+const KEY_ERRORS: ReadonlySet<string> = new Set([
+  'KEY_REQUIRED',
+  'KEY_INVALID',
+  'KEY_EXPIRED',
+  'UPLOADS_DISABLED',
+]);
+
+type ItemState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+interface QueueItem {
+  readonly file: File;
+  readonly key: string;
+  readonly ttlSeconds: number;
+  readonly burn: boolean;
+  readonly controller: AbortController;
+  readonly el: HTMLElement;
+  readonly status: HTMLElement;
+  readonly progress: HTMLProgressElement;
+  readonly cancel: HTMLButtonElement;
+  state: ItemState;
+}
+
+export interface UploadAreaOptions {
+  readonly session: DropSession;
+  readonly config: PublicConfig;
+  /** A file finished uploading: the list should refresh. */
+  readonly onUploaded: () => void;
+}
+
+export interface UploadArea {
+  readonly el: HTMLElement;
+  /** Files are queued or uploading. */
+  readonly busy: boolean;
+  /** Cancels every upload and removes page-wide listeners. */
+  destroy(): void;
+}
+
+export function uploadArea(options: UploadAreaOptions): UploadArea {
+  const { session, config } = options;
+  const { limits } = config;
+
+  // ── Upload key ──
+  const keyInput = h('input', {
+    type: 'password',
+    name: 'upload-key',
+    class: 'input input-mono',
+    autocomplete: 'off',
+    autocapitalize: 'none',
+    autocorrect: 'off',
+    spellcheck: 'false',
+    placeholder: strings.keyPlaceholder,
+  });
+  const forget = button(strings.forgetKey, { variant: 'ghost', size: 'sm' });
+  const keyField = field(strings.keyLabel, keyInput, {
+    hint: strings.keyHint,
+    addon: h('div', { class: 'input-addons' }, forget),
+  });
+
+  let checkSeq = 0;
+  const showForget = (): void => {
+    forget.hidden = loadUploadKey() === '';
+  };
+
+  const checkKey = (): void => {
+    const key = keyInput.value.trim();
+    const seq = ++checkSeq;
+    if (key === '') {
+      keyField.setMessage('');
+      return;
+    }
+    keyField.setMessage(strings.keyChecking, 'info');
+    session.api.checkKey(key).then(
+      (result) => {
+        if (seq !== checkSeq) return;
+        keyField.setMessage(
+          strings.keyOk(Math.min(result.remainingDailyBytes, result.remainingLiveBytes)),
+          'ok',
+        );
+        saveUploadKey(key);
+        showForget();
+      },
+      (err: unknown) => {
+        if (seq !== checkSeq) return;
+        keyField.setMessage(messageFor(err));
+      },
+    );
+  };
+
+  keyInput.addEventListener('change', checkKey);
+  forget.addEventListener('click', () => {
+    forgetUploadKey();
+    checkSeq++;
+    keyInput.value = '';
+    keyField.setMessage('');
+    showForget();
+    toast(strings.keyForgotten);
+    keyInput.focus();
+  });
+
+  // ── Batch options ──
+  // Radio buttons rather than a <select>: every preset is one tap away, and WebKit reports its
+  // <select> internals as inline-style CSP violations.
+  const ttlName = uid('ttl');
+  const ttlChoices = h(
+    'div',
+    { class: 'segmented' },
+    ...limits.ttlChoicesSeconds.map((seconds) => {
+      const radio = h('input', {
+        type: 'radio',
+        name: ttlName,
+        value: String(seconds),
+        class: 'segment-input',
+      });
+      radio.checked = seconds === limits.defaultTtlSeconds;
+      return h(
+        'label',
+        { class: 'segment' },
+        radio,
+        h('span', { class: 'segment-label' }, strings.ttlOption(seconds)),
+      );
+    }),
+  );
+  const ttlField = h(
+    'fieldset',
+    { class: 'field fieldset' },
+    h('legend', { class: 'label' }, strings.ttlLabel),
+    ttlChoices,
+  );
+  const ttlSeconds = (): number => {
+    const checked = ttlChoices.querySelector<HTMLInputElement>('input:checked');
+    return checked ? Number(checked.value) : limits.defaultTtlSeconds;
+  };
+  const burnId = uid('burn');
+  const burn = h('input', {
+    type: 'checkbox',
+    id: burnId,
+    class: 'checkbox',
+    name: 'burn',
+    'aria-describedby': `${burnId}-hint`,
+  });
+  burn.checked = true;
+  const burnField = h(
+    'div',
+    { class: 'field checkbox-field' },
+    h('label', { class: 'checkbox-label', for: burnId }, burn, strings.burnLabel),
+    h('p', { class: 'field-hint', id: `${burnId}-hint` }, strings.burnHint),
+  );
+
+  // ── Drop zone ──
+  const picker = h('input', {
+    type: 'file',
+    multiple: '',
+    class: 'visually-hidden',
+    tabindex: '-1',
+    'aria-hidden': 'true',
+  });
+  const browse = button([icons.upload(), strings.browse], {
+    variant: 'outline',
+    onClick: () => picker.click(),
+  });
+  const dropzone = h(
+    'div',
+    { class: 'dropzone' },
+    h('p', { class: 'dropzone-title' }, strings.dropzone),
+    h('p', { class: 'muted' }, strings.dropzoneOr),
+    browse,
+    h('p', { class: 'muted' }, strings.maxFileSize(limits.maxFileBytes)),
+    picker,
+  );
+  picker.addEventListener('change', () => {
+    if (picker.files) addFiles([...picker.files]);
+    picker.value = '';
+  });
+
+  let dragDepth = 0;
+  dropzone.addEventListener('dragenter', (event) => {
+    event.preventDefault();
+    dragDepth++;
+    dropzone.classList.add('is-dragging');
+  });
+  dropzone.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dropzone.classList.remove('is-dragging');
+  });
+  dropzone.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  });
+  dropzone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    dragDepth = 0;
+    dropzone.classList.remove('is-dragging');
+    const files = event.dataTransfer?.files;
+    if (files && files.length > 0) addFiles([...files]);
+  });
+  // A file dropped beside the zone must not make the browser navigate away from the drop.
+  const swallow = (event: DragEvent): void => {
+    if (!dropzone.contains(event.target as Node)) event.preventDefault();
+  };
+  document.addEventListener('dragover', swallow);
+  document.addEventListener('drop', swallow);
+
+  // ── Queue ──
+  const queueList = h('ul', { class: 'upload-list', 'aria-label': strings.uploadTitle });
+  const queue: QueueItem[] = [];
+  let running = false;
+
+  const setState = (item: QueueItem, state: ItemState, text: string): void => {
+    item.state = state;
+    item.el.dataset.state = state;
+    item.status.textContent = text;
+    item.cancel.hidden = state !== 'queued' && state !== 'running';
+  };
+
+  const makeItem = (file: File, key: string): QueueItem => {
+    const name = displayName(file.name, strings.unreadableName);
+    const status = h('p', { class: 'upload-status', 'aria-live': 'polite' });
+    const progress = progressBar(name);
+    const cancel = button(icons.x(), {
+      variant: 'ghost',
+      size: 'icon',
+      attrs: { 'aria-label': `${strings.cancelUpload}: ${name}` },
+    });
+    const el = h(
+      'li',
+      { class: 'upload-item' },
+      h(
+        'div',
+        { class: 'upload-head' },
+        h('p', { class: 'file-name', dir: 'auto' }, name),
+        h('span', { class: 'file-size' }, formatBytes(file.size)),
+        cancel,
+      ),
+      progress,
+      status,
+    );
+    const item: QueueItem = {
+      file,
+      key,
+      ttlSeconds: ttlSeconds(),
+      burn: burn.checked,
+      controller: new AbortController(),
+      el,
+      status,
+      progress,
+      cancel,
+      state: 'queued',
+    };
+    cancel.addEventListener('click', () => {
+      if (item.state === 'queued') setState(item, 'cancelled', strings.uploadCancelled);
+      item.controller.abort();
+    });
+    setState(item, 'queued', strings.uploadQueued);
+    return item;
+  };
+
+  const fail = (item: QueueItem, err: unknown): void => {
+    const message = messageFor(err);
+    setState(item, 'failed', message);
+    item.el.dataset.error = codeOf(err);
+    if (err instanceof ApiClientError && KEY_ERRORS.has(err.code)) keyField.setMessage(message);
+  };
+
+  const pump = async (): Promise<void> => {
+    if (running) return;
+    running = true;
+    try {
+      for (let item = nextQueued(); item; item = nextQueued()) {
+        await uploadOne(item);
+      }
+    } finally {
+      running = false;
+    }
+  };
+
+  const nextQueued = (): QueueItem | undefined => queue.find((i) => i.state === 'queued');
+
+  const uploadOne = async (item: QueueItem): Promise<void> => {
+    setState(item, 'running', strings.uploadPreparing);
+    try {
+      await uploadFile(session, item.file, {
+        key: item.key,
+        ttlSeconds: item.ttlSeconds,
+        burn: item.burn,
+        signal: item.controller.signal,
+        onProgress: ({ sentBytes, totalBytes }) => {
+          item.progress.value = totalBytes === 0 ? 0 : sentBytes / totalBytes;
+          item.status.textContent = strings.uploadProgress(sentBytes, totalBytes);
+        },
+      });
+      item.progress.value = 1;
+      setState(item, 'done', strings.uploadDone);
+      options.onUploaded();
+    } catch (err) {
+      if (item.controller.signal.aborted) setState(item, 'cancelled', strings.uploadCancelled);
+      else fail(item, err);
+    }
+  };
+
+  function addFiles(files: readonly File[]): void {
+    if (files.length === 0) return;
+    const key = keyInput.value.trim();
+    if (key === '') {
+      keyField.setMessage(strings.keyNeeded);
+      keyInput.focus();
+      return;
+    }
+    // A new batch clears the finished rows of the previous one.
+    if (!busy()) {
+      for (const item of queue.splice(0)) item.el.remove();
+    }
+    for (const file of files) {
+      const item = makeItem(file, key);
+      queue.push(item);
+      queueList.append(item.el);
+      if (file.size > limits.maxFileBytes) {
+        fail(item, new ApiClientError('QUOTA_FILE_SIZE', 413, 'file too large'));
+      }
+    }
+    void pump();
+  }
+
+  const busy = (): boolean => queue.some((i) => i.state === 'queued' || i.state === 'running');
+
+  // Start with the remembered key, checked right away.
+  keyInput.value = loadUploadKey();
+  showForget();
+  if (keyInput.value !== '') checkKey();
+
+  const el = h(
+    'section',
+    { class: 'card stack', 'aria-labelledby': 'upload-title', 'data-section': 'upload' },
+    h('h2', { class: 'card-title', id: 'upload-title' }, strings.uploadTitle),
+    keyField.el,
+    ttlField,
+    burnField,
+    dropzone,
+    queueList,
+  );
+
+  return {
+    el,
+    get busy() {
+      return busy();
+    },
+    destroy() {
+      checkSeq++;
+      for (const item of queue) {
+        if (item.state === 'queued') setState(item, 'cancelled', strings.uploadCancelled);
+        item.controller.abort();
+      }
+      document.removeEventListener('dragover', swallow);
+      document.removeEventListener('drop', swallow);
+    },
+  };
+}

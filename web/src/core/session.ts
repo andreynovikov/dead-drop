@@ -27,9 +27,14 @@ export type PowSolver = (
 export const solvePowInline: PowSolver = (token, difficulty, signal) =>
   solvePow(token, difficulty, signal ? { signal } : {});
 
+/** The two slow steps of opening a drop, which run in parallel. */
+export type OpenStep = 'keys' | 'pow';
+
 export interface OpenDropOptions {
   readonly solvePow?: PowSolver;
   readonly signal?: AbortSignal;
+  /** Called as each slow step finishes (for staged progress in the UI). */
+  readonly onStep?: (step: OpenStep) => void;
 }
 
 async function solveChallenge(
@@ -62,13 +67,20 @@ export class DropSession {
     options: OpenDropOptions = {},
   ): Promise<DropSession> {
     const solve = options.solvePow ?? solvePowInline;
+    const done =
+      <T>(step: OpenStep) =>
+      (value: T): T => {
+        options.onStep?.(step);
+        return value;
+      };
     const [keys, pow] = await Promise.all([
       deriveDropKeys(password, {
         iterations: config.kdf.iterations,
         salt: base64urlDecode(config.kdf.salt),
-      }),
-      solveChallenge(api, solve, options.signal),
+      }).then(done<DropKeys>('keys')),
+      solveChallenge(api, solve, options.signal).then(done<PowSolution>('pow')),
     ]);
+    options.signal?.throwIfAborted();
     const response = await api.session({ lookupId: keys.lookupId, pow }, options.signal);
     return new DropSession(api, keys, response, solve);
   }

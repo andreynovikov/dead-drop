@@ -1,0 +1,167 @@
+import { CLOSED_URL, uploadKey } from './env.ts';
+import { expect, test } from './fixtures.ts';
+import {
+  bytes,
+  chooseFiles,
+  enterKey,
+  fileList,
+  keyInput,
+  openNewDrop,
+  passwordInput,
+  uploadItems,
+} from './helpers.ts';
+
+test('generate → open → upload three files → the list shows their decrypted names', async ({
+  page,
+  pageWatch,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Generate' }).click();
+  await expect(passwordInput(page)).toHaveAttribute('type', 'text');
+  const password = await passwordInput(page).inputValue();
+  await pageWatch.screenshot(page, 'unlock');
+
+  const requests: string[] = [];
+  const urls: string[] = [];
+  const created: unknown[] = [];
+  page.on('request', (req) => {
+    urls.push(req.url());
+    const call = `${req.method()} ${new URL(req.url()).pathname}`;
+    requests.push(call);
+    if (call === 'POST /api/v1/uploads') created.push(req.postDataJSON());
+  });
+  await page.getByRole('button', { name: 'Open drop' }).click();
+  await expect(page.getByRole('heading', { name: 'Your drop' })).toBeVisible({ timeout: 30_000 });
+  // The proof of work ran in the worker.
+  expect(requests).toContain('GET /pow-worker.js');
+  await expect(page.getByText('No files yet.', { exact: false })).toBeVisible();
+
+  await enterKey(page, uploadKey());
+  // Expiry and burn apply to the batch: 1 hour, burn left on (the default).
+  await expect(page.getByLabel('Delete after the first download')).toBeChecked();
+  await expect(page.getByRole('radio', { name: '1 day' })).toBeChecked();
+  await page.getByRole('radio', { name: '1 hour' }).check();
+  await expect(page.getByRole('radio', { name: '1 hour' })).toBeChecked();
+  const files = [
+    { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello from e2e\n') },
+    { name: 'Отчёт 2026 — final.pdf', mimeType: 'application/pdf', buffer: bytes(300_000, 7) },
+    // Two chunks (4 MiB + 1 MiB): progress moves through more than one PUT.
+    { name: 'photo 🎉.bin', mimeType: 'application/octet-stream', buffer: bytes(5 << 20, 9) },
+  ];
+  await chooseFiles(page, files);
+
+  await expect(uploadItems(page)).toHaveCount(3);
+  for (const item of await uploadItems(page).all()) {
+    await expect(item).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
+    await expect(item.getByText('Uploaded')).toBeVisible();
+  }
+  const list = fileList(page);
+  for (const file of files) {
+    await expect(list.getByText(file.name, { exact: true })).toBeVisible();
+  }
+  await expect(list.locator('.file-row')).toHaveCount(3);
+  await expect(page.getByText(/^3 files · /)).toBeVisible();
+  expect(created).toHaveLength(3);
+  for (const body of created) expect(body).toMatchObject({ ttlSeconds: 3600, burn: true });
+
+  // Secrets travel in headers and bodies, never in URLs.
+  for (const url of urls) {
+    expect(url).not.toContain(uploadKey());
+    expect(url).not.toContain(password.replaceAll('-', ''));
+    expect(url).not.toContain(password.slice(0, 9));
+  }
+  await pageWatch.screenshot(page, 'drop');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(500); // let the colour transitions (0.15 s) finish before the shot
+  await pageWatch.screenshot(page, 'drop-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+
+  // Lock forgets the drop and returns to the unlock view, with an empty password field.
+  await page.getByRole('button', { name: 'Lock' }).click();
+  await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
+  await expect(passwordInput(page)).toHaveValue('');
+  await expect(page.getByText('Drop locked.', { exact: false })).toBeVisible();
+});
+
+test('a custom password shorter than 12 characters is refused before any request', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const api: string[] = [];
+  page.on('request', (req) => {
+    if (new URL(req.url()).pathname.startsWith('/api/')) api.push(req.url());
+  });
+  await passwordInput(page).fill('short pass');
+  await page.getByRole('button', { name: 'Open drop' }).click();
+  await expect(
+    page.getByText('Custom passwords need at least 12 characters.', { exact: false }),
+  ).toBeVisible();
+  await expect(passwordInput(page)).toHaveAttribute('aria-invalid', 'true');
+
+  await passwordInput(page).fill('');
+  await page.getByRole('button', { name: 'Open drop' }).click();
+  await expect(page.getByText('Enter the drop’s password', { exact: false })).toBeVisible();
+
+  await expect(page.getByRole('heading', { name: 'Your drop' })).toBeHidden();
+  expect(api).toEqual([]);
+});
+
+test('an invalid upload key gets a clear message, on the field and on the upload', async ({
+  page,
+  pageWatch,
+}) => {
+  pageWatch.allowStatus(403);
+  await openNewDrop(page);
+  await keyInput(page).fill(`ddk_${'A'.repeat(43)}`);
+  await keyInput(page).blur();
+  const message = page.getByText('This upload key isn’t valid.');
+  await expect(message).toBeVisible();
+  await expect(keyInput(page)).toHaveAttribute('aria-invalid', 'true');
+
+  await chooseFiles(page, [{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') }]);
+  const item = uploadItems(page).first();
+  await expect(item).toHaveAttribute('data-state', 'failed');
+  await expect(item).toHaveAttribute('data-error', 'KEY_INVALID');
+  await expect(item.getByText('This upload key isn’t valid.')).toBeVisible();
+  await expect(fileList(page).locator('.file-row')).toHaveCount(0);
+});
+
+test('choosing files without a key asks for one', async ({ page }) => {
+  await openNewDrop(page);
+  await chooseFiles(page, [{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') }]);
+  await expect(page.getByText('Enter your upload key to upload files.')).toBeVisible();
+  await expect(uploadItems(page)).toHaveCount(0);
+});
+
+test('the upload key is remembered on this device until it is forgotten', async ({ page }) => {
+  await openNewDrop(page);
+  await enterKey(page, uploadKey());
+
+  await openNewDrop(page); // a reload: the drop is gone, the key stays
+  await expect(keyInput(page)).toHaveValue(uploadKey());
+  await expect(page.getByText(/^Key accepted/)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Forget key' }).click();
+  await expect(keyInput(page)).toHaveValue('');
+  await expect(page.getByText('Upload key forgotten on this device.')).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
+
+  await openNewDrop(page);
+  await expect(keyInput(page)).toHaveValue('');
+});
+
+test.describe('on a server without upload keys', () => {
+  test.use({ baseURL: CLOSED_URL });
+
+  test('the drop shows an uploads-closed banner instead of the upload area', async ({
+    page,
+    pageWatch,
+  }) => {
+    await openNewDrop(page);
+    await expect(page.getByText('Uploads are closed')).toBeVisible();
+    await expect(page.getByText('You can still download files', { exact: false })).toBeVisible();
+    await expect(keyInput(page)).toHaveCount(0);
+    await expect(page.locator('input[type="file"]')).toHaveCount(0);
+    await pageWatch.screenshot(page, 'uploads-closed');
+  });
+});

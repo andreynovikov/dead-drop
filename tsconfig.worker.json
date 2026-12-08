@@ -1,0 +1,11 @@
+{
+  // Web Worker and service worker scripts: WebWorker lib, no DOM.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2024", "webworker"],
+    "types": []
+  },
+  "include": ["web/src/workers", "web/src/sw.ts", "web/src/core", "shared"]
+}
