@@ -811,6 +811,64 @@ body {
   color: var(--muted-foreground);
 }
 
+.file-main .progress {
+  margin-top: 0.5rem;
+}
+
+.file-status {
+  margin: 0.25rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+
+.file-status:empty {
+  display: none;
+}
+
+.file-row[data-state="done"] .file-status {
+  color: var(--success);
+}
+
+.file-row[data-state="failed"] .file-status {
+  color: var(--destructive);
+}
+
+.file-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  align-self: flex-start;
+}
+
+.file-actions .btn-size-sm {
+  min-height: var(--control-height);
+}
+
+.btn-danger {
+  color: var(--destructive);
+}
+
+.btn-danger:hover:not(:disabled) {
+  color: var(--destructive);
+}
+
+.list-actions {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+/* Narrow screens: icon-only buttons keep the file name readable. */
+@media (max-width: 480px) {
+  .label-wide {
+    display: none;
+  }
+  .file-actions .btn-size-sm {
+    min-width: var(--control-height);
+    padding: 0;
+  }
+}
+
 .list-status {
   margin: 0;
 }

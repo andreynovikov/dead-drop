@@ -8,6 +8,8 @@ import type { DropSession } from '../core/session.ts';
 import { alert, button, spinner, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { type DropView, dropView } from './drop-view.ts';
+import { Saver } from './saver.ts';
+import { StreamDownloads } from './stream-download.ts';
 import { strings } from './strings.ts';
 import { unlockView } from './unlock-view.ts';
 
@@ -30,6 +32,12 @@ function start(root: HTMLElement): void {
   root.replaceChildren(header(), view);
   const api = new ApiClient();
   let current: DropView | undefined;
+  let saver: Saver | undefined;
+  // Registered early, so the download worker is active by the time a download starts.
+  const streaming = StreamDownloads.setup();
+  const setMode = (mode: string): void => {
+    root.dataset.download = mode; // 'stream' or 'blob', for tests and support
+  };
 
   const ready = (): void => {
     root.dataset.ready = 'true';
@@ -42,9 +50,11 @@ function start(root: HTMLElement): void {
   };
 
   const showDrop = (config: PublicConfig, session: DropSession): void => {
+    saver ??= new Saver(streaming, config.limits.blobFallbackWarnBytes, setMode);
     current = dropView({
       session,
       config,
+      saver,
       onLock: () => {
         showUnlock(config);
         toast(strings.locked);

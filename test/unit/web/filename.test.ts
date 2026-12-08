@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { displayName } from '../../../web/src/core/filename.ts';
+import { contentDisposition, displayName, safeFileName } from '../../../web/src/core/filename.ts';
 
 /** Builds a string from code points, so invisible characters stay visible in this file. */
 const cp = (...points: number[]): string => String.fromCodePoint(...points);
@@ -46,5 +46,77 @@ describe('displayName', () => {
 
   test('astral characters survive intact', () => {
     assert.equal(displayName('🎉 party.png', '?'), '🎉 party.png');
+  });
+});
+
+describe('safeFileName', () => {
+  test('ordinary names are kept as they are', () => {
+    for (const name of ['report.pdf', 'Отчёт 2026 — final.pdf', 'photo 🎉.png', '.env', 'a b']) {
+      assert.equal(safeFileName(name), name);
+    }
+  });
+
+  test('path separators and characters Windows rejects become underscores', () => {
+    assert.equal(safeFileName('../../etc/passwd'), '.._.._etc_passwd');
+    assert.equal(safeFileName('C:\\Windows\\evil.exe'), 'C__Windows_evil.exe');
+    assert.equal(safeFileName('a<b>c:"d"|e?f*g'), 'a_b_c__d__e_f_g');
+  });
+
+  test('bidi overrides and control characters are removed, as for display', () => {
+    assert.equal(safeFileName(`invoice${RLO}fdp.exe`), 'invoicefdp.exe');
+    assert.equal(safeFileName(`a${cp(0, 10, 0x7f)}b`), 'ab');
+  });
+
+  test('trailing dots and spaces go; names of only dots or spaces fall back', () => {
+    assert.equal(safeFileName('name.txt. . '), 'name.txt');
+    for (const name of ['', '.', '..', ' . ', RLO]) assert.equal(safeFileName(name), 'download');
+    assert.equal(safeFileName('..', 'file'), 'file');
+  });
+
+  test('Windows device names get a prefix', () => {
+    for (const name of ['CON', 'nul.txt', 'com1', 'LPT9.tar.gz']) {
+      assert.equal(safeFileName(name), `_${name}`);
+    }
+    assert.equal(safeFileName('console.log'), 'console.log');
+  });
+
+  test('long names are cut to 240 UTF-8 bytes, keeping the extension', () => {
+    const long = safeFileName(`${'я'.repeat(300)}.tar.gz`);
+    assert.ok(new TextEncoder().encode(long).length <= 240);
+    assert.ok(long.endsWith('я.gz'));
+    const emoji = safeFileName(`${'🎉'.repeat(100)}.png`);
+    assert.ok(new TextEncoder().encode(emoji).length <= 240);
+    assert.ok(emoji.endsWith('🎉.png'), 'cut on a code point boundary');
+    const noExtension = safeFileName('x'.repeat(500));
+    assert.equal(noExtension, 'x'.repeat(240));
+  });
+});
+
+describe('contentDisposition', () => {
+  test('an ASCII name appears in both forms', () => {
+    assert.equal(
+      contentDisposition('report.pdf'),
+      `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`,
+    );
+  });
+
+  test('a Unicode name is percent-encoded in filename* and replaced in filename', () => {
+    assert.equal(
+      contentDisposition('Отчёт (1).pdf'),
+      `attachment; filename="_____ (1).pdf"; filename*=UTF-8''%D0%9E%D1%82%D1%87%D1%91%D1%82%20%281%29.pdf`,
+    );
+  });
+
+  test('quotes, backslashes, percent signs and apostrophes cannot break out', () => {
+    const header = contentDisposition(`a"b\\c%41'd*.txt`);
+    assert.equal(
+      header,
+      `attachment; filename="a_b_c_41'd_.txt"; filename*=UTF-8''a_b_c%2541%27d_.txt`,
+    );
+    assert.doesNotMatch(header, /[\r\n]/);
+  });
+
+  test('the header never carries control characters', () => {
+    assert.doesNotMatch(contentDisposition(`x${cp(13, 10)}Set-Cookie: a=b`), /[\r\n]/);
   });
 });

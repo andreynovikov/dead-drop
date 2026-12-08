@@ -33,6 +33,8 @@ const env: NodeJS.ProcessEnv = {
   DD_SESSIONS_PER_IP_HOUR: '100000',
   DD_UPLOADS_PER_IP_HOUR: '100000',
   DD_ACTIVE_UPLOADS_PER_IP: '1000',
+  // Small, so a 5 MiB file on the Blob download path shows the large-file warning.
+  DD_BLOB_FALLBACK_WARN_BYTES: '4MiB',
 };
 
 const keyFile = resolve(results, `e2e-key-${name}.txt`);

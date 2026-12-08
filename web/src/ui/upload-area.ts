@@ -49,6 +49,8 @@ export interface UploadArea {
   readonly el: HTMLElement;
   /** Files are queued or uploading. */
   readonly busy: boolean;
+  /** The upload key in the field (also used to delete files). */
+  readonly key: string;
   /** Cancels every upload and removes page-wide listeners. */
   destroy(): void;
 }
@@ -360,6 +362,9 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     el,
     get busy() {
       return busy();
+    },
+    get key() {
+      return keyInput.value.trim();
     },
     destroy() {
       checkSeq++;

@@ -2,7 +2,8 @@
  * The `test` every spec uses: it fails a test on any console error or uncaught page error, in the
  * default page and in any page passed to `pageWatch.watch()`. A failed HTTP response shows up in
  * the console as "Failed to load resource"; a test that expects one declares its status with
- * `pageWatch.allowStatus()`. Take screenshots with `pageWatch.screenshot()` (see below).
+ * `pageWatch.allowStatus()`; a browser's own message for an expected failure is declared with
+ * `pageWatch.allowConsole()`. Take screenshots with `pageWatch.screenshot()` (see below).
  */
 import { type BrowserContext, test as base, expect, type Page } from '@playwright/test';
 
@@ -13,6 +14,8 @@ export interface PageWatch {
   watch(page: Page): void;
   /** HTTP error statuses this test expects (their console lines are not failures). */
   allowStatus(...statuses: number[]): void;
+  /** Console errors this test expects, by pattern: the browser's own words for a failure it causes. */
+  allowConsole(...patterns: RegExp[]): void;
   /** A full-page screenshot in the test's output folder, for visual review. */
   screenshot(page: Page, name: string): Promise<void>;
   /** Closes a context the test created (Playwright screenshots its pages first: see below). */
@@ -28,6 +31,7 @@ export const test = base.extend<{ pageWatch: PageWatch }>({
     async ({ page }, use, testInfo) => {
       const problems: string[] = [];
       const allowed = new Set<number>();
+      const allowedText: RegExp[] = [];
       // Playwright injects a <style> while it takes a screenshot: caret: 'initial' stops the
       // caret-hiding one, but WebKit always gets `<style>body {}</style>` (to sync animations).
       // Our CSP rightly blocks it, so that one message is ignored while Playwright screenshots:
@@ -48,6 +52,7 @@ export const test = base.extend<{ pageWatch: PageWatch }>({
           const text = msg.text();
           const status = HTTP_ERROR.exec(text)?.[1];
           if (status && allowed.has(Number(status))) return;
+          if (allowedText.some((pattern) => pattern.test(text))) return;
           if (screenshotting && BLOCKED_STYLE.test(text)) return;
           const { url, lineNumber } = msg.location();
           problems.push(`console: ${text}${url ? ` (${url}:${lineNumber})` : ''}`);
@@ -59,6 +64,9 @@ export const test = base.extend<{ pageWatch: PageWatch }>({
         watch,
         allowStatus: (...statuses) => {
           for (const s of statuses) allowed.add(s);
+        },
+        allowConsole: (...patterns) => {
+          allowedText.push(...patterns);
         },
         screenshot: (target, name) =>
           quietly(() =>

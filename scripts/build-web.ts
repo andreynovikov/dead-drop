@@ -33,6 +33,8 @@ const builds: BuildOptions[] = [
     entryPoints: { 'pow-worker': resolve(webDir, 'src/workers/pow.ts') },
     format: 'iife',
   },
+  // Served at /sw.js; registered with the narrow scope /_download/ (see web/src/sw-protocol.ts).
+  { ...common, entryPoints: { sw: resolve(webDir, 'src/sw.ts') }, format: 'iife' },
 ];
 
 async function copyStatic(): Promise<void> {

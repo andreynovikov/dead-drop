@@ -1,47 +1,78 @@
 /**
- * The drop's files, with names decrypted in the browser. Names are decrypted once per file and
- * cached; a name that fails to decrypt shows a placeholder instead of failing the list. Every name
- * is untrusted text: it is cleaned for display and only ever set as a text node.
+ * The drop's files, with names decrypted in the browser, and what can be done with them:
+ * download (one, or all in turn), and delete (one, or all) with an upload key (decision 19).
+ * Names are decrypted once per file and cached; a name that fails to decrypt shows a placeholder.
+ * Every name is untrusted text: it is cleaned for display and only ever set as a text node.
+ * Rows are kept across refreshes, so a download in progress keeps its progress bar.
  */
 import type { FileInfo } from '../../../shared/contract.ts';
 import { base64urlDecode } from '../../../shared/encoding.ts';
 import { decryptMeta, type FileMeta } from '../core/crypto.ts';
+import { downloadFile, type SinkFactory } from '../core/download.ts';
 import { displayName } from '../core/filename.ts';
 import { formatBytes } from '../core/format.ts';
 import type { DropSession } from '../core/session.ts';
-import { button, icons } from './components.ts';
+import { badge, button, confirmDialog, field, icons, progressBar, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
+import { codeOf, isAbort, messageFor } from './errors.ts';
 import { strings } from './strings.ts';
 
 export interface FileListOptions {
   readonly session: DropSession;
+  readonly openSink: SinkFactory;
+  /** Deleting needs an upload key, so only a server that takes uploads offers it. */
+  readonly canDelete: boolean;
+  /** The upload key typed in the upload area, if any. */
+  readonly currentKey: () => string;
   readonly onRefresh: () => void;
+  /** Files changed here (deleted, or burned by a download): refresh the list. */
+  readonly onChange: () => void;
   readonly now?: () => number;
 }
 
 export interface FileListView {
   readonly el: HTMLElement;
+  /** Downloads are running. */
+  readonly busy: boolean;
   /** Re-renders from `session.files`. */
   update(): void;
   /** Shows or clears a status line (e.g. a failed refresh). */
   setStatus(text: string): void;
+  /** Cancels every download. */
+  destroy(): void;
 }
+
+type RowState = 'idle' | 'downloading' | 'done' | 'failed';
+
+interface Row {
+  file: FileInfo;
+  label: string;
+  controller: AbortController | undefined;
+  readonly el: HTMLLIElement;
+  readonly name: HTMLElement;
+  readonly details: HTMLElement;
+  readonly progress: HTMLProgressElement;
+  readonly status: HTMLElement;
+  readonly download: HTMLButtonElement;
+  readonly cancel: HTMLButtonElement;
+  readonly remove: HTMLButtonElement | null;
+}
+
+/** Errors meaning the file is gone: the list is out of date. */
+const GONE_CODES: ReadonlySet<string> = new Set(['GONE', 'NOT_FOUND']);
 
 export function fileListView(options: FileListOptions): FileListView {
   const { session } = options;
   const now = options.now ?? Date.now;
   const metas = new Map<string, Promise<FileMeta | null>>();
-  const names = new Map<string, FileMeta | null>();
+  const rows = new Map<string, Row>();
+  const rowOf = new WeakMap<Element, Row>();
 
-  const refresh = button([icons.refresh(), h('span', { class: 'btn-label' }, strings.refresh)], {
-    variant: 'outline',
-    size: 'sm',
-    attrs: { 'aria-label': strings.refreshList },
-    onClick: () => options.onRefresh(),
-  });
   const status = h('p', { class: 'muted list-status', role: 'status' });
   const list = h('ul', { class: 'file-list', 'aria-labelledby': 'files-title' });
   const empty = h('p', { class: 'muted empty' }, strings.noFiles);
+
+  // ── Names ──
 
   const metaOf = (file: FileInfo): Promise<FileMeta | null> => {
     let pending = metas.get(file.id);
@@ -50,59 +81,279 @@ export function fileListView(options: FileListOptions): FileListView {
         (meta) => meta,
         () => null,
       );
-      pending.then((meta) => names.set(file.id, meta));
       metas.set(file.id, pending);
     }
     return pending;
   };
 
-  const nameText = (meta: FileMeta | null): string =>
-    meta ? displayName(meta.name, strings.unreadableName) : strings.unreadableName;
+  const setLabel = (row: Row, meta: FileMeta | null): void => {
+    row.label = meta ? displayName(meta.name, strings.unreadableName) : strings.unreadableName;
+    row.name.textContent = row.label;
+    row.name.removeAttribute('aria-busy');
+    row.download.setAttribute('aria-label', strings.downloadFile(row.label));
+    row.cancel.setAttribute('aria-label', strings.cancelDownload(row.label));
+    row.remove?.setAttribute('aria-label', strings.deleteFile(row.label));
+  };
 
-  const row = (file: FileInfo): HTMLElement => {
-    const name = h('p', { class: 'file-name', dir: 'auto' });
-    const known = names.get(file.id);
-    if (known !== undefined) {
-      name.textContent = nameText(known);
-    } else {
-      name.textContent = '…';
-      name.setAttribute('aria-busy', 'true');
-      void metaOf(file).then((meta) => {
-        name.textContent = nameText(meta);
-        name.removeAttribute('aria-busy');
-      });
-    }
-    return h(
-      'li',
-      { class: 'file-row' },
-      h('span', { class: 'file-icon' }, icons.file()),
-      h(
-        'div',
-        { class: 'file-main' },
-        name,
-        h(
-          'p',
-          { class: 'file-meta' },
-          `${formatBytes(file.size)} · ${strings.expiresIn(file.expiresAt - now())}`,
-        ),
-      ),
+  // ── Rows ──
+
+  const setState = (row: Row, state: RowState, text = ''): void => {
+    row.el.dataset.state = state;
+    if (state !== 'failed') delete row.el.dataset.error;
+    row.status.textContent = text;
+    row.progress.hidden = state !== 'downloading';
+    row.download.hidden = state === 'downloading';
+    row.cancel.hidden = state !== 'downloading';
+  };
+
+  const renderDetails = (row: Row): void => {
+    const { file } = row;
+    setChildren(
+      row.details,
+      h('span', {}, `${formatBytes(file.size)} · ${strings.expiresIn(file.expiresAt - now())}`),
+      file.burn
+        ? badge([icons.flame(), strings.burnBadge], 'outline')
+        : badge([icons.clock(), strings.keepBadge], 'secondary'),
     );
   };
+
+  const createRow = (file: FileInfo): Row => {
+    const name = h('p', { class: 'file-name', dir: 'auto', 'aria-busy': 'true' }, '…');
+    const download = button(
+      [icons.download(), h('span', { class: 'label-wide' }, strings.download)],
+      { variant: 'outline', size: 'sm', attrs: { 'data-action': 'download' } },
+    );
+    const cancel = button(icons.x(), { variant: 'ghost', size: 'icon' });
+    const remove = options.canDelete
+      ? button(icons.trash(), {
+          variant: 'ghost',
+          size: 'icon',
+          attrs: { class: 'btn btn-ghost btn-size-icon btn-danger', 'data-action': 'delete' },
+        })
+      : null;
+    const row: Row = {
+      file,
+      label: '…',
+      controller: undefined,
+      name,
+      details: h('p', { class: 'file-meta' }),
+      progress: progressBar(strings.download),
+      status: h('p', { class: 'file-status', 'aria-live': 'polite' }),
+      download,
+      cancel,
+      remove,
+      el: h('li', { class: 'file-row' }),
+    };
+    row.el.append(
+      h('span', { class: 'file-icon' }, icons.file()),
+      h('div', { class: 'file-main' }, name, row.details, row.progress, row.status),
+      h('div', { class: 'file-actions' }, download, cancel, remove),
+    );
+    rowOf.set(row.el, row);
+    download.addEventListener('click', () => void downloadRow(row));
+    cancel.addEventListener('click', () => row.controller?.abort());
+    remove?.addEventListener('click', () => void deleteRow(row));
+    setState(row, 'idle');
+    void metaOf(file).then((meta) => setLabel(row, meta));
+    return row;
+  };
+
+  // ── Downloading ──
+
+  const downloadRow = async (row: Row): Promise<void> => {
+    if (row.controller) return;
+    const controller = new AbortController();
+    row.controller = controller;
+    row.progress.value = 0;
+    setState(row, 'downloading', strings.downloadStarting);
+    try {
+      const result = await downloadFile(session, row.file, options.openSink, {
+        signal: controller.signal,
+        onProgress: ({ receivedBytes, totalBytes }) => {
+          row.progress.value = totalBytes === 0 ? 1 : receivedBytes / totalBytes;
+          row.status.textContent = strings.downloadProgress(receivedBytes, totalBytes);
+        },
+      });
+      setState(row, 'done', strings.downloaded);
+      if (result.claimed) {
+        // Burned: it disappears from the list with the next refresh.
+        toast(strings.downloadedBurned(row.label), 'success');
+        options.onChange();
+      }
+    } catch (err) {
+      if (controller.signal.aborted || isAbort(err)) {
+        setState(row, 'idle', strings.downloadCancelled);
+      } else {
+        setState(row, 'failed', messageFor(err));
+        row.el.dataset.error = codeOf(err);
+        if (GONE_CODES.has(codeOf(err))) options.onChange();
+      }
+    } finally {
+      row.controller = undefined;
+      // The file left the list while it downloaded: its row stayed for the progress bar.
+      if (!session.files.some((f) => f.id === row.file.id && !f.claimed)) forget(row);
+    }
+  };
+
+  let downloadingAll: AbortController | undefined;
+  const downloadAll = button([icons.download(), strings.downloadAll], { variant: 'outline' });
+  downloadAll.addEventListener('click', async () => {
+    if (downloadingAll) {
+      downloadingAll.abort();
+      return;
+    }
+    const run = new AbortController();
+    downloadingAll = run;
+    downloadAll.replaceChildren(icons.x(), strings.stopDownloads);
+    // One file at a time (decision 20); a file that fails doesn't stop the others.
+    for (const row of visibleRows()) {
+      if (run.signal.aborted) break;
+      if (row.controller || !rows.has(row.file.id)) continue;
+      const stop = (): void => row.controller?.abort();
+      run.signal.addEventListener('abort', stop);
+      await downloadRow(row);
+      run.signal.removeEventListener('abort', stop);
+    }
+    downloadingAll = undefined;
+    downloadAll.replaceChildren(icons.download(), strings.downloadAll);
+  });
+
+  // ── Deleting ──
+
+  /** The key to delete with: the one in the upload area, or one typed into the dialog. */
+  const keyPrompt = (): {
+    content: HTMLElement | null;
+    key: () => string;
+    check: () => boolean;
+  } => {
+    const known = options.currentKey();
+    if (known !== '') return { content: null, key: () => known, check: () => true };
+    const input = h('input', {
+      type: 'password',
+      class: 'input input-mono',
+      autocomplete: 'off',
+      autocapitalize: 'none',
+      spellcheck: 'false',
+      placeholder: strings.keyPlaceholder,
+    });
+    const keyField = field(strings.keyLabel, input, { hint: strings.deleteKeyHint });
+    return {
+      content: keyField.el,
+      key: () => input.value.trim(),
+      check: () => {
+        if (input.value.trim() !== '') return true;
+        keyField.setMessage(strings.deleteKeyNeeded);
+        input.focus();
+        return false;
+      },
+    };
+  };
+
+  const deleteRow = async (row: Row): Promise<void> => {
+    if (!row.remove) return;
+    const prompt = keyPrompt();
+    const confirmed = await confirmDialog({
+      title: strings.deleteTitle(row.label),
+      body: strings.deleteBody,
+      confirm: strings.deleteConfirm,
+      destructive: true,
+      content: prompt.content,
+      beforeConfirm: prompt.check,
+    });
+    if (!confirmed) return;
+    row.remove.disabled = true;
+    try {
+      await session.deleteFile(prompt.key(), row.file.id);
+      toast(strings.deleted(row.label), 'success');
+      options.onChange();
+    } catch (err) {
+      toast(messageFor(err), 'error');
+      if (GONE_CODES.has(codeOf(err))) options.onChange();
+    } finally {
+      row.remove.disabled = false;
+    }
+  };
+
+  const deleteAll = options.canDelete
+    ? button([icons.trash(), strings.deleteAll], {
+        variant: 'outline',
+        attrs: { class: 'btn btn-outline btn-size-default btn-danger' },
+      })
+    : null;
+  deleteAll?.addEventListener('click', async () => {
+    const count = visibleRows().length;
+    const prompt = keyPrompt();
+    const confirmed = await confirmDialog({
+      title: strings.deleteAllTitle,
+      body: strings.deleteAllBody(count),
+      confirm: strings.deleteAllConfirm,
+      destructive: true,
+      content: prompt.content,
+      beforeConfirm: prompt.check,
+    });
+    if (!confirmed) return;
+    deleteAll.disabled = true;
+    try {
+      const deleted = await session.deleteAll(prompt.key());
+      toast(strings.deletedAll(deleted), 'success');
+      options.onChange();
+    } catch (err) {
+      toast(messageFor(err), 'error');
+    } finally {
+      deleteAll.disabled = false;
+    }
+  });
+
+  // ── Rendering ──
+
+  const visibleRows = (): Row[] =>
+    [...list.children].flatMap((el) => {
+      const row = rowOf.get(el);
+      return row ? [row] : [];
+    });
+
+  const forget = (row: Row): void => {
+    rows.delete(row.file.id);
+    metas.delete(row.file.id);
+    row.el.remove();
+  };
+
+  const footer = h('div', { class: 'actions list-actions' }, downloadAll, deleteAll);
 
   const update = (): void => {
     // A claimed burn file is about to be deleted: it is no longer available to anyone.
     const files = session.files.filter((f) => !f.claimed).sort((a, b) => b.createdAt - a.createdAt);
     const ids = new Set(files.map((f) => f.id));
-    for (const id of metas.keys()) {
-      if (!ids.has(id)) {
-        metas.delete(id);
-        names.delete(id);
-      }
+    for (const row of rows.values()) {
+      if (!ids.has(row.file.id) && !row.controller) forget(row);
     }
-    setChildren(list, ...files.map(row));
-    list.hidden = files.length === 0;
-    empty.hidden = files.length > 0;
+    const ordered = files.map((file) => {
+      let row = rows.get(file.id);
+      if (!row) {
+        row = createRow(file);
+        rows.set(file.id, row);
+      }
+      row.file = file;
+      renderDetails(row);
+      return row.el;
+    });
+    // Files that left the list mid-download stay at the end until their download ends.
+    for (const row of rows.values()) if (!ids.has(row.file.id)) ordered.push(row.el);
+    const current = [...list.children];
+    if (current.length !== ordered.length || current.some((el, i) => el !== ordered[i])) {
+      list.replaceChildren(...ordered);
+    }
+    list.hidden = ordered.length === 0;
+    footer.hidden = files.length === 0;
+    empty.hidden = ordered.length > 0;
   };
+
+  const refresh = button([icons.refresh(), strings.refresh], {
+    variant: 'outline',
+    size: 'sm',
+    attrs: { 'aria-label': strings.refreshList },
+    onClick: () => options.onRefresh(),
+  });
 
   const el = h(
     'section',
@@ -116,14 +367,22 @@ export function fileListView(options: FileListOptions): FileListView {
     status,
     list,
     empty,
+    footer,
   );
   update();
 
   return {
     el,
+    get busy() {
+      return [...rows.values()].some((r) => r.controller !== undefined);
+    },
     update,
     setStatus(text) {
       status.textContent = text;
+    },
+    destroy() {
+      downloadingAll?.abort();
+      for (const row of rows.values()) row.controller?.abort();
     },
   };
 }

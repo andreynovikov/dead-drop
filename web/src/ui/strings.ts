@@ -55,8 +55,8 @@ export const strings = {
     `${plural(files, 'file', 'files')} · ${formatBytes(bytes)} · up to ${maxFiles} files`,
   lock: 'Lock',
   lockTitle: 'Lock this drop?',
-  lockBusy: 'Uploads in progress will be cancelled.',
-  lockConfirm: 'Lock and cancel uploads',
+  lockBusy: 'Uploads and downloads in progress will be cancelled.',
+  lockConfirm: 'Lock and cancel transfers',
   locked: 'Drop locked. Its keys were cleared from this page.',
 
   // ── File list ──
@@ -67,6 +67,36 @@ export const strings = {
   unreadableName: '(name can’t be decrypted)',
   expiresIn: (ms: number) => `expires in ${formatDuration(ms)}`,
   refreshFailed: 'Couldn’t refresh the list. Retrying…',
+  burnBadge: 'Deleted after download',
+  keepBadge: 'Kept until it expires',
+  download: 'Download',
+  downloadFile: (name: string) => `Download ${name}`,
+  cancelDownload: (name: string) => `Cancel download: ${name}`,
+  deleteFile: (name: string) => `Delete ${name}`,
+  downloadAll: 'Download all',
+  stopDownloads: 'Stop downloads',
+  deleteAll: 'Delete all',
+  downloadStarting: 'Decrypting…',
+  downloadProgress: (received: number, total: number) =>
+    `${formatBytes(received)} of ${formatBytes(total)}`,
+  downloaded: 'Downloaded',
+  downloadedBurned: (name: string) => `Downloaded “${name}”. It was deleted from the drop.`,
+  downloadCancelled: 'Cancelled',
+  blobWarnTitle: 'Large download',
+  blobWarnBody: (bytes: number) =>
+    `This browser has to hold the whole file (${formatBytes(bytes)}) in memory before saving it. On phones and older devices, large files may fail.`,
+  blobWarnConfirm: 'Download anyway',
+  deleteTitle: (name: string) => `Delete “${name}”?`,
+  deleteBody: 'Everyone with the password loses it. This can’t be undone.',
+  deleteConfirm: 'Delete',
+  deleteAllTitle: 'Delete every file?',
+  deleteAllBody: (files: number) =>
+    `${plural(files, 'file', 'files')} will be deleted for everyone with the password. This can’t be undone.`,
+  deleteAllConfirm: 'Delete all',
+  deleteKeyHint: 'Deleting needs an upload key, like uploading.',
+  deleteKeyNeeded: 'Enter an upload key to delete.',
+  deleted: (name: string) => `Deleted “${name}”`,
+  deletedAll: (files: number) => `Deleted ${plural(files, 'file', 'files')}`,
 
   // ── Upload area ──
   uploadTitle: 'Upload',

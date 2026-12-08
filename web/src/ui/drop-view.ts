@@ -9,6 +9,7 @@ import { alert, button, confirmDialog, icons } from './components.ts';
 import { h } from './dom.ts';
 import { isAbort } from './errors.ts';
 import { fileListView } from './file-list.ts';
+import type { Saver } from './saver.ts';
 import { strings } from './strings.ts';
 import { type UploadArea, uploadArea } from './upload-area.ts';
 
@@ -17,12 +18,13 @@ export const REFRESH_MS = 20_000;
 export interface DropViewOptions {
   readonly session: DropSession;
   readonly config: PublicConfig;
+  readonly saver: Saver;
   readonly onLock: () => void;
 }
 
 export interface DropView {
   readonly el: HTMLElement;
-  /** Stops timers and uploads and removes page-wide listeners. */
+  /** Stops timers, uploads and downloads, and removes page-wide listeners. */
   destroy(): void;
 }
 
@@ -31,10 +33,13 @@ export function dropView(options: DropViewOptions): DropView {
   const controller = new AbortController();
 
   const usage = h('p', { class: 'muted', 'data-usage': '' });
+  // The files the list shows: a claimed burn file still counts on the server until it is purged,
+  // but nobody can download it any more.
   const showUsage = (): void => {
+    const files = session.files.filter((f) => !f.claimed);
     usage.textContent = strings.dropUsage(
-      session.usage.files,
-      session.usage.bytes,
+      files.length,
+      files.reduce((sum, f) => sum + f.size, 0),
       config.limits.maxDropFiles,
     );
   };
@@ -69,7 +74,14 @@ export function dropView(options: DropViewOptions): DropView {
     return refreshing;
   };
 
-  const files = fileListView({ session, onRefresh: () => void refresh() });
+  const files = fileListView({
+    session,
+    openSink: options.saver.openSink,
+    canDelete: config.uploadsEnabled,
+    currentKey: () => uploads?.key ?? '',
+    onRefresh: () => void refresh(),
+    onChange: () => void refresh(),
+  });
 
   const timer = setInterval(() => {
     if (document.visibilityState === 'visible') void refresh();
@@ -93,8 +105,9 @@ export function dropView(options: DropViewOptions): DropView {
         alert(strings.uploadsClosedTitle, strings.uploadsClosedBody, 'warning'),
       );
 
+  const busy = (): boolean => files.busy || uploads?.busy === true;
   const guard = (event: BeforeUnloadEvent): void => {
-    if (!uploads?.busy) return;
+    if (!busy()) return;
     event.preventDefault();
     event.returnValue = strings.leaveWarning; // older browsers need it set; none show the text
   };
@@ -106,13 +119,14 @@ export function dropView(options: DropViewOptions): DropView {
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('beforeunload', guard);
     uploads?.destroy();
+    files.destroy();
   };
 
   // ── Lock ──
   const lock = button([icons.lock(), strings.lock], {
     variant: 'outline',
     onClick: async () => {
-      if (uploads?.busy) {
+      if (busy()) {
         const confirmed = await confirmDialog({
           title: strings.lockTitle,
           body: strings.lockBusy,

@@ -55,14 +55,16 @@ test('while files upload, a queued file can be cancelled, and Lock and leaving a
   // Lock asks too; cancelling the question keeps everything as it was.
   await page.getByRole('button', { name: 'Lock' }).click();
   const confirm = page.getByRole('dialog', { name: 'Lock this drop?' });
-  await expect(confirm.getByText('Uploads in progress will be cancelled.')).toBeVisible();
+  await expect(
+    confirm.getByText('Uploads and downloads in progress will be cancelled.'),
+  ).toBeVisible();
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(confirm).toBeHidden();
   await expect(first).toHaveAttribute('data-state', 'running');
 
   // Confirming cancels the upload, releases it on the server and locks the drop.
   await page.getByRole('button', { name: 'Lock' }).click();
-  await page.getByRole('button', { name: 'Lock and cancel uploads' }).click();
+  await page.getByRole('button', { name: 'Lock and cancel transfers' }).click();
   await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
   await expect.poll(() => released).toEqual([expect.stringMatching(/^\/api\/v1\/uploads\/[^/]+$/)]);
   for (const route of held) await route.abort().catch(() => undefined);

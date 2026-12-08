@@ -1,6 +1,9 @@
-/** Steps the specs share: opening drops, entering the key, uploading. */
-import type { Locator, Page } from '@playwright/test';
-import { expect } from './fixtures.ts';
+/** Steps the specs share: opening drops, entering the key, uploading, downloading. */
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import type { Browser, Locator, Page } from '@playwright/test';
+import { uploadKey } from './env.ts';
+import { expect, type PageWatch } from './fixtures.ts';
 
 export interface UploadPayload {
   readonly name: string;
@@ -65,4 +68,81 @@ export function fileList(page: Page): Locator {
 
 export function uploadItems(page: Page): Locator {
   return page.locator('.upload-item');
+}
+
+export function sha256(data: Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+/** A file's row in the list, found by its decrypted name. */
+export function fileRow(page: Page, name: string): Locator {
+  return fileList(page)
+    .locator('.file-row')
+    .filter({ has: page.locator('.file-name').getByText(name, { exact: true }) });
+}
+
+/** Uploads `files` as one batch (burn on or off) and waits until every one is in the list. */
+export async function upload(
+  page: Page,
+  files: readonly UploadPayload[],
+  options: { readonly burn: boolean },
+): Promise<void> {
+  const burn = page.getByLabel('Delete after the first download');
+  if (options.burn) await burn.check();
+  else await burn.uncheck();
+  await chooseFiles(page, files);
+  for (const item of await uploadItems(page).all()) {
+    await expect(item).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
+  }
+  for (const file of files) await expect(fileRow(page, file.name)).toBeVisible();
+}
+
+/**
+ * A second browser (its own context, so its own storage) that creates a drop and uploads `files`
+ * into it with the e2e key. Returns its page and the drop's password.
+ */
+export async function uploaderWith(
+  browser: Browser,
+  pageWatch: PageWatch,
+  files: readonly UploadPayload[],
+  options: { readonly burn: boolean },
+): Promise<{ readonly page: Page; readonly password: string }> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  pageWatch.watch(page);
+  const password = await openNewDrop(page);
+  await enterKey(page, uploadKey());
+  await upload(page, files, options);
+  return { page, password };
+}
+
+export interface Saved {
+  readonly name: string;
+  readonly bytes: Buffer;
+}
+
+/** Clicks a file's Download button and returns what the browser saved. */
+export async function download(
+  page: Page,
+  name: string,
+  options: { readonly expectWarning?: boolean } = {},
+): Promise<Saved> {
+  const saved = page.waitForEvent('download', { timeout: 60_000 });
+  await fileRow(page, name)
+    .getByRole('button', { name: `Download ${name}` })
+    .click();
+  if (options.expectWarning) {
+    await page
+      .getByRole('dialog', { name: 'Large download' })
+      .getByRole('button', {
+        name: 'Download anyway',
+      })
+      .click();
+  }
+  return readDownload(await saved);
+}
+
+export async function readDownload(download: import('@playwright/test').Download): Promise<Saved> {
+  const path = await download.path();
+  return { name: download.suggestedFilename(), bytes: await readFile(path) };
 }

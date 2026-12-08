@@ -35,17 +35,17 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
 
 ## Scripts
 
-| Command                           | What it does                                                                         |
-| --------------------------------- | ------------------------------------------------------------------------------------ |
-| `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080          |
-| `npm run build`                   | Production bundles into `web/dist`: `app.js` and `pow-worker.js` (minified, no maps) |
-| `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                  |
-| `npm run typecheck`               | `tsc` over 4 configs: base (server, core, tests), web (DOM), worker (WebWorker), e2e |
-| `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                 |
-| `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                          |
-| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310 and 4311) |
-| `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                       |
-| `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout |
+| Command                           | What it does                                                                               |
+| --------------------------------- | ------------------------------------------------------------------------------------------ |
+| `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080                |
+| `npm run build`                   | Production bundles into `web/dist`: `app.js`, `pow-worker.js`, `sw.js` (minified, no maps) |
+| `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                        |
+| `npm run typecheck`               | `tsc` over 4 configs: base (server, core, tests), web (DOM), worker (WebWorker), e2e       |
+| `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                       |
+| `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                                |
+| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310 and 4311)       |
+| `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                             |
+| `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout       |
 
 ## Folder structure
 
@@ -63,9 +63,11 @@ web/
   index.html, styles.css, favicon.svg   Copied as-is into web/dist
   src/core/        Browser business logic (crypto, password, PoW, API client, upload/download). No DOM.
   src/ui/          DOM rendering and event wiring only. strings.ts holds every user-visible string,
-                   errors.ts maps error codes to them, components.ts has the shared widgets
+                   errors.ts maps error codes to them, components.ts has the shared widgets.
+                   stream-download.ts is the page side of the download worker; saver.ts picks stream or Blob
   src/workers/     Web workers: pow.ts (built to /pow-worker.js); pow-protocol.ts holds its message types
-  src/sw.ts        Service worker (streaming downloads), from M7
+  src/sw.ts        Service worker (built to /sw.js, scope /_download/): turns a stream from the page into
+                   a browser download. It never sees keys. sw-protocol.ts holds its message types
   dist/            Build output (git-ignored)
 test/
   unit/            node:test unit tests, mirroring source folders
@@ -144,7 +146,8 @@ deploy/            nginx / systemd / compose examples (M8)
   until a `gate()` opens, drop it, lose its reply or fake an error. Use it to put a transfer in a known state.
 - The plaintext canary (`test/integration/canary.test.ts`) scans the data dir and logs for marker names and
   contents, the password and every derived key. Anything new the server stores or logs is covered by it; keep
-  it green rather than adding exceptions.
+  it green rather than adding exceptions. `e2e/canary.spec.ts` repeats it through the real UI; both use the
+  encodings in `test/helpers/canary.ts`.
 - `test/helpers/fixtures.ts` holds `sampleRecord()`, `writeDropFile()` (published files on disk, including
   corrupt variants), `writeInstanceFile()` (seeding drops/ without it trips the orphan protection) and
   `captureLogger()`. `test/helpers/cli.ts` runs `keys` commands in-process (`runKeys`, `addKeyWithCli`).
@@ -157,11 +160,18 @@ deploy/            nginx / systemd / compose examples (M8)
   upload key (read it with `uploadKey()` from `e2e/env.ts`) and `closed` on 4311 with none. Both use a low
   PoW difficulty and generous per-IP limits, because every test shares 127.0.0.1.
 - Specs import `test`/`expect` from `e2e/fixtures.ts`. Its auto fixture `pageWatch` fails the test on any
-  console error or page error. A test that expects an HTTP error declares it with `pageWatch.allowStatus()`;
-  pages from extra contexts join with `pageWatch.watch()`. Take screenshots for visual review with
+  console error or page error. A test that expects an HTTP error declares it with `pageWatch.allowStatus()`,
+  and a browser's own message for a failure the test causes with `pageWatch.allowConsole(/pattern/)`.
+  Pages from extra contexts join with `pageWatch.watch()`. Take screenshots for visual review with
   `pageWatch.screenshot(page, name)` and close extra contexts with `pageWatch.closeContext()` (see Gotchas).
 - Hold a request with `page.route(pattern, () => undefined)` (or keep the `Route` and release it later) to
   catch the UI mid-upload or mid-open, and use `page.clock` to test timers such as the 20 s list refresh.
+- `e2e/helpers.ts` drives transfers: `uploaderWith()` opens a new drop in its own context and uploads files
+  there; `upload()` sends a batch from the current page; `download()` clicks a row's button and returns the
+  saved name and bytes; compare them with `sha256()`. Firefox and Chromium stream downloads through the
+  worker, and WebKit uses a Blob (`#app[data-download]` shows which). `test.use({ serviceWorkers: 'block' })`
+  forces the Blob path. The e2e servers warn about Blob downloads above 4 MiB
+  (`DD_BLOB_FALLBACK_WARN_BYTES`), so a 5 MiB file shows the warning.
 
 ## Gotchas
 
@@ -189,5 +199,12 @@ deploy/            nginx / systemd / compose examples (M8)
   that the test fails. Run the mutated test under `timeout`, and restore the file in a `trap`.
 - The store drops a file from its index before unlinking it, so after a delete or sweep, wait on the disk,
   not on the counters, before asserting that files are gone.
+- **Failed streamed downloads in Firefox under Playwright:** Firefox logs "A ServiceWorker intercepted the
+  request and encountered an unexpected error" (allow it with `pageWatch.allowConsole()`). That page then
+  stops receiving Playwright's mouse input (the keyboard still works), and `download.failure()` never
+  settles. Run each failing attempt in a page of its own, and race `failure()` against a short timeout.
+- **WebKit replaces spaces with underscores** in the names of Blob downloads. Compare names accordingly.
+- **The download worker must know an id before its URL is requested:** a fetch can overtake the
+  `postMessage` that announced it. So the page creates the iframe only after the worker replies `ready`.
 - Never assert inside an `after` hook ahead of `server.close()`. If the assertion fails, the server stays up and
   `node --test` hangs instead of failing. Close in `after`, and put log checks in a final `test()` of the suite.

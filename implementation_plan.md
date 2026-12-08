@@ -14,7 +14,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M4 — Upload pipeline & quota enforcement
 - [x] M5 — Download, claim/burn, delete, sweeper
 - [x] M6 — UI: unlock view & upload
-- [ ] M7 — UI: download (SW streaming + Blob fallback), delete, download all
+- [x] M7 — UI: download (SW streaming + Blob fallback), delete, download all
 - [ ] M8 — Hardening, Docker, nginx, full E2E on the container
 
 ---
@@ -200,7 +200,8 @@ dead-drop/
 │  ├─ src/core/            business logic, no DOM: crypto, password, sha256, pow, api client, upload, download, session
 │  ├─ src/ui/              DOM rendering/events only; strings.ts holds every UI string
 │  ├─ src/workers/         pow.ts (→ /pow-worker.js), pow-protocol.ts
-│  ├─ src/sw.ts            service worker: turns a stream from the page into a browser download
+│  ├─ src/sw.ts            service worker (→ /sw.js): turns a stream from the page into a browser download
+│  ├─ src/sw-protocol.ts   the messages between the page and sw.ts
 │  └─ dist/                build output (git-ignored)
 ├─ test/
 │  ├─ unit/{shared,server,web}/   node:test
@@ -274,6 +275,7 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 - **Prior art first:** before writing `sw.ts`, study the service-worker streaming download in Send (github.com/timvisee/send, MPL-2.0): keep-alive handling, Firefox/Safari quirks, and how Content-Disposition and file names are set. Either reimplement the ideas, or reuse whole files with their MPL-2.0 headers and record that in AGENTS.md (MPL is per file, so reused files stay MPL; the rest of the project is unaffected).
 - `sw.ts` bridge (page decrypts, then streams to the SW over a MessageChannel, and the SW responds to a synthetic download URL with `Content-Disposition`). Capability detection with fallback to Blob plus a warning above the threshold. Download progress; burn/keep badges; delete per file and all (key + confirm dialog); sequential "Download all".
 - **E2E:** context A uploads, context B (fresh storage, same password) downloads, with SHA-256 matching byte for byte; burn removes the file from both lists; keep mode stays; delete flows; Blob fallback exercised on WebKit and forced on one Chromium test; a mobile layout pass; **the plaintext canary repeated through the real UI** (a marker-named file uploaded in the browser, then the data dir and server logs scanned).
+- **As built:** the page decrypts and the worker only relays: keys never reach it. The page announces a download (name, size, a MessagePort) to `/sw.js`, whose scope is only `/_download/`. Once the worker replies `ready`, a hidden iframe requests `/_download/<random id>`; the URL carries only that id, never the name. Waiting for `ready` matters: a fetch can overtake the message that announced its id. The worker answers with a pull-driven stream (one chunk buffered, so backpressure reaches the decryptor) and `Content-Disposition` (an ASCII `filename` plus RFC 5987 `filename*`), `Content-Length`, `nosniff`, a sandbox CSP and `no-store`. Saved names go through `safeFileName` (`web/src/core/filename.ts`): reserved characters, trailing dots, Windows device names, and a 240-byte cap that keeps the extension. The page pings the worker every 10 s while downloads run. If the worker isn't ready, or the browser doesn't request the URL within 10 s, the page switches to a Blob for the rest of its life. Safari, every iOS browser and Firefox on Android use a Blob from the start. The Blob path saves through `a[download]` and asks first above `blobFallbackWarnBytes`; declining fetches nothing. From Send we took the capability rules, `skipWaiting` + `clients.claim`, `filename*` and the pull-driven body. Send's worker fetches and decrypts itself, holding the keys; we don't. No Send code is reused, so there are no MPL files. Rows survive list refreshes and keep their progress bars. A cancelled or failed download leaves a burn file unclaimed. Delete asks for a key only when the upload area has none. Lock and `beforeunload` also cover downloads. The usage line counts only listed files: a claimed burn file still counts on the server until it is purged. E2E also covers cancel and tamper (nothing saved, nothing burned), Download all running one file at a time (from the chunk request times), and service workers blocked on Chromium. The UI canary was checked by mutation: plaintext chunks make it fail.
 
 ### M8 — Hardening & deployment
 
