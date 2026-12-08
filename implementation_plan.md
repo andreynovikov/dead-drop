@@ -17,6 +17,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M7 — UI: download (SW streaming + Blob fallback), delete, download all
 - [x] M8 — Hardening, Docker, nginx, full E2E on the container
 - [x] M9 — Base path: serve under a configurable URL path (`DD_BASE_PATH`) as well as at the root
+- [ ] M10 — Single executable: Node, the server and the web page in one Linux binary
 
 ---
 
@@ -48,6 +49,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 | 22  | Language           | **English only**, with all UI strings in one module (`web/src/ui/strings.ts`).                                                                                                                                          |
 | 23  | E2E matrix         | Playwright: **Chromium desktop 1366×768, Firefox desktop, Pixel 7 (Chromium), iPhone 14 (WebKit).**                                                                                                                     |
 | 24  | Base path          | **`DD_BASE_PATH`** (default `/`): the app serves only below it. **One build serves any path**: the page resolves every URL against the folder `app.js` came from. A (sub)domain of its own stays the recommended setup. |
+| 25  | Single binary      | **Optional single executable** (Node's SEA): one Linux x64 file with Node, the bundled server and the web page. Development, tests and the Docker image keep running the TypeScript directly.                           |
 
 ### Technical defaults I chose (push back at approval if needed)
 
@@ -308,6 +310,19 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
   - **Docs.** A path shares the origin with the site's other apps, so INSTALL.md §6.8 recommends a (sub)domain of its own and says what sharing exposes. The threat model (§2) says the same.
   - **Checked by mutation:** a prefix match without the slash boundary, serving outside the base, a Location that echoes the query, and root-absolute URLs for the PoW worker or the download scope each fail a test.
   - **Verification.** `npm run check`, `npm run test:e2e` and `npm run test:e2e:docker` pass; in the Docker run the `sub` server is a container under `DD_BASE_PATH`.
+
+### M10 — Single executable
+
+- `npm run build:binary` (`scripts/build-binary.ts`) builds `dist/dead-drop-linux-x64` (git-ignored) for the machine it runs on. Steps: `npm run build`; esbuild bundles `server/cli.ts` into one CommonJS file (on Node 24 a SEA's main script must be CommonJS); `node --experimental-sea-config` makes the blob, with every file of `web/dist` as an asset; `postject` (a new dev dependency, pinned exact) injects it into a copy of the Node binary running the build. The build fails on any esbuild warning (an emptied `import.meta`, for one), on a `require` of anything but a `node:` built-in, and on a Node without SEA support (distribution builds may lack it). It prints the binary's size and SHA-256.
+- The server stops assuming a source tree:
+  - `server/lib/version.ts` takes the version from an import of `package.json`, not from a file read at runtime.
+  - In the binary, a relative `DD_DATA_DIR` resolves against the executable's folder, as it resolves against the project folder today (`/opt/dead-drop/dead-drop` → `/opt/dead-drop/data`). `loadConfig` receives that folder, so tests can set it.
+  - Static files come from a source with two forms: a folder on disk (today's code, still used from source and in Docker) and the binary's embedded assets (`node:sea`), read into memory at startup. Both apply the same path checks and content types. The embedded source answers only the names it holds, and its ETag is a hash of the contents, since embedded files have no modification time. The binary always serves its own page and refuses to start with `DD_WEB_DIR` set.
+- `dead-drop keys …` works from the binary unchanged (one entry point).
+- **Deploy:** a systemd unit for the binary, a section in `docs/INSTALL.md` (copy the binary, check its SHA-256, run it as the service user, upgrade by replacing the file), README and AGENTS.md (scripts, folder structure, dev tools).
+- **Out of scope:** other operating systems and CPU types (an arm64 binary is built on an arm64 machine), cross-builds, code signing, and Alpine/musl (the official Node build needs glibc).
+- **Tests:** unit tests for the embedded source (the folder's traversal and hidden-file cases, unknown names, ETag from contents, 304, HEAD), for a relative data dir against an injected folder, for `DD_WEB_DIR` refused in the binary, and for the version matching `package.json`. A smoke script runs the built binary: `help`; `keys add` and `keys list` on a temp data dir; `serve` answers `/healthz` and the page, and exits 0 on SIGTERM. `npm run test:e2e:binary` builds the binary and runs the whole Playwright suite, the canary included, with `e2e/server.ts` starting the binary (`E2E_BINARY`) as it starts the image for Docker.
+- **Done when** `npm run check`, `npm run test:e2e` and `npm run test:e2e:binary` pass, and the binary serves and adds keys on a machine without Node (a `debian:stable-slim` container).
 
 ---
 
