@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, test } from 'node:test';
+import { afterEach, beforeEach, describe, type TestContext, test } from 'node:test';
 import { KEY_USAGE_FILE } from '../../../server/domain/key-usage.ts';
 import { hashKey, KEYS_FILE, UPLOAD_KEY_PATTERN } from '../../../server/domain/keys.ts';
 import { addKeyWithCli, readKeys, runKeys } from '../../helpers/cli.ts';
@@ -138,6 +138,45 @@ describe('dead-drop keys', () => {
         await assert.rejects(stat(dataDir), 'nothing written');
       });
     }
+
+    test('refuses to write keys.json as anyone but the data directory’s owner', async () => {
+      await keys('add', 'alice');
+      const before = await keysFile();
+      const stranger = (process.getuid?.() ?? 0) + 1;
+      for (const args of [
+        ['revoke', 'alice'],
+        ['add', 'bob'],
+      ]) {
+        const result = await runKeys(dataDir, args, { now: NOW, uid: stranger });
+        assert.equal(result.code, 1);
+        assert.match(
+          result.stderr,
+          new RegExp(`belongs to user \\d+, but this runs as user ${stranger}`),
+        );
+        assert.equal(result.stdout, '');
+      }
+      assert.equal(await keysFile(), before);
+      assert.deepEqual(await readdir(dataDir), [KEYS_FILE], 'no lock or temp file left');
+    });
+
+    test('as root, hands keys.json to the data directory’s owner', async (t: TestContext) => {
+      await mkdir(dataDir, { recursive: true });
+      const probe = await open(join(root, 'probe'), 'w');
+      const fileHandle = Object.getPrototypeOf(probe) as { chown: () => Promise<void> };
+      await probe.close();
+      const chown = t.mock.method(fileHandle, 'chown'); // still calls the real one
+
+      assert.equal((await keys('add', 'alice')).code, 0);
+      assert.equal(chown.mock.callCount(), 0, 'the owner itself hands nothing over');
+      const result = await runKeys(dataDir, ['add', 'bob'], { now: NOW, uid: 0 });
+      assert.equal(result.code, 0);
+      const dir = await stat(dataDir);
+      assert.deepEqual(
+        chown.mock.calls.map((call) => call.arguments),
+        [[dir.uid, dir.gid]],
+      );
+      assert.equal((await readKeys(dataDir)).keys.length, 2);
+    });
 
     test('rejects a duplicate label (any case) and a bad label', async () => {
       await keys('add', 'alice');

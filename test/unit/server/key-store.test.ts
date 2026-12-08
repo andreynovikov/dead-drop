@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { watch } from 'node:fs';
-import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
@@ -140,6 +140,35 @@ describe('KeyStore', () => {
     await store.reload();
     assert.equal(store.authorize(bob.key).label, 'bob');
     assert.ok(!log.lines.some((l) => JSON.stringify(l).includes(alice.record.sha256)));
+  });
+
+  test('an unreadable file accepts no key until it reads again, and is reported once a spell', {
+    skip: process.getuid?.() === 0 && 'root can read any file',
+  }, async () => {
+    const alice = addKey(EMPTY_KEYS_FILE, { label: 'alice' }, clock.now());
+    await write(alice.file);
+    await store.reload();
+    const unreadable = () =>
+      log.lines
+        .filter((l) => l.event === 'keys.unreadable')
+        .map(({ level, error, uploads }) => ({ level, error, uploads }));
+
+    await chmod(path, 0);
+    await store.reload();
+    await store.reload();
+    assert.equal(store.uploadsEnabled, false);
+    assert.throws(() => store.authorize(alice.key), apiError('UPLOADS_DISABLED'));
+    assert.deepEqual(unreadable(), [{ level: 'error', error: 'EACCES', uploads: 'disabled' }]);
+
+    // Readable again with the same content: loaded again.
+    await chmod(path, 0o600);
+    await store.reload();
+    assert.equal(store.authorize(alice.key).label, 'alice');
+    assert.equal(events().at(-1), 'keys.loaded');
+
+    await chmod(path, 0);
+    await store.reload();
+    assert.equal(unreadable().length, 2, 'a new spell is reported again');
   });
 
   test('deleting keys.json removes every key', async () => {

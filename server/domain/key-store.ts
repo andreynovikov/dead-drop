@@ -3,7 +3,7 @@
  * within ~0.1 s, and a poll every couple of seconds is the safety net where watching doesn't work
  * (Docker Desktop bind mounts, network filesystems, exhausted inotify watches). Revocation must
  * never depend on an event arriving. The last good key set is kept if the file becomes unparsable
- * (implementation_plan.md §1).
+ * (implementation_plan.md §1); if it can't be read at all, no key is accepted until it can.
  */
 import { type FSWatcher, watch as fsWatch } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -46,6 +46,8 @@ export class KeyStore {
   private byId = new Map<string, KeyRecord>();
   /** Raw content of the last file we looked at (good or bad), to skip unchanged polls. */
   private lastSeen: string | typeof MISSING | undefined;
+  /** The error code while keys.json can't be read, so that state is logged once, not every poll. */
+  private unreadable: string | undefined;
   private timer: NodeJS.Timeout | undefined;
   private watcher: FSWatcher | undefined;
   private settle: NodeJS.Timeout | undefined;
@@ -172,11 +174,21 @@ export class KeyStore {
       text = await readFile(this.path, 'utf8');
     } catch (err) {
       if (!isNotFound(err)) {
-        logger.error('keys.unreadable', { error: errorCode(err) });
+        // Fail closed (review L4): with the file unreadable, a revoke can't be seen, so no key is
+        // trusted until it reads again. Usually the keys CLI ran as another user (EACCES).
+        const error = errorCode(err);
+        this.byHash = new Map();
+        this.byId = new Map();
+        this.lastSeen = undefined; // once readable, load it even if its content is unchanged
+        if (this.unreadable !== error) {
+          logger.error('keys.unreadable', { error, uploads: 'disabled' });
+          this.unreadable = error;
+        }
         return;
       }
       text = MISSING;
     }
+    this.unreadable = undefined;
     if (text === this.lastSeen) return;
     this.lastSeen = text;
 

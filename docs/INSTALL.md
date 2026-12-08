@@ -239,9 +239,12 @@ sudo chmod 755 /usr/local/bin/dead-drop
 sudo dead-drop keys list
 ```
 
-Never run the CLI as root without the wrapper. The server can't read a `keys.json` written by root: it
-keeps the keys it loaded last (so a key you just revoked keeps working until a restart) and logs
-`keys.unreadable` every 2 seconds. To repair, `sudo chown dead-drop: /var/lib/dead-drop/keys.json`.
+Run the CLI as the user that owns the data directory (the wrapper does). `keys.json` is mode 0600, so the
+server reads it only if that user owns it. The CLI therefore refuses to run `add` or `revoke` as anyone
+else; run as root (`sudo node …`, `docker exec -u 0`), it writes the file and hands it to the directory's
+owner. If `keys.json` still ends up unreadable (a restore with the wrong owner, say), the server accepts
+no key until it can read it again, so a revoke never silently fails, and logs `keys.unreadable` once. To
+repair, `sudo chown dead-drop: /var/lib/dead-drop/keys.json`.
 
 Continue with [§6 nginx and TLS](#6-nginx-and-tls).
 
@@ -706,8 +709,9 @@ or it limits a request's total time. nginx's `proxy_read_timeout` and `proxy_sen
 reads or writes; the shipped configs allow 300 s. The app itself cuts a request only after 2 minutes in which
 no data moved.
 
-**The page says "This upload key isn’t valid" for a new key.** The CLI and the server are looking at different data directories,
-or the CLI ran as another user and the server can't read `keys.json`. Run the CLI as shown in
+**The page says "This upload key isn’t valid" (or "Uploads are closed on this server") for a new key.** The
+CLI and the server are looking at different data directories, or the server can't read `keys.json` (restored
+or copied in as another user). Run the CLI as shown in
 [§9](#9-upload-keys), then check the log for `keys.loaded` (or `keys.unreadable` / `keys.invalid`).
 
 **`Permission denied` on `/data` (Docker with a host directory).** The directory must be writable by UID

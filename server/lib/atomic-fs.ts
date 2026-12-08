@@ -13,11 +13,14 @@ export async function writeFileAtomic(
   path: string,
   data: string | Uint8Array,
   mode = 0o600,
+  /** Hands the file to this user and group before it takes the place of the old one (root only). */
+  owner?: { readonly uid: number; readonly gid: number },
 ): Promise<void> {
   const temp = `${path}${TEMP_MARKER}${randomBytes(6).toString('hex')}`;
   const handle = await open(temp, 'wx', mode);
   try {
     await handle.writeFile(data);
+    if (owner) await handle.chown(owner.uid, owner.gid);
     await handle.sync();
   } catch (err) {
     await handle.close();

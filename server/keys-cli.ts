@@ -3,7 +3,7 @@
  * (under a lock file, so concurrent runs can't lose each other's changes); a running server
  * notices changes within KEYS_POLL_MS. It never touches drops/ or key-usage.json.
  */
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { type Config, ConfigError, type Env, loadConfig } from './config.ts';
@@ -34,6 +34,8 @@ export interface CliIo {
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly now: () => number;
+  /** The user the CLI runs as; `process.getuid()` unless a test says otherwise. */
+  readonly uid?: () => number | undefined;
 }
 
 export const KEYS_USAGE = `Usage: dead-drop keys <command>
@@ -159,15 +161,35 @@ async function readKeysFile(path: string): Promise<KeysFile> {
 /** Read, change and write keys.json under its lock. */
 async function updateKeys<T extends { readonly file: KeysFile }>(
   config: Config,
+  io: CliIo,
   change: (file: KeysFile) => T,
 ): Promise<T> {
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
+  const owner = await writerFor(config.dataDir, io.uid ? io.uid() : process.getuid?.());
   const path = keysPath(config);
   return withLockFile(`${path}.lock`, async () => {
     const result = change(await readKeysFile(path));
-    await writeFileAtomic(path, serializeKeysFile(result.file), 0o600);
+    await writeFileAtomic(path, serializeKeysFile(result.file), 0o600, owner);
     return result;
   });
+}
+
+/**
+ * keys.json is 0600, so the server reads it only if it belongs to the server's user: the owner of
+ * the data directory. Anyone else is refused, since a file the server can't read stops uploads
+ * (review L4); root writes it and hands it to that owner. Returns the owner to hand it to.
+ */
+async function writerFor(
+  dataDir: string,
+  uid: number | undefined,
+): Promise<{ uid: number; gid: number } | undefined> {
+  const dir = await stat(dataDir);
+  if (uid === undefined || uid === dir.uid) return undefined;
+  if (uid === 0) return { uid: dir.uid, gid: dir.gid };
+  throw new KeyCommandError(
+    `${dataDir} belongs to user ${dir.uid}, but this runs as user ${uid}, so the server could not ` +
+      'read the keys.json it writes. Run the command as the user that owns the data directory.',
+  );
 }
 
 const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -196,7 +218,7 @@ async function add(args: readonly string[], io: CliIo): Promise<number> {
   const liveFiles = option('files', values.files, positiveCount);
   const config = loadConfig(io.env);
 
-  const { record, key } = await updateKeys(config, (file) =>
+  const { record, key } = await updateKeys(config, io, (file) =>
     addKey(file, { label, expiresAt, dailyBytes, liveBytes, liveFiles }, now),
   );
 
@@ -233,7 +255,7 @@ async function revoke(args: readonly string[], io: CliIo): Promise<number> {
   }
   const config = loadConfig(io.env);
   const now = io.now();
-  const { record, newlyRevoked } = await updateKeys(config, (file) =>
+  const { record, newlyRevoked } = await updateKeys(config, io, (file) =>
     revokeKey(file, selector, { purge: values.purge }, now),
   );
 

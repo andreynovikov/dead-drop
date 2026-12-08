@@ -18,7 +18,12 @@ export interface CliResult {
 export async function runKeys(
   dataDir: string,
   args: readonly string[],
-  options: { readonly now?: number; readonly env?: Record<string, string> } = {},
+  options: {
+    readonly now?: number;
+    readonly env?: Record<string, string>;
+    /** The user the CLI believes it runs as. */
+    readonly uid?: number;
+  } = {},
 ): Promise<CliResult> {
   let stdout = '';
   let stderr = '';
@@ -32,6 +37,7 @@ export async function runKeys(
       stderr += text;
     },
     now: () => now,
+    ...(options.uid !== undefined && { uid: () => options.uid }),
   });
   return { code, stdout, stderr };
 }

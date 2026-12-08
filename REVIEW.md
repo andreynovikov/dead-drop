@@ -35,7 +35,7 @@ File references are `path:line` at `c139b29`.
 | L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Fixed                                      |
 | L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Fixed                                      |
 | L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Fixed                                      |
-| L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Open                                       |
+| L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Fixed                                      |
 | L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Open                                       |
 | L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Fixed                                      |
 | L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Open                                       |
@@ -464,6 +464,12 @@ each checked by mutation.
   concurrent chunk requests per ticket.
 
 ### L4. A revoke silently fails open when the server can't read `keys.json`
+
+**Status:** Fixed. `keys add` and `keys revoke` refuse to run as anyone but the data directory's owner (exit
+1, nothing written); run as root, the CLI writes `keys.json` and chowns it to that owner before the rename. A
+`keys.json` the server can't read (any error but ENOENT) now drops every key until it reads again, so a revoke
+can't fail open, and `keys.unreadable` is logged once per spell instead of every poll. Once readable, the file
+is loaded even if its content is unchanged.
 
 **Confirmed** (code).
 
