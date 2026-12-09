@@ -121,9 +121,14 @@ export class PowService {
     this.surge = surge;
   }
 
+  /** What a challenge issued now asks for: the floor, plus a surge's bits. */
+  currentDifficulty(): number {
+    return this.difficulty + (this.surge?.extraBits() ?? 0);
+  }
+
   issue(): PowChallenge {
     const expiresAt = this.clock.now() + POW_TTL_MS;
-    const difficulty = this.difficulty + (this.surge?.extraBits() ?? 0);
+    const difficulty = this.currentDifficulty();
     const payload: PowPayload = {
       id: base64urlEncode(randomBytes(16)),
       d: difficulty,

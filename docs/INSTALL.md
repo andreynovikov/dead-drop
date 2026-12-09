@@ -742,7 +742,27 @@ configuration error at startup, which the container then repeats on every restar
 the floor (`DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`, of bytes or of inodes: `df -i` shows those), or the
 stored total reached `DD_MAX_TOTAL_BYTES` or `DD_MAX_TOTAL_FILES`. The log shows a `request.refused`
 warning with `DISK_LOW` or `QUOTA_GLOBAL` once a minute while it lasts. Files expire on their own; you can
-also raise the limits or add disk.
+also raise the limits or add disk. To see where things stand, ask the app's status page. It answers only on
+the server itself and not through nginx (from anywhere else the path doesn't exist), and with Docker only
+from inside the container:
+
+```sh
+# A: Compose
+sudo docker compose -f deploy/docker-compose.example.yml exec dead-drop wget -qO- http://127.0.0.1:8080/status
+# B: docker run
+sudo docker exec dead-drop wget -qO- http://127.0.0.1:8080/status
+# C: systemd
+curl -s http://127.0.0.1:8080/status
+```
+
+With `DD_BASE_PATH=/drop`, the path is `/drop/status`.
+
+`"ok": false` means every new upload is refused now; `refusing` says why (`DISK_LOW`, `QUOTA_GLOBAL`).
+`disk` gives the free space (less what uploads in progress have yet to write) and the floor, in bytes and
+in inodes; `stored` the files and bytes held (uploads in progress included, each file counted as at least
+8 KiB) against `DD_MAX_TOTAL_FILES` and `DD_MAX_TOTAL_BYTES`; `uploads` whether any key is active and how
+many uploads are in progress; `pow` the proof-of-work difficulty asked now and its floor. If the status
+doesn't answer at all, the disk is likely stuck: it asks the filesystem each time.
 
 **Opening a drop takes longer than usual.** Many drops were opened empty within the last 10 minutes, more
 than `DD_EMPTY_OPENS_PER_HOUR` allows: perhaps someone guessing passwords, perhaps just a busy hour. The

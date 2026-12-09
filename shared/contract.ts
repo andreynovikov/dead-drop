@@ -8,6 +8,7 @@
 
 export const API_PREFIX = '/api/v1';
 export const HEALTH_PATH = '/healthz';
+export const STATUS_PATH = '/status';
 
 /** Version of the on-disk/wire crypto format. Bump only with a migration plan. */
 export const FORMAT_VERSION = 1;
@@ -135,6 +136,40 @@ export interface ErrorBody {
 export interface HealthResponse {
   readonly ok: true;
   readonly version: string;
+}
+
+/**
+ * GET /status (below the base path, like HEALTH_PATH): for the operator, answered only to a
+ * request from the machine itself that no proxy forwarded (review M8).
+ */
+export interface StatusResponse {
+  /** False while every new upload is refused for want of room: see `refusing`. */
+  readonly ok: boolean;
+  readonly version: string;
+  /** What every new upload gets now, however small; each code once. */
+  readonly refusing: readonly ('DISK_LOW' | 'QUOTA_GLOBAL')[];
+  readonly uploads: {
+    /** Whether any upload key is active. */
+    readonly enabled: boolean;
+    readonly inProgress: number;
+  };
+  /** Files stored plus uploads in progress, and their bytes as the quotas count them. */
+  readonly stored: {
+    readonly files: number;
+    readonly maxFiles: number;
+    readonly bytes: number;
+    readonly maxBytes: number;
+  };
+  /** Free space less what uploads in progress have yet to write, and the floor uploads stop at. */
+  readonly disk: {
+    readonly freeBytes: number;
+    readonly floorBytes: number;
+    /** null where the filesystem reports no inode counts (btrfs). */
+    readonly freeInodes: number | null;
+    readonly floorInodes: number | null;
+  };
+  /** What a challenge asks now, and `DD_POW_DIFFICULTY`, which a surge raises it from. */
+  readonly pow: { readonly difficulty: number; readonly floor: number };
 }
 
 /** GET /api/v1/config */

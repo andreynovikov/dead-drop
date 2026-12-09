@@ -29,7 +29,7 @@ File references are `path:line` at `c139b29`.
 | M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed                                               |
 | M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Fixed                                               |
 | M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Fixed                                               |
-| M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Fixed (logging); status endpoint not built          |
+| M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Fixed                                               |
 | M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Fixed                                               |
 | M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Fixed                                               |
 | L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Fixed                                               |
@@ -372,13 +372,31 @@ reverted to check that its test fails.
 
 ### M8. Refused uploads (disk low, server full, expired key) are never logged
 
-**Status:** Fixed (logging). Every refused API request except a rate-limit refusal (already `rate.limited`) is
-counted by error code and logged once a minute as `request.refused` with a `count`, never with an ID: at warn
-for `DISK_LOW` and `QUOTA_GLOBAL`, at info for the rest (`KEY_EXPIRED`, `QUOTA_KEY_LIVE` …). A failed read
-while streaming a chunk is `chunk.read_failed` at error with its errno; a download the client cuts is
-`chunk.download_cut` at debug, so `DD_LOG_LEVEL=debug` now shows client cuts in both directions. Not built:
-the loopback-only status endpoint (the warnings say when the floor or a cap is reached), and a disk-touching
-health check (`/healthz` still answers from memory).
+**Status:** Fixed. Every refused API request except a rate-limit refusal (already `rate.limited`) is counted
+by error code and logged once a minute as `request.refused` with a `count`, never with an ID: at warn for
+`DISK_LOW` and `QUOTA_GLOBAL`, at info for the rest (`KEY_EXPIRED`, `QUOTA_KEY_LIVE` …). A failed read while
+streaming a chunk is `chunk.read_failed` at error with its errno; a download the client cuts is
+`chunk.download_cut` at debug, so `DD_LOG_LEVEL=debug` now shows client cuts in both directions. The status
+endpoint came later: `GET <base>/status` (`server/http/status.ts`) answers only a request from 127.0.0.1 or
+::1 that carries no `X-Real-IP`, `X-Forwarded-For` or `Forwarded` header. nginx connects from loopback too,
+but always sets `X-Real-IP`, so nothing through it gets in, and any other request finds what an unknown path
+finds (404, or 405 for a POST), so the route isn't seen from outside. Under Docker, requests from the host
+come from the bridge, not loopback: the operator runs `docker exec … wget -qO- http://127.0.0.1:8080/status`
+(busybox `wget`, as the health check). It reports `ok` and `refusing`, what every new upload gets now however
+small (`DISK_LOW`, `QUOTA_GLOBAL`, each once), with the figures behind it: free bytes less what uploads in
+progress have yet to write against the floor, free inodes against theirs, stored files and bytes (uploads in
+progress included, as the quotas count them) against `DD_MAX_TOTAL_FILES` and `DD_MAX_TOTAL_BYTES`, whether
+uploads are enabled, uploads in progress, and the PoW difficulty asked now beside its floor. The figures and
+the refusals come from the same code the uploads are checked with (`ServerRoom`, `roomRefusals` in
+`server/domain/uploads.ts`), so the report can't drift from what uploads get. It looks at the disk each time,
+so a stuck disk shows as a status that doesn't answer; `/healthz` still answers from memory, as a liveness
+check should. Tests: `test/unit/server/status.test.ts` (loopback peers, IPv4-mapped too, against other hosts,
+a Docker bridge and forwarded requests), `test/integration/status.test.ts` (the figures with an upload in
+progress, the disk floor and the inode floor each at their edge, the file cap, both at once, a surge,
+forwarded requests answered as an unknown path, POST and HEAD, under a base path), and `e2e/nginx.spec.ts`
+(404 through the site and path configs; the documented `docker exec` command answers inside the container).
+Checked by mutation: any peer, no header check, only `X-Real-IP`, a 404 that differs from an unknown path,
+refusals named twice, an inode short and uploads in progress left out of the inodes each fail a test.
 
 **Confirmed** (code).
 

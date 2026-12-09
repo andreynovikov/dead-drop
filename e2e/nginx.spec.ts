@@ -43,6 +43,29 @@ test('replies carry nginx’s HSTS and the app’s own headers, and no nginx ver
   }
 });
 
+test('the status page answers inside the app’s container, and nothing through nginx (review M8)', async ({
+  request,
+}) => {
+  // nginx connects to the app from loopback, but says whom for (X-Real-IP): the app refuses.
+  for (const url of [`${EDGE_URL}/status`, `${SUB_URL}status`]) {
+    const response = await request.get(url, { failOnStatusCode: false });
+    expect(response.status(), url).toBe(404);
+  }
+  // What docs/INSTALL.md tells the operator to run.
+  for (const [name, path] of [
+    ['edge', '/status'],
+    ['sub', `${SUB_BASE_PATH}/status`],
+  ] as const) {
+    const read = spawnSync(
+      'docker',
+      ['exec', `dead-drop-e2e-${name}`, 'wget', '-qO-', `http://127.0.0.1:8080${path}`],
+      { encoding: 'utf8' },
+    );
+    expect(read.status, read.stderr).toBe(0);
+    expect(JSON.parse(read.stdout), name).toMatchObject({ ok: true, refusing: [] });
+  }
+});
+
 test('port 80 answers Let’s Encrypt from the webroot and sends everything else to HTTPS', async ({
   request,
 }) => {

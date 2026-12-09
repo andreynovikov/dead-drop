@@ -1,5 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { API_PREFIX, HEALTH_PATH, type HealthResponse } from '../../shared/contract.ts';
+import {
+  API_PREFIX,
+  HEALTH_PATH,
+  type HealthResponse,
+  STATUS_PATH,
+} from '../../shared/contract.ts';
 import { ApiError } from '../domain/errors.ts';
 import type { Services } from '../domain/services.ts';
 import { buildBlockList, clientIp, isTrustedPeer } from '../lib/ip.ts';
@@ -11,6 +16,7 @@ import { isCrossSite } from './request-origin.ts';
 import { canonicalPath } from './request-target.ts';
 import { sendApiError, sendError, sendJson } from './respond.ts';
 import { serveStatic } from './static.ts';
+import { isLocalRequest, statusReport } from './status.ts';
 
 /** Settles when the handler is done with the request (it never rejects). */
 export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
@@ -69,6 +75,14 @@ export function createRequestHandler(services: Services): RequestHandler {
       if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
       const body: HealthResponse = { ok: true, version: services.version };
       return sendJson(res, 200, body);
+    }
+
+    // For the operator, from the machine itself. Any other request finds what an unknown path
+    // finds, so the route isn't even seen from outside (review M8).
+    if (pathname === STATUS_PATH && isLocalRequest(req)) {
+      at.route = 'status';
+      if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
+      return sendJson(res, 200, await statusReport(services));
     }
 
     if (pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`)) {

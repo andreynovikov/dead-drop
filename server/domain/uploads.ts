@@ -39,6 +39,48 @@ export interface DiskSpace {
 }
 export type StatDisk = (path: string) => Promise<DiskSpace>;
 
+/**
+ * Room left on the server as a whole, what QUOTA_GLOBAL and DISK_LOW check every new upload
+ * against, and what GET /status reports.
+ */
+export interface ServerRoom {
+  readonly uploadsInProgress: number;
+  /** Stored files plus uploads in progress. */
+  readonly files: number;
+  /** Their bytes as the quotas count them (`chargedBytes`). */
+  readonly bytes: number;
+  /** Free space less what uploads in progress have yet to write. */
+  readonly diskFreeBytes: number;
+  /** max(DD_MIN_FREE_BYTES, DD_MIN_FREE_PERCENT of the disk). */
+  readonly diskFloorBytes: number;
+  /** Free inodes less one for each upload in progress (its record); null without inode counts. */
+  readonly diskFreeInodes: number | null;
+  /** DD_MIN_FREE_PERCENT of the inodes; null without inode counts (btrfs). */
+  readonly diskFloorInodes: number | null;
+}
+
+/** Why the server has no room for one more file of `size` bytes, in the order checked. */
+export function roomRefusals(room: ServerRoom, limits: Config['limits'], size: number): ApiError[] {
+  const refusals: ApiError[] = [];
+  if (room.bytes + chargedBytes(size) > limits.maxTotalBytes) {
+    refusals.push(new ApiError('QUOTA_GLOBAL', 'The server is full'));
+  }
+  if (room.files + 1 > limits.maxTotalFiles) {
+    refusals.push(new ApiError('QUOTA_GLOBAL', 'The server holds as many files as it may'));
+  }
+  if (room.diskFreeBytes - diskNeed(size) < room.diskFloorBytes) {
+    refusals.push(new ApiError('DISK_LOW', 'The server is low on disk space'));
+  }
+  // A new file needs two inodes, its .bin and its record.
+  const { diskFreeInodes, diskFloorInodes } = room;
+  if (diskFreeInodes !== null && diskFloorInodes !== null) {
+    if (diskFreeInodes - 2 < diskFloorInodes) {
+      refusals.push(new ApiError('DISK_LOW', 'The server is low on disk space'));
+    }
+  }
+  return refusals;
+}
+
 /** Free space is re-checked after this many bytes have been written (by all uploads). */
 export const DISK_RECHECK_BYTES = 64 * 1024 * 1024;
 /** Each chunk may be sent this many times (first try + client retries) before we give up. */
@@ -531,37 +573,36 @@ export class UploadService {
     if (room.liveFiles < 1) {
       fail('QUOTA_KEY_LIVE', 'This upload key has too many files stored already');
     }
-    const totals = store.totals();
-    if (totals.bytes + sum(inFlight, charged) + charge > limits.maxTotalBytes) {
-      fail('QUOTA_GLOBAL', 'The server is full');
-    }
-    if (totals.files + inFlight.length + 1 > limits.maxTotalFiles) {
-      fail('QUOTA_GLOBAL', 'The server holds as many files as it may');
-    }
-    const pending = sum(inFlight, (u) => diskNeed(u.request.size) - u.written);
-    if (disk.free - pending - diskNeed(size) < this.diskFloor(disk)) {
-      fail('DISK_LOW', 'The server is low on disk space');
-    }
-    // Each upload in progress still needs an inode for its record; this one needs two.
-    if (this.inodesLow(disk, inFlight.length + 2)) {
-      fail('DISK_LOW', 'The server is low on disk space');
-    }
+    const [refusal] = roomRefusals(this.roomOn(disk), limits, size);
+    if (refusal) throw refusal;
+  }
+
+  /** The server's room now, with a fresh look at the disk (for GET /status). */
+  async room(): Promise<ServerRoom> {
+    return this.roomOn(await this.options.statDisk(this.options.config.dataDir));
+  }
+
+  private roomOn(disk: DiskSpace): ServerRoom {
+    const { minFreePercent } = this.options.config.limits;
+    const inFlight = [...this.uploads.values()];
+    const totals = this.options.store.totals();
+    // Empty files cost the byte floor little, so the inodes have a floor of their own.
+    const { freeFiles, totalFiles } = disk;
+    const inodes = freeFiles !== undefined && totalFiles;
+    return {
+      uploadsInProgress: inFlight.length,
+      files: totals.files + inFlight.length,
+      bytes: totals.bytes + sum(inFlight, charged),
+      diskFreeBytes: disk.free - sum(inFlight, (u) => diskNeed(u.request.size) - u.written),
+      diskFloorBytes: this.diskFloor(disk),
+      diskFreeInodes: inodes ? freeFiles - inFlight.length : null,
+      diskFloorInodes: inodes ? Math.ceil((totalFiles * minFreePercent) / 100) : null,
+    };
   }
 
   private diskFloor(disk: DiskSpace): number {
     const { minFreeBytes, minFreePercent } = this.options.config.limits;
     return Math.max(minFreeBytes, Math.ceil((disk.total * minFreePercent) / 100));
-  }
-
-  /**
-   * Whether taking `needed` inodes would leave fewer than DD_MIN_FREE_PERCENT of them free. Empty
-   * files cost the byte floor next to nothing, so it can't see the disk running out of inodes.
-   */
-  private inodesLow(disk: DiskSpace, needed: number): boolean {
-    const { freeFiles, totalFiles } = disk;
-    if (freeFiles === undefined || !totalFiles) return false;
-    const floor = Math.ceil((totalFiles * this.options.config.limits.minFreePercent) / 100);
-    return freeFiles - needed < floor;
   }
 
   /** Every DISK_RECHECK_BYTES written, statfs again; the upload that crosses the floor stops. */
