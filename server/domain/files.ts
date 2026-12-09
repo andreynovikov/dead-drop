@@ -1,5 +1,5 @@
 /**
- * Published files (implementation_plan.md §4): ciphertext chunks for download, the downloader's
+ * Published files (docs/PLAN.md §4): ciphertext chunks for download, the downloader's
  * claim on burn files, and deletion. Uploading lives in uploads.ts, expiry in sweeper.ts.
  *
  * A burn file is claimed by the first browser that fully decrypts it. From then on chunk 0 is

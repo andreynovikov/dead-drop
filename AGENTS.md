@@ -1,13 +1,13 @@
 # AGENTS.md — Dead Drop
 
-Guide for AI agents and humans working in this repo. Read this first, then `implementation_plan.md`.
+Guide for AI agents and humans working in this repo. Read this first, then `docs/PLAN.md`.
 
 ## What this is
 
 Anonymous, password-protected file exchange. The browser derives keys from the drop password and encrypts
 everything (contents, names, types) before upload. The server stores only ciphertext and never sees the
 password. Uploading or deleting needs an operator-issued **upload key**; downloading needs only the password.
-The design, crypto format, API, storage layout and limits are specified in `implementation_plan.md`. That
+The design, crypto format, API, storage layout and limits are specified in `docs/PLAN.md`. That
 file is the source of truth: if code and plan disagree, fix one of them deliberately, never silently.
 
 **License:** source-available, not open source: PolyForm Noncommercial 1.0.0 or PolyForm Internal Use 1.0.0,
@@ -17,14 +17,14 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
 
 ## How work proceeds (important)
 
-- **One milestone per session.** At the start, read the **Progress** list in `implementation_plan.md`. Do
+- **One milestone per session.** At the start, read the **Progress** list in `docs/PLAN.md`. Do
   only the milestone the user names, or the first unchecked one if they say "next". Never roll into the
   following milestone uninvited.
 - A milestone is done when its "Done when" / test bullets pass, `npm run check` is green, and
   `npm run test:e2e` is green where the milestone touches the UI or HTTP. Then tick its box, stage the
   changes, report what was built, and **wait for the user's explicit approval before committing**. Approval
   covers that one commit only. The milestone becomes **one commit** named `M<n>: <summary>`.
-- Planning changes go into `implementation_plan.md` (decision table, or the milestone's bullets) in the same
+- Planning changes go into `docs/PLAN.md` (decision table, or the milestone's bullets) in the same
   commit as the code that needs them.
 - **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `npm run check`,
   and `npm run test:e2e`, `test:e2e:bundle`, `test:e2e:docker` and `test:e2e:nginx` in parallel jobs on
@@ -116,6 +116,9 @@ scripts/           build-web.ts, dev.ts, smoke-uploads.ts (20 parallel uploads a
                    e2e-nginx.ts (makes the test certificate, then runs Playwright for test:e2e:nginx),
                    build-bundle.ts and smoke-bundle.ts (the single file, and a run of it outside the checkout)
 dist/              The single file and its checksum (git-ignored)
+docs/              PLAN.md (the design, decisions and milestones), INSTALL.md (the operator guide),
+                   DOCKERHUB.md (the Docker Hub overview, published by release.yml), prompt.txt (the
+                   brief the project was built from)
 deploy/            nginx/dead-drop.conf (a site of its own), nginx/dead-drop-path.{http,locations}.conf
                    (under a path of an existing site), systemd/dead-drop.service, docker-compose.example.yml
   demo/            The public demo at dead-drop.space (its README.md): Compose file with low limits, the

@@ -3,7 +3,7 @@
  * within ~0.1 s, and a poll every couple of seconds is the safety net where watching doesn't work
  * (Docker Desktop bind mounts, network filesystems, exhausted inotify watches). Revocation must
  * never depend on an event arriving. The last good key set is kept if the file becomes unparsable
- * (implementation_plan.md §1); if it can't be read at all, no key is accepted until it can.
+ * (docs/PLAN.md §1); if it can't be read at all, no key is accepted until it can.
  */
 import { type FSWatcher, watch as fsWatch } from 'node:fs';
 import { readFile } from 'node:fs/promises';

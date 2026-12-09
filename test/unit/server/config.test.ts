@@ -75,7 +75,7 @@ describe('parseBasePath', () => {
 });
 
 describe('loadConfig', () => {
-  test('defaults match implementation_plan.md §6', () => {
+  test('defaults match docs/PLAN.md §6', () => {
     const c = loadConfig({});
     assert.equal(c.host, '127.0.0.1');
     assert.equal(c.port, 8080);

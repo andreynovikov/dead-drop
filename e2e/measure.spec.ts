@@ -3,7 +3,7 @@
  * the proof-of-work worker's hash rate, from which the expected time at each difficulty follows.
  * The mobile projects emulate a screen, not a CPU, and Chromium's CPU throttling slows neither
  * workers nor WebCrypto, so phone times are scaled from these by single-core benchmark ratios.
- * The results tune DD_POW_DIFFICULTY and DD_KDF_ITERATIONS (implementation_plan.md §6, M8).
+ * The results tune DD_POW_DIFFICULTY and DD_KDF_ITERATIONS (docs/PLAN.md §6, M8).
  *
  *   E2E_MEASURE=1 npx playwright test e2e/measure.spec.ts --workers=1
  */

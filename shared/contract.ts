@@ -1,7 +1,7 @@
 /**
  * HTTP + data-format contract shared by the server and the browser client.
  * Only types, constants and trivial path builders live here: no Node or DOM dependencies.
- * Spec: implementation_plan.md §3 (crypto format) and §4 (API).
+ * Spec: docs/PLAN.md §3 (crypto format) and §4 (API).
  */
 
 // ─── Versions & paths ────────────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 This guide takes you from an empty Linux server to a working Dead Drop at `https://drop.example.com`, then
 covers every setting. It can also run under a path of a site you already have, such as
 `https://example.com/drop/` ([§6.8](#68-under-a-path-of-an-existing-site)). Day-to-day operations (keys, backups, upgrades) are summarised in the README; the
-design and its reasoning are in `implementation_plan.md`.
+design and its reasoning are in `docs/PLAN.md`.
 
 ## Contents
 

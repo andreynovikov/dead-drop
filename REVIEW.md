@@ -251,7 +251,7 @@ s arrives; one that stops is cut; the settings are pinned), checked by mutation.
 arithmetic).
 
 - **Where:** `server/http/server.ts:38-41`, `web/src/core/upload.ts:20`, `web/src/core/api.ts:42-45`.
-  The 256 kbit/s claim is repeated in `implementation_plan.md:63` and `deploy/nginx/dead-drop.conf:76`.
+  The 256 kbit/s claim is repeated in `docs/PLAN.md:63` and `deploy/nginx/dead-drop.conf:76`.
 - **What happens:**
   - The page sends 3 chunks in parallel: about 100.7 Mbit together. At 256 kbit/s each takes about 393 s,
     so `requestTimeout` (300 s, which does cut a body still arriving) kills all three.
@@ -690,7 +690,7 @@ no length check, and the server using another subkey or label each fail a test.
 **Confirmed** (code). Design challenge.
 
 - **Where:** `web/src/core/password.ts:64-73`, `shared/contract.ts:25`, `server/http/api.ts:95-99`;
-  `implementation_plan.md` §2.
+  `docs/PLAN.md` §2.
 - **What happens:**
   - Any 12 code points are accepted: `aaaaaaaaaaaa`, `123456789012`, `passwordpassword`.
   - The plan says weak custom passwords are exposed only "if both the data dir and instance.json are
@@ -710,7 +710,7 @@ no length check, and the server using another subkey or label each fail a test.
 ### L10. Burn-after-download relies on the downloader's client to claim
 
 **Status:** Documented, by decision. Claiming on the server after the last chunk would burn a file whose
-download fails at its very end, so the claim stays with the client. `implementation_plan.md` (§2's list of
+download fails at its very end, so the claim stays with the client. `docs/PLAN.md` (§2's list of
 what isn't protected, and the burn rules) and `docs/INSTALL.md` §8.4 now say that burn depends on the
 downloader's client, and that expiry is the limit to count on.
 
@@ -944,8 +944,8 @@ reads `/etc/dead-drop/env`, and to §8 for settings. `DD_LOG_LEVEL=debug` now sh
 **Confirmed.**
 
 - The "5 minutes = one 4 MiB chunk at 256 kbit/s" claim ignores the 3 parallel chunks
-  (`implementation_plan.md:63`, `server/http/server.ts:38-39`, `deploy/nginx/dead-drop.conf:76`; see M4).
-- `implementation_plan.md` §2 overstates what protects weak custom passwords (L9).
+  (`docs/PLAN.md:63`, `server/http/server.ts:38-39`, `deploy/nginx/dead-drop.conf:76`; see M4).
+- `docs/PLAN.md` §2 overstates what protects weak custom passwords (L9).
 - The comment in `deploy/systemd/dead-drop.service:9` shows a CLI command that ignores `/etc/dead-drop/env`,
   so `keys add`/`list` show the default quotas rather than the configured ones. The README now points to
   the wrapper in `docs/INSTALL.md` §5.5; the unit comment should too.
@@ -1039,4 +1039,4 @@ logging needed no change.
 3. **Limits:** M2 (minimum accounted size, file quotas, inodes), M6 (layered buckets, no eviction of
    non-full buckets), L2, L3, M9.
 4. **Operator visibility:** M8, L4, L5.
-5. **Design decisions to record in `implementation_plan.md`:** L9, L10, and the documentation drift (D).
+5. **Design decisions to record in `docs/PLAN.md`:** L9, L10, and the documentation drift (D).

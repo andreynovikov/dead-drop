@@ -1,6 +1,6 @@
 /**
  * File store: the filesystem is the source of truth, mirrored by an in-memory index that is
- * rebuilt at startup. The rebuild doubles as crash recovery (implementation_plan.md §5).
+ * rebuilt at startup. The rebuild doubles as crash recovery (docs/PLAN.md §5).
  *
  * Publish order (M4): fsync .part → rename to .bin → atomically write .json. So:
  *  - .part or temp files at startup are abandoned uploads or writes → deleted;

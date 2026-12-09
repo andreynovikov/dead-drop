@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { HKDF_INFO, type PublicConfig, TAG_BYTES } from '../../shared/contract.ts';
 import { base64urlDecode } from '../../shared/encoding.ts';
 
-/** A drop's secrets as format v1 derives them (implementation_plan.md §3). */
+/** A drop's secrets as format v1 derives them (docs/PLAN.md §3). */
 export interface NodeDropSecrets {
   readonly master: Buffer;
   readonly lookupId: Buffer;

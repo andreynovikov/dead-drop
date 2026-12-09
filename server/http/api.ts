@@ -1,5 +1,5 @@
 /**
- * API v1 routes (implementation_plan.md §4). Handlers translate HTTP ↔ domain calls and nothing
+ * API v1 routes (docs/PLAN.md §4). Handlers translate HTTP ↔ domain calls and nothing
  * else; validation failures and domain errors surface as ApiError → JSON error envelope.
  */
 import type { IncomingMessage } from 'node:http';

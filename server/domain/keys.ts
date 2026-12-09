@@ -1,5 +1,5 @@
 /**
- * Upload keys (implementation_plan.md §5): the operator-managed list in `<data>/keys.json`.
+ * Upload keys (docs/PLAN.md §5): the operator-managed list in `<data>/keys.json`.
  * Only the CLI writes that file; the server polls it. Keys are random 256-bit tokens and only
  * their SHA-256 is stored, so a leaked keys.json (or backup) can't be used to upload.
  * Everything here is pure: the CLI and the server do their own I/O.

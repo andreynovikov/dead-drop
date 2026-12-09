@@ -1,5 +1,5 @@
 /**
- * The sweeper (implementation_plan.md §5), every 60 s: deletes expired files and burn files past
+ * The sweeper (docs/PLAN.md §5), every 60 s: deletes expired files and burn files past
  * their grace period, aborts idle uploads, retries purges of keys revoked with --purge, and
  * removes empty drop folders. Listing and downloads already treat expired and burned files as
  * gone, so the sweeper only has to free the space; its timing never decides what users see.

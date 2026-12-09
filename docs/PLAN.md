@@ -210,7 +210,9 @@ Space is **reserved when an upload starts**: the declared size counts against th
 
 ```
 dead-drop/
-├─ AGENTS.md · README.md · implementation_plan.md
+├─ AGENTS.md · README.md
+├─ docs/                   PLAN.md (this plan), INSTALL.md, DOCKERHUB.md (the Docker Hub overview),
+│                          prompt.txt (the brief the project was built from)
 ├─ package.json · tsconfig.json (+ web, worker, e2e) · biome.json · playwright.config.ts
 ├─ shared/                 contract.ts (types, routes, error codes, format constants), encoding.ts, layout.ts, pow.ts
 ├─ server/

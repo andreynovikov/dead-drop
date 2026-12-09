@@ -15,7 +15,7 @@ the browser's language settings; there is nothing to configure.
 **Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes files up to 1 MB and
 deletes them within an hour).
 
-The design, crypto format, API and limits are in `implementation_plan.md`; contributor conventions in `AGENTS.md`.
+The design, crypto format, API and limits are in `docs/PLAN.md`; contributor conventions in `AGENTS.md`.
 
 ## Quick start (development)
 
@@ -84,7 +84,7 @@ with data in `/var/lib/dead-drop` and a hardened sandbox; settings go in `/etc/d
 ### Settings
 
 Everything is configured with `DD_*` environment variables, listed with their defaults in
-`implementation_plan.md` §6: size limits, quotas, expiry choices, rate limits, proof-of-work difficulty.
+`docs/PLAN.md` §6: size limits, quotas, expiry choices, rate limits, proof-of-work difficulty.
 The server refuses to start on an unknown `DD_*` name (a typo would otherwise be ignored) or a contradictory
 value, and says why.
 

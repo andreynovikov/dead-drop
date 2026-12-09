@@ -1,5 +1,5 @@
 /**
- * Upload sessions (implementation_plan.md §4–§6). An upload reserves its declared size against
+ * Upload sessions (docs/PLAN.md §4–§6). An upload reserves its declared size against
  * every quota when it starts, receives fixed-size ciphertext chunks in any order, and is published
  * atomically on completion: fsync .part → rename to .bin → atomic .json → index.
  *

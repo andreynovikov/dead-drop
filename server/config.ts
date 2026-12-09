@@ -11,7 +11,7 @@ export type WebSource =
   | { readonly kind: 'folder'; readonly dir: string }
   | { readonly kind: 'embedded'; readonly files: ReadonlyMap<string, Uint8Array> };
 
-/** Runtime configuration from `DD_*` environment variables (implementation_plan.md §6). */
+/** Runtime configuration from `DD_*` environment variables (docs/PLAN.md §6). */
 export interface Config {
   readonly host: string;
   readonly port: number;

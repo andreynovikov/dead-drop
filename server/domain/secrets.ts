@@ -13,7 +13,7 @@ const LABELS = {
   ticket: 'dead-drop/v1/ticket',
 } as const;
 
-/** Drop folder names: hex HMAC of the lookup ID (implementation_plan.md §3). */
+/** Drop folder names: hex HMAC of the lookup ID (docs/PLAN.md §3). */
 export const DROP_KEY_PATTERN = /^[0-9a-f]{64}$/;
 
 const MAX_TOKEN_LENGTH = 1024;

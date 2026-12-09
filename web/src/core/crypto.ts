@@ -1,5 +1,5 @@
 /**
- * End-to-end encryption, format v1 (implementation_plan.md §3). WebCrypto only.
+ * End-to-end encryption, format v1 (docs/PLAN.md §3). WebCrypto only.
  *
  *   master     = PBKDF2-SHA256(canonical password, deployment salt, iterations, 256 bit)
  *   lookupId   = HKDF(master, salt ∅, "dead-drop/v1/lookup")          → sent to the server
