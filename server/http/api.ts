@@ -174,6 +174,7 @@ export function createApiRouter(services: Services): Router {
       const dropKey = services.secrets.dropKeyFor(lookupId);
       const { ticket, expiresAt } = tickets.issue(dropKey);
       const files = await store.listFiles(dropKey);
+      if (files.length === 0) pow.openedEmpty(); // a guess that missed, or a new drop (review M6)
       logger.info('session.opened', { files: files.length });
       const response: SessionResponse = { ticket, expiresAt, files, usage: store.usage(dropKey) };
       sendJson(res, 200, response);

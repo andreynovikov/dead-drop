@@ -46,6 +46,8 @@ export interface Config {
   };
   readonly rates: {
     readonly sessionsPerIpHour: number;
+    /** Sessions opening an empty drop, from everyone, before the PoW gets harder (review M6). */
+    readonly emptyOpensPerHour: number;
     readonly uploadsPerIpHour: number;
     readonly activeUploadsPerIp: number;
   };
@@ -87,6 +89,7 @@ const DEFAULTS = {
   DD_DEFAULT_TTL: '1d',
   DD_MAX_TTL: '7d',
   DD_SESSIONS_PER_IP_HOUR: '30',
+  DD_EMPTY_OPENS_PER_HOUR: '300',
   DD_UPLOADS_PER_IP_HOUR: '200',
   DD_ACTIVE_UPLOADS_PER_IP: '4',
   DD_BLOB_FALLBACK_WARN_BYTES: '256MiB',
@@ -170,6 +173,7 @@ export function loadConfig(env: Env = process.env): Config {
     },
     rates: {
       sessionsPerIpHour: field('DD_SESSIONS_PER_IP_HOUR', int(1, 1_000_000)),
+      emptyOpensPerHour: field('DD_EMPTY_OPENS_PER_HOUR', int(1, 100_000_000)),
       uploadsPerIpHour: field('DD_UPLOADS_PER_IP_HOUR', int(1, 1_000_000)),
       activeUploadsPerIp: field('DD_ACTIVE_UPLOADS_PER_IP', int(1, 1000)),
     },

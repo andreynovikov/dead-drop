@@ -105,6 +105,7 @@ describe('loadConfig', () => {
     });
     assert.deepEqual(c.rates, {
       sessionsPerIpHour: 30,
+      emptyOpensPerHour: 300,
       uploadsPerIpHour: 200,
       activeUploadsPerIp: 4,
     });
@@ -153,6 +154,7 @@ describe('loadConfig', () => {
     rejects({ DD_KDF_ITERATIONS: '1000' }, /^DD_KDF_ITERATIONS:/);
     rejects({ DD_MIN_FREE_PERCENT: '100' }, /^DD_MIN_FREE_PERCENT:/);
     rejects({ DD_MAX_TOTAL_FILES: '0' }, /^DD_MAX_TOTAL_FILES:/);
+    rejects({ DD_EMPTY_OPENS_PER_HOUR: '0' }, /^DD_EMPTY_OPENS_PER_HOUR:/);
     rejects({ DD_LOG_LEVEL: 'verbose' }, /^DD_LOG_LEVEL:/);
     rejects({ DD_TRUSTED_PROXIES: '10.0.0.0/33' }, /^DD_TRUSTED_PROXIES:/);
     rejects({ DD_BASE_PATH: 'drop' }, /^DD_BASE_PATH: must be "\/" or a path/);

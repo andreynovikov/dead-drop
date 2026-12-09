@@ -55,6 +55,8 @@ mkdirSync(dataDir, { recursive: true });
 const settings: Record<string, string> = {
   DD_POW_DIFFICULTY: '12',
   DD_SESSIONS_PER_IP_HOUR: '100000',
+  // Every spec opens new drops; a surge would make the PoW's cost depend on the order of tests.
+  DD_EMPTY_OPENS_PER_HOUR: '100000',
   DD_UPLOADS_PER_IP_HOUR: '100000',
   DD_ACTIVE_UPLOADS_PER_IP: '1000',
   // Small, so a 5 MiB file on the Blob download path shows the large-file warning.

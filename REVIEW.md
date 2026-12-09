@@ -27,7 +27,7 @@ File references are `path:line` at `c139b29`.
 | M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Fixed                                               |
 | M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Fixed                                               |
 | M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed                                               |
-| M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Partly fixed (1, 2); 3 declined                     |
+| M6  | Medium   | Brute force         | Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets       | Fixed                                               |
 | M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Fixed                                               |
 | M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Fixed (logging); status endpoint not built          |
 | M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Fixed                                               |
@@ -285,16 +285,32 @@ the fix was reverted to check that they fail.
 
 ### M6. Online guessing scales with IPv6 prefixes; limiter eviction resets exhausted buckets
 
-**Status:** Partly fixed. Fix 2: a limiter never drops a bucket that isn't full, so an exhausted bucket can't
-be reset by cycling through prefixes. When a new key finds the table (100,000 keys) full, full buckets are
-swept, at most once a minute; if there's still no room, new keys share one overflow bucket of the same
-capacity, and its refusals are logged as `<limit>.overflow`. A new key against a full table now costs 0.32 µs
-instead of 1.24 ms. Fix 1 (your choice): every limit is layered (`LayeredLimiter`, `rateLimitKeys` in
+**Status:** Fixed. Fix 2: a limiter never drops a bucket that isn't full, so an exhausted bucket can't be
+reset by cycling through prefixes. When a new key finds the table (100,000 keys) full, full buckets are swept,
+at most once a minute; if there's still no room, new keys share one overflow bucket of the same capacity, and
+its refusals are logged as `<limit>.overflow`. A new key against a full table now costs 0.32 µs instead of
+1.24 ms. Fix 1 (your choice): every limit is layered (`LayeredLimiter`, `rateLimitKeys` in
 `server/lib/ip.ts`): an IPv6 client draws on its /64, its /56 (4× the budget) and its /48 (16×) at once, and a
 request any of them refuses takes from none. A /48 now gets 480 drop opens an hour by default instead of about
 2M. Tests: `test/unit/server/rate-limit.test.ts`, `test/unit/server/ip.test.ts`, and an end-to-end check in
-`test/integration/session.test.ts`; each checked by mutation. Fix 3 (a global budget for empty-drop sessions
-with a rising PoW difficulty) was declined for now.
+`test/integration/session.test.ts`; each checked by mutation. Fix 3, done later: `DD_EMPTY_OPENS_PER_HOUR`
+(default 300) is a budget, from all addresses together, for sessions that open an empty drop; a guess that
+misses opens one, and so does a new drop. `PowSurge` (`server/domain/pow.ts`) counts them per minute over the
+last 10 minutes; past the budget, each new challenge asks one more bit (twice the work) per doubling of the
+rate, at most 4 (16×: up to about 16 s on a mid-range phone, where the floor takes about 1 s). The difficulty
+travels in the signed challenge, which the client already solved as given, so nothing changed in the format or
+the page; a challenge stays good at its own difficulty if the surge passes before it is answered. Opening a
+drop with files doesn't count, so people fetching their files never raise it, though they pay the raised price
+while it lasts. Each change of level is logged as `pow.surge` (warn rising, info falling) with the bits and
+the rate. It slows a guesser with CPUs, and every guesser's rate past the budget costs quadratically, but a
+GPU solves even 23 bits in milliseconds: the per-prefix limits and L9's strength floor stay the main defence.
+Tests: `test/unit/server/pow.test.ts` (the levels, the window, the cap, the logs, a surged token that the
+floor's work doesn't answer and that stays good after the surge) and `test/integration/session.test.ts` (a
+real server at 6 an hour: three opens of a drop with files leave the difficulty at the floor, then three empty
+ones raise it to +0, +1, +2, each solved by the browser's solver; the config still names the floor; logs carry
+no IDs). The e2e servers set a high budget, since every spec opens new drops. Checked by mutation: counting
+every open, none, issuing the floor, signing the floor, rounding down, no cap, a longer window and logging a
+rise as info each fail a test.
 
 **Confirmed** (code); rates are estimates. Design challenge.
 

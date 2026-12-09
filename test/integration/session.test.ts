@@ -317,6 +317,73 @@ describe('expiry (injected clock)', () => {
   });
 });
 
+describe('a global budget for opening empty drops (review M6)', () => {
+  const secret = randomBytes(32);
+  const kdfSalt = base64urlEncode(randomBytes(16));
+  const sensitive: string[] = [];
+  let withFiles = '';
+  let server: TestServer;
+
+  before(async () => {
+    server = await startTestServer({
+      // 6 an hour is one empty-drop open in the 10-minute window.
+      env: { DD_EMPTY_OPENS_PER_HOUR: '6', DD_SESSIONS_PER_IP_HOUR: '1000' },
+      setup: async (dataDir) => {
+        await writeInstanceFile(dataDir, {
+          serverSecret: secret,
+          kdfSalt,
+          kdfIterations: ITERATIONS,
+        });
+        withFiles = await lookupIdFor('a drop with a file', {
+          salt: kdfSalt,
+          iterations: ITERATIONS,
+        });
+        const dropKey = new ServerSecrets(secret).dropKeyFor(base64urlDecode(withFiles));
+        sensitive.push(withFiles, dropKey);
+        await writeDropFile(dataDir, dropKey, sampleRecord(Date.now(), { size: 10 }));
+      },
+    });
+  });
+  after(() => server.close());
+
+  test('past it, each doubling of the rate makes new challenges a bit harder', async () => {
+    // A drop with files opens as often as people like.
+    for (let i = 0; i < 3; i++) {
+      const opened = await openSession(server, withFiles);
+      assert.equal(opened.body.files.length, 1);
+      sensitive.push(opened.body.ticket);
+    }
+    assert.equal((await challenge(server)).difficulty, 8);
+
+    // Empty drops: one is the budget, two are twice it, three three times. Each open solves
+    // the challenge it is given, so the harder ones are answered too.
+    for (const difficulty of [8, 9, 10]) {
+      const lookupId = base64urlEncode(randomBytes(32));
+      const opened = await openSession(server, lookupId);
+      assert.equal(opened.status, 200);
+      assert.deepEqual(opened.body.files, []);
+      sensitive.push(lookupId, opened.body.ticket);
+      assert.equal((await challenge(server)).difficulty, difficulty);
+    }
+    assert.deepEqual(
+      server.logs.filter((l) => l.event === 'pow.surge').map((l) => [l.level, l.bits]),
+      [
+        ['warn', 1],
+        ['warn', 2],
+      ],
+    );
+    // The public config still names the floor.
+    const config = await call<PublicConfig>(server, ROUTES.config);
+    assert.deepEqual(config.body.pow, { difficulty: 8 });
+  });
+
+  test('logs never contain lookup IDs, drop keys or tickets', () => {
+    const logs = server.logText();
+    assert.match(logs, /pow\.surge/, 'the privacy check must not be vacuous');
+    for (const value of sensitive) assert.ok(!logs.includes(value), 'a secret value was logged');
+  });
+});
+
 describe('rate limits', () => {
   // Junk session requests are enough: the limit applies before the body is even read.
   const attempt = (server: TestServer, realIp?: string) =>

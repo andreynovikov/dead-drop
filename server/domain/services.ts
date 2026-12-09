@@ -10,7 +10,7 @@ import { type Instance, loadOrCreateInstance } from './instance.ts';
 import { KEYS_POLL_MS, KeyStore } from './key-store.ts';
 import { KeyUsage, USAGE_FLUSH_MS } from './key-usage.ts';
 import { KEYS_FILE } from './keys.ts';
-import { PowService } from './pow.ts';
+import { PowService, PowSurge } from './pow.ts';
 import { LayeredLimiter } from './rate-limit.ts';
 import { ServerSecrets } from './secrets.ts';
 import { Store } from './store.ts';
@@ -164,7 +164,12 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     uploads,
     files,
     sweeper,
-    pow: new PowService(secrets.powKey, config.powDifficulty, clock),
+    pow: new PowService(
+      secrets.powKey,
+      config.powDifficulty,
+      clock,
+      new PowSurge(config.rates.emptyOpensPerHour, clock, logger),
+    ),
     tickets: new TicketService(secrets.ticketKey, config.ticketTtlMs, clock),
     limiters: {
       session: new LayeredLimiter(perHour, clock),

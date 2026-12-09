@@ -541,13 +541,14 @@ shortens how long a file stays available.
 
 ### 8.5 Abuse protection
 
-| Setting                    | Default | Meaning                                                                                                                                                                                                                                                                                    |
-| -------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DD_SESSIONS_PER_IP_HOUR`  | `30`    | Drops one address may open per hour (1–1,000,000): the password-guessing surface. Proof-of-work challenges and upload-key checks get 4× this. IPv6 addresses are grouped by /64, and each /56 and /48 also has a budget of its own, 4× and 16× as large (every rate limit works this way). |
-| `DD_UPLOADS_PER_IP_HOUR`   | `200`   | Files one address may start uploading per hour (1–1,000,000).                                                                                                                                                                                                                              |
-| `DD_ACTIVE_UPLOADS_PER_IP` | `4`     | Uploads one address may have in progress at once (1–1,000; the page uploads one file at a time).                                                                                                                                                                                           |
-| `DD_POW_DIFFICULTY`        | `19`    | Proof-of-work for opening a drop, in bits (0–40). Each step up doubles the work: 19 takes about 0.3 s in Chrome on a desktop and about 1 s in Firefox on a mid-range phone.                                                                                                                |
-| `DD_TICKET_TTL`            | `6h`    | How long an opened drop stays open before the page quietly reopens it (at least `1m`).                                                                                                                                                                                                     |
+| Setting                    | Default | Meaning                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_SESSIONS_PER_IP_HOUR`  | `30`    | Drops one address may open per hour (1–1,000,000): the password-guessing surface. Proof-of-work challenges and upload-key checks get 4× this. IPv6 addresses are grouped by /64, and each /56 and /48 also has a budget of its own, 4× and 16× as large (every rate limit works this way).                                                                                            |
+| `DD_EMPTY_OPENS_PER_HOUR`  | `300`   | Drops opened empty per hour, from all addresses together: a password guessed wrong opens one, and so does a new drop. Past it, measured over the last 10 minutes, the proof-of-work gets harder for everyone, twice the work per doubling of the rate, at most 16 times (+4 bits). The log shows each change as a `pow.surge` warning. Opening a drop that holds files doesn't count. |
+| `DD_UPLOADS_PER_IP_HOUR`   | `200`   | Files one address may start uploading per hour (1–1,000,000).                                                                                                                                                                                                                                                                                                                         |
+| `DD_ACTIVE_UPLOADS_PER_IP` | `4`     | Uploads one address may have in progress at once (1–1,000; the page uploads one file at a time).                                                                                                                                                                                                                                                                                      |
+| `DD_POW_DIFFICULTY`        | `19`    | Proof-of-work for opening a drop, in bits (0–40). Each step up doubles the work: 19 takes about 0.3 s in Chrome on a desktop and about 1 s in Firefox on a mid-range phone.                                                                                                                                                                                                           |
+| `DD_TICKET_TTL`            | `6h`    | How long an opened drop stays open before the page quietly reopens it (at least `1m`).                                                                                                                                                                                                                                                                                                |
 
 ### 8.6 Encryption and the page
 
@@ -742,6 +743,11 @@ the floor (`DD_MIN_FREE_BYTES` / `DD_MIN_FREE_PERCENT`, of bytes or of inodes: `
 stored total reached `DD_MAX_TOTAL_BYTES` or `DD_MAX_TOTAL_FILES`. The log shows a `request.refused`
 warning with `DISK_LOW` or `QUOTA_GLOBAL` once a minute while it lasts. Files expire on their own; you can
 also raise the limits or add disk.
+
+**Opening a drop takes longer than usual.** Many drops were opened empty within the last 10 minutes, more
+than `DD_EMPTY_OPENS_PER_HOUR` allows: perhaps someone guessing passwords, perhaps just a busy hour. The
+proof-of-work then gets harder for everyone (`pow.surge` warnings in the log, with `bits` and the rate) and
+eases once the rate falls. If your users create many drops, raise the setting.
 
 **Where are the access logs?** There are none, on purpose: neither the app nor the shipped nginx config
 records visitors' addresses. The app logs events and error codes only.

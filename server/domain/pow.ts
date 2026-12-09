@@ -8,6 +8,7 @@ import type { PowChallenge } from '../../shared/contract.ts';
 import { base64urlEncode } from '../../shared/encoding.ts';
 import { leadingZeroBits } from '../../shared/pow.ts';
 import type { Clock } from '../lib/clock.ts';
+import type { Logger } from '../lib/logger.ts';
 import { ApiError } from './errors.ts';
 import { openToken, signToken } from './secrets.ts';
 
@@ -42,34 +43,109 @@ export function powDigest(token: string, nonce: number): Buffer {
   return createHash('sha256').update(seed).update(n).digest();
 }
 
+/** Empty-drop opens are counted per minute, over this many minutes. */
+const SURGE_WINDOW_MINUTES = 10;
+/** The most bits a surge adds: 16 times the work. */
+export const MAX_SURGE_BITS = 4;
+
+/**
+ * A global budget for sessions that open an empty drop (review M6): a guess that misses opens one,
+ * and so does a new drop. While they come faster than `perHour`, measured over the last 10
+ * minutes, new challenges get harder by a bit (twice the work) per doubling of the rate past the
+ * budget, MAX_SURGE_BITS at most. Opening a drop that has files doesn't count, so people
+ * fetching their files never raise it. Each change of level is logged as `pow.surge`.
+ */
+export class PowSurge {
+  private readonly perHour: number;
+  private readonly clock: Clock;
+  private readonly logger: Logger;
+  /** Minute (epoch ms / 60,000) → empty-drop opens in it. */
+  private readonly opens = new Map<number, number>();
+  private bits = 0;
+
+  constructor(perHour: number, clock: Clock, logger: Logger) {
+    if (!(perHour > 0)) throw new RangeError('perHour must be positive');
+    this.perHour = perHour;
+    this.clock = clock;
+    this.logger = logger;
+  }
+
+  /** A session opened an empty drop. */
+  opened(): void {
+    const minute = this.prune();
+    this.opens.set(minute, (this.opens.get(minute) ?? 0) + 1);
+  }
+
+  /** The bits to add to a challenge issued now. */
+  extraBits(): number {
+    this.prune();
+    let count = 0;
+    for (const n of this.opens.values()) count += n;
+    const perHour = (count * 60) / SURGE_WINDOW_MINUTES;
+    const bits =
+      perHour <= this.perHour
+        ? 0
+        : Math.min(MAX_SURGE_BITS, Math.ceil(Math.log2(perHour / this.perHour)));
+    if (bits !== this.bits) {
+      const fields = { bits, emptyOpensPerHour: Math.round(perHour) };
+      if (bits > this.bits) this.logger.warn('pow.surge', fields);
+      else this.logger.info('pow.surge', fields);
+      this.bits = bits;
+    }
+    return bits;
+  }
+
+  /** Forgets minutes that left the window; returns the current one. */
+  private prune(): number {
+    const minute = Math.floor(this.clock.now() / 60_000);
+    for (const m of this.opens.keys()) {
+      if (m <= minute - SURGE_WINDOW_MINUTES) this.opens.delete(m);
+    }
+    return minute;
+  }
+}
+
 export class PowService {
   private readonly key: Uint8Array;
   private readonly difficulty: number;
   private readonly clock: Clock;
+  private readonly surge: PowSurge | undefined;
   private readonly spent = new Map<string, number>();
   private lastPrune = 0;
 
-  constructor(key: Uint8Array, difficulty: number, clock: Clock) {
+  /** `difficulty` is the floor; a `surge` raises what new challenges ask for. */
+  constructor(key: Uint8Array, difficulty: number, clock: Clock, surge?: PowSurge) {
     this.key = key;
     this.difficulty = difficulty;
     this.clock = clock;
+    this.surge = surge;
   }
 
   issue(): PowChallenge {
     const expiresAt = this.clock.now() + POW_TTL_MS;
+    const difficulty = this.difficulty + (this.surge?.extraBits() ?? 0);
     const payload: PowPayload = {
       id: base64urlEncode(randomBytes(16)),
-      d: this.difficulty,
+      d: difficulty,
       e: expiresAt,
     };
     return {
       token: signToken(POW_TOKEN_PREFIX, this.key, payload),
-      difficulty: this.difficulty,
+      difficulty,
       expiresAt,
     };
   }
 
-  /** Throws POW_INVALID unless this is a fresh, unused, sufficiently hard solution. */
+  /** A session opened an empty drop: it counts against the surge budget. */
+  openedEmpty(): void {
+    this.surge?.opened();
+  }
+
+  /**
+   * Throws POW_INVALID unless this is a fresh, unused, sufficiently hard solution. A challenge
+   * holds to the difficulty it was issued with, which a surge may have raised; it stays good if
+   * the surge passes before it is answered.
+   */
   verify(token: string, nonce: number): void {
     const payload = openToken(POW_TOKEN_PREFIX, this.key, token);
     if (!isPayload(payload)) throw new ApiError('POW_INVALID', 'Unknown or forged challenge');
