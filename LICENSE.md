@@ -17,3 +17,9 @@ How the licensor reads "internal business use": running Dead Drop for your organ
 exchange, including with its customers and partners, is internal business use. Offering it as a service to
 others for a commercial purpose, or selling it, is not, and neither license allows it. For a use neither
 license covers, ask the licensor for a separate license.
+
+## Third-party material
+
+The logo (`web/favicon.svg`, and its copy in `deploy/demo/site/index.html`) is the droplet-key icon of
+[Tabler Icons](https://tabler.io/icons), Copyright (c) 2020-2026 Paweł Kuna, used under the
+[MIT License](LICENSES/MIT-Tabler-Icons.txt).

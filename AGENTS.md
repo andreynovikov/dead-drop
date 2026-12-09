@@ -12,7 +12,7 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
 
 **License:** source-available, not open source: PolyForm Noncommercial 1.0.0 or PolyForm Internal Use 1.0.0,
 as the user chooses (`LICENSE.md`; the texts in `LICENSES/` stay byte for byte as published, so Biome skips
-them). Never call the project open source. Code copied in from elsewhere needs a license that allows this:
+them). `LICENSES/` also holds the MIT text of Tabler Icons, whose droplet-key icon is the logo. Never call the project open source. Code copied in from elsewhere needs a license that allows this:
 permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GPL and AGPL code is not.
 
 ## How work proceeds (important)
