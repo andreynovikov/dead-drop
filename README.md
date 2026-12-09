@@ -9,6 +9,9 @@ Anonymous, password-protected file exchange. Files are encrypted in the browser 
 stores only ciphertext. Upload keys issued by the operator control who can upload; anyone who knows a drop's
 password can download from it.
 
+**Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes files up to 1 MB and
+deletes them within an hour).
+
 The design, crypto format, API and limits are in `implementation_plan.md`; contributor conventions in `AGENTS.md`.
 
 ## Quick start (development)
