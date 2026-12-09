@@ -213,7 +213,11 @@ describe('key lifecycle', () => {
 
   test("--purge deletes that key's files and nobody else's", async () => {
     assert.equal((await runKeys(server.dataDir, ['revoke', 'alice', '--purge'])).code, 0);
-    await waitFor(async () => !(await onDisk(files.alice[0] as (typeof files.alice)[0])));
+    // The purge deletes the files one after another and logs once the last is gone: waiting for
+    // the first file alone left the others to a race the full suite's load could lose.
+    await waitFor(async () =>
+      server.logs.some((l) => l.event === 'keys.purged' && l.keyId === alice.record.id),
+    );
     for (const f of files.alice) assert.equal(await onDisk(f), false);
     assert.ok(await onDisk(files.bob[0] as (typeof files.bob)[0]), "bob's file survives");
 
