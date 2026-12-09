@@ -9,10 +9,17 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { APIRequestContext } from '@playwright/test';
-import { EDGE_HTTP_PORT, EDGE_URL, nginxLogPath, SUB_BASE_PATH, SUB_URL } from './env.ts';
+import type { APIRequestContext, APIResponse } from '@playwright/test';
+import {
+  EDGE_HTTP_PORT,
+  EDGE_URL,
+  nginxLogPath,
+  SUB_BASE_PATH,
+  SUB_URL,
+  uploadKey,
+} from './env.ts';
 import { expect, test } from './fixtures.ts';
-import { passwordInput } from './helpers.ts';
+import { enterKey, openNewDrop, passwordInput, upload } from './helpers.ts';
 
 test.describe.configure({ mode: 'serial' });
 test.skip(
@@ -100,21 +107,92 @@ test('the page shows nginx’s refusal as “too many attempts”', async ({
   await expect(page.getByRole('alert')).toHaveText('Too many attempts. Please try again in 1m.');
 });
 
+test('chunk transfers aren’t counted by the general limit, whose refusals ask for a second', async ({
+  request,
+}) => {
+  // Empty the general zone (20 a second, in bursts of up to 60).
+  const general: APIResponse[] = [];
+  for (let i = 0; i < 100; i++) {
+    general.push(await request.get(`${EDGE_URL}/api/v1/config`, { failOnStatusCode: false }));
+  }
+  const refused = general.filter((response) => response.status() === 429);
+  expect(refused.length).toBeGreaterThan(20);
+  for (const response of refused) {
+    expect(response.headers()['retry-after']).toBe('1'); // the page waits that out (review L13)
+  }
+  expect(await refused[0]?.json()).toEqual({
+    error: { code: 'RATE_LIMITED', message: 'Too many requests' },
+  });
+
+  // Chunk requests at the same pace still reach the app, which wants a session ticket.
+  const id = 'A'.repeat(22);
+  const statuses = new Set<number>();
+  for (let i = 0; i < 100; i++) {
+    const path = i % 2 ? `/api/v1/files/${id}/chunks/${i}` : `/api/v1/uploads/${id}/chunks/${i}`;
+    const response = await request.fetch(`${EDGE_URL}${path}`, {
+      method: i % 2 ? 'GET' : 'PUT',
+      failOnStatusCode: false,
+    });
+    statuses.add(response.status());
+  }
+  expect([...statuses]).toEqual([401]);
+});
+
+test('50 small files upload from the page under the shipped limits, waiting out refusals', async ({
+  page,
+  request,
+  pageWatch,
+}) => {
+  // Each costs a start, a chunk and a completion; at local speed, a batch runs far past nginx's
+  // 20 requests a second (review L13). The page waits out the refusals and sends them again.
+  pageWatch.allowStatus(429);
+  const files = Array.from({ length: 50 }, (_, i) => ({
+    name: `small ${i}.txt`,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(`small file ${i}\n`),
+  }));
+  // The tests above emptied the zone for opening drops, which refills one request every 2 s.
+  await sleep(5_000);
+  await openNewDrop(page);
+  await enterKey(page, uploadKey('edge'));
+  const refusals: string[] = [];
+  page.on('response', (response) => {
+    if (response.status() === 429) refusals.push(new URL(response.url()).pathname);
+  });
+  // Start from an empty general zone, so that nginx refuses some of the batch for certain.
+  while ((await request.get(`${EDGE_URL}/api/v1/config`)).status() !== 429);
+
+  await upload(page, files, { burn: false });
+  await expect(page.getByText(/^50 files · /)).toBeVisible();
+  expect(refusals.length).toBeGreaterThan(0);
+  expect(refusals.filter((path) => path.includes('/chunks/'))).toEqual([]);
+});
+
 test('nginx logs no visitor’s address, with the site config or the path configs', async ({
   request,
 }) => {
   // A refusal nginx makes itself, and logs at `error` with the client's address: a body over
   // client_max_body_size, on the site (edge) and under the path configs (sub).
   const big = Buffer.alloc(6 * 1024 * 1024);
-  for (const url of [`${EDGE_URL}/api/v1/config`, `${SUB_URL}api/v1/config`]) {
-    const response = await request.post(url, { data: big, failOnStatusCode: false });
+  const chunk = `api/v1/uploads/${'A'.repeat(22)}/chunks/0`; // the API's nested location
+  for (const url of [
+    `${EDGE_URL}/api/v1/config`,
+    `${EDGE_URL}/${chunk}`,
+    `${SUB_URL}api/v1/config`,
+    `${SUB_URL}${chunk}`,
+  ]) {
+    const response = await request.fetch(url, {
+      method: url.includes('/chunks/') ? 'PUT' : 'POST',
+      data: big,
+      failOnStatusCode: false,
+    });
     expect(response.status(), url).toBe(413);
   }
   await sleep(500); // nginx's output reaches its log file through `docker run`
 
   // Each nginx's own output, and the error log the shipped configs keep at `crit`.
   const edge = `${readFileSync(nginxLogPath('edge'), 'utf8')}\n${readCritLog('edge')}`;
-  // Besides the 413, refusals (429s), a 404 on port 80 and two 400s went by above.
+  // Besides the 413s, refusals (429s), a 404 on port 80 and two 400s went by above.
   expect(edge).not.toMatch(/client:|172\.\d+\.\d+\.\d+|127\.0\.0\.1|acme-challenge|\/api\b/);
   // The site around the path keeps its error log as it is (its own 404s name clients), but
   // nothing in it may come from the app's paths.

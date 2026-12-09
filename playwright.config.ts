@@ -70,7 +70,7 @@ export default defineConfig({
     // Under a base path, with its own key (e2e/base-path.spec.ts).
     server('sub', SUB_PORT, SUB_ORIGIN, `--with-key --base-path=${SUB_BASE_PATH}`, SUB_BASE_PATH),
     // Behind nginx only: the shipped site config, rate limits and all (e2e/nginx.spec.ts).
-    ...(NGINX ? [server('edge', EDGE_PORT, EDGE_URL)] : []),
+    ...(NGINX ? [server('edge', EDGE_PORT, EDGE_URL, '--with-key')] : []),
   ],
   projects: [
     {

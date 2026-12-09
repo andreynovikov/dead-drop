@@ -3,14 +3,16 @@
  * connections alive closes idle ones before the app does, so nginx never sends a request on a
  * connection the app has just closed (a 502 that nginx can't retry for an upload); and the
  * site's port-80 block lets certificate renewals through; the API's cap on requests in progress
- * per address leaves a page room for all its transfers; and no request leaves the visitor's address
- * in a log.
+ * per address leaves a page room for all its transfers; chunk transfers have a rate limit of their
+ * own, and a refusal asks the page to wait no longer than it waits by itself (review L13); and no
+ * request leaves the visitor's address in a log.
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { KEEP_ALIVE_TIMEOUT_MS } from '../../../server/http/server.ts';
-import { CHUNK_REQUESTS_AT_ONCE } from '../../../shared/contract.ts';
+import { CHUNK_REQUESTS_AT_ONCE, CHUNK_SIZE, ROUTES } from '../../../shared/contract.ts';
+import { RATE_LIMIT_WAIT_MAX_SECONDS } from '../../../web/src/core/retry.ts';
 
 const CONFIGS = ['deploy/nginx/dead-drop.conf', 'deploy/nginx/dead-drop-path.http.conf'];
 const read = (path: string) => readFile(new URL(`../../../${path}`, import.meta.url), 'utf8');
@@ -47,20 +49,38 @@ for (const path of CONFIGS) {
   });
 }
 
-/** Each top-level `server { … }` block, nested blocks included. */
-function serverBlocks(text: string): string[] {
-  const blocks: string[] = [];
-  for (const match of text.matchAll(/^server\s*\{/gm)) {
+/** Each block whose first line matches `opening` (which ends at its `{`), nested blocks included. */
+function blocks(text: string, opening: RegExp): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(opening)) {
     let depth = 0;
     for (let i = match.index + match[0].length - 1; i < text.length; i++) {
       if (text[i] === '{') depth++;
       else if (text[i] === '}' && --depth === 0) {
-        blocks.push(text.slice(match.index, i + 1));
+        found.push(text.slice(match.index, i + 1));
         break;
       }
     }
   }
-  return blocks;
+  return found;
+}
+
+/** Each top-level `server { … }` block. */
+const serverBlocks = (text: string) => blocks(text, /^server\s*\{/gm);
+
+/** A block's own directives: its body without the blocks nested in it. */
+function ownBody(block: string): string {
+  let body = block.slice(block.indexOf('{') + 1, block.lastIndexOf('}'));
+  for (const nested of blocks(body, /^\s*location [^{]*\{/gm)) body = body.replace(nested, '');
+  return body;
+}
+
+/** The API's location in `text`: `location /api/ { … }` or `location ^~ /drop/api/ { … }`. */
+function apiLocation(text: string): string {
+  const [location, ...others] = blocks(text, /^\s*location [^{]*\/api\/ \{/gm);
+  assert.ok(location, 'no API location');
+  assert.equal(others.length, 0);
+  return location;
 }
 
 test("dead-drop.conf: port 80 answers Let's Encrypt from the guide's webroot, and redirects the rest", async () => {
@@ -82,10 +102,11 @@ test("dead-drop.conf: port 80 answers Let's Encrypt from the guide's webroot, an
 });
 
 const API_VARIANTS = [
-  { http: 'deploy/nginx/dead-drop.conf', api: 'deploy/nginx/dead-drop.conf' },
+  { http: 'deploy/nginx/dead-drop.conf', api: 'deploy/nginx/dead-drop.conf', base: '' },
   {
     http: 'deploy/nginx/dead-drop-path.http.conf',
     api: 'deploy/nginx/dead-drop-path.locations.conf',
+    base: '/drop',
   },
 ];
 
@@ -95,10 +116,7 @@ for (const { http, api } of API_VARIANTS) {
       withoutComments(await read(http)),
     )?.[1];
     assert.ok(zone, `no limit_conn_zone in ${http}`);
-    const location = /location [^{]*\/api\/ \{([^}]*)\}/.exec(
-      withoutComments(await read(api)),
-    )?.[1];
-    assert.ok(location, 'no API location');
+    const location = ownBody(apiLocation(withoutComments(await read(api))));
     const cap = Number(new RegExp(`^\\s*limit_conn ${zone} (\\d+);$`, 'm').exec(location)?.[1]);
     // A page's chunk transfers, plus its other requests, plus a few more people behind one address.
     assert.ok(cap >= 2 * CHUNK_REQUESTS_AT_ONCE, `limit_conn ${cap} is too tight`);
@@ -107,10 +125,8 @@ for (const { http, api } of API_VARIANTS) {
   });
 }
 
-/** Each `location … { … }` block (the shipped ones have no nested blocks). */
-function locationBlocks(text: string): string[] {
-  return [...text.matchAll(/^location [^{]*\{[^}]*\}/gm)].map((match) => match[0]);
-}
+/** Each top-level `location … { … }` block (what is nested in one inherits its logs). */
+const locationBlocks = (text: string) => blocks(text, /^location [^{]*\{/gm);
 
 const QUIET = [
   { path: 'deploy/nginx/dead-drop.conf', blocks: serverBlocks, kind: 'server block' },
@@ -126,6 +142,110 @@ for (const { path, blocks, kind } of QUIET) {
       assert.match(block, /^\s*access_log off;$/m, `${name}: access_log off`);
       // nginx logs its own refusals (429s, 413s, missing files) at `error`, naming the client.
       assert.match(block, /^\s*error_log \S+ crit;$/m, `${name}: error_log … crit`);
+    }
+    // Nor anywhere else, nested blocks included.
+    const text = withoutComments(await read(path));
+    for (const [line] of text.matchAll(/^\s*(access|error)_log .*$/gm)) {
+      assert.match(line, /^\s*(access_log off|error_log \S+ crit);$/, line.trim());
+    }
+  });
+}
+
+/** `limit_req_zone`s by name, with their rates in requests a second. */
+function rateZones(text: string): Map<string, number> {
+  const zones = new Map<string, number>();
+  for (const [, name = '', rate, unit] of text.matchAll(
+    /^limit_req_zone \S+ zone=(\w+):\w+ rate=(\d+)r\/(s|m);$/gm,
+  )) {
+    zones.set(name, Number(rate) / (unit === 'm' ? 60 : 1));
+  }
+  return zones;
+}
+
+/** The `limit_req` zones a block names at its own level. */
+const limitedBy = (body: string) =>
+  [...body.matchAll(/^\s*limit_req zone=(\w+) burst=\d+ nodelay;$/gm)].map((match) => match[1]);
+
+const ID = 'A'.repeat(22);
+
+for (const { http, api, base } of API_VARIANTS) {
+  test(`${api}: chunk transfers have a zone of their own, fast enough for a gigabit link`, async () => {
+    const zones = rateZones(withoutComments(await read(http)));
+    const location = apiLocation(withoutComments(await read(api)));
+    const [chunks, ...others] = blocks(location, /^\s+location ~ \S+ \{/gm);
+    assert.ok(chunks, 'no chunk location inside the API location');
+    assert.equal(others.length, 0);
+
+    const pattern = new RegExp(/location ~ (\S+) \{/.exec(chunks)?.[1] ?? '');
+    for (const path of [
+      ROUTES.uploadChunk(ID, 0),
+      ROUTES.uploadChunk(ID, 12),
+      ROUTES.fileChunk(ID, 3),
+    ]) {
+      assert.match(base + path, pattern);
+    }
+    const notChunks = [
+      ROUTES.uploads,
+      ROUTES.upload(ID),
+      ROUTES.uploadComplete(ID),
+      ROUTES.files,
+      ROUTES.fileClaim(ID),
+      ROUTES.pow,
+      ROUTES.session,
+      ROUTES.config,
+      `${ROUTES.fileChunk(ID, 3)}/x`,
+      ROUTES.fileChunk(ID, 3).replace(/3$/, 'x'),
+    ];
+    for (const path of notChunks) assert.doesNotMatch(base + path, pattern);
+
+    // A level with a limit_req of its own inherits none of the outer ones.
+    const [zone, ...more] = limitedBy(ownBody(chunks));
+    assert.ok(zone, 'chunk transfers would fall under the general zones');
+    assert.equal(more.length, 0);
+    assert.ok((zones.get(zone) ?? 0) * CHUNK_SIZE >= 125e6, `zone ${zone} is too slow`);
+    assert.match(chunks, /^\s*proxy_pass http:\/\/dead_drop;$/m);
+    // Each would replace what the chunk location inherits from the API's.
+    assert.doesNotMatch(chunks, /proxy_set_header|limit_conn|limit_req_status|error_page/);
+
+    // The rest of the API: the general zone, and the stricter one for opening drops.
+    assert.deepEqual(limitedBy(ownBody(location)).sort(), ['dead_drop_api', 'dead_drop_open']);
+    assert.ok((zones.get('dead_drop_api') ?? 0) < (zones.get(zone) ?? 0));
+  });
+
+  test(`${api}: a refusal asks for a minute when opening a drop, and otherwise a second, which the page waits out`, async () => {
+    const httpText = withoutComments(await read(http));
+    const maps = new Map<string, [RegExp, string][]>();
+    for (const [, name = '', body = ''] of httpText.matchAll(/^map \$uri \$(\w+) \{([^}]*)\}/gm)) {
+      const entries = [...body.matchAll(/^\s*(\S+)\s+(\S+);$/gm)].map(
+        ([, key = '', value = '']): [RegExp, string] => [
+          key === 'default' ? /(?:)/ : new RegExp(key.replace(/^~/, '')),
+          value,
+        ],
+      );
+      maps.set(name, entries);
+    }
+    const lookUp = (name: string, uri: string) =>
+      maps.get(name)?.find(([pattern]) => pattern.test(uri))?.[1];
+
+    const [envelope] = blocks(withoutComments(await read(api)), /^\s*location @\w+ \{/gm);
+    assert.ok(envelope, 'no 429 location');
+    const name = /^\s*add_header Retry-After \$(\w+) always;$/m.exec(envelope)?.[1];
+    assert.ok(name && maps.has(name), 'Retry-After comes from a map');
+
+    const zones = rateZones(httpText);
+    for (const route of [ROUTES.pow, ROUTES.session]) {
+      assert.equal(lookUp(name, base + route), '60', route);
+      // The same requests as the stricter zone counts.
+      assert.notEqual(lookUp('dead_drop_open_key', base + route), '""', route);
+    }
+    for (const route of [ROUTES.config, ROUTES.uploadComplete(ID), ROUTES.fileChunk(ID, 0)]) {
+      const seconds = Number(lookUp(name, base + route));
+      assert.ok(
+        seconds <= RATE_LIMIT_WAIT_MAX_SECONDS,
+        `${route}: the page won't wait ${seconds} s`,
+      );
+      assert.ok(seconds * (zones.get('dead_drop_api') ?? 0) >= 1, `${route}: too soon to refill`);
+      assert.equal(lookUp('dead_drop_open_key', base + route), '""', route);
     }
   });
 }

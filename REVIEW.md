@@ -44,7 +44,7 @@ File references are `path:line` at `c139b29`.
 | L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Documented (by decision)                            |
 | L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Fixed                                               |
 | L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Fixed                                               |
-| L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open                                                |
+| L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Fixed                                               |
 | L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Fixed                                               |
 | L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Fixed                                               |
 | L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Fixed                                               |
@@ -661,6 +661,25 @@ troubleshooting section names the symptom (a stray 502 the app never logged). Bo
 - **Fix:** `keepalive_timeout 4s;` in the upstream block, or `server.keepAliveTimeout = 65_000` in Node.
 
 ### L13. nginx's 20 r/s limit vs. a client that never waits out a 429
+
+**Status:** Fixed, and reproduced first: behind the shipped site config, 50 small files uploaded from the page
+starting with an empty general zone failed with `RATE_LIMITED`. (A large file's chunks past 20 a second
+weren't tried: they spent the same zone.) Three changes. (1) nginx: chunk transfers have a zone of their own (100/s, bursts of 200), in a location
+nested in the API's, so they no longer spend the general zone (20/s, bursts of 60); a level with `limit_req`
+lines of its own inherits none, and everything else, the connection cap and the quiet logs included, carries
+over. (2) nginx: a refusal asks for `Retry-After: 1` except when opening a drop (still 60), from a map on the
+URI. (3) The page: `withRetries` waits out a `RATE_LIMITED` refusal whose `Retry-After` is at most 10 s
+(`RATE_LIMIT_WAIT_MAX_SECONDS`), with up to a quarter more, and sends the request again, up to 10 times apart
+from its retries, for every request of an upload or a download, the claim, a release, and the list refresh
+(with no other retries). Opening a drop is untouched: it never retries. The app's own cap on transfers at once
+already asked for 1 s and is now waited out too; its hourly budgets ask for longer, and stand. Tests:
+`test/unit/web/retry.test.ts`; the upload and download clients through the instrumented fetch
+(`test/integration/upload-client.test.ts`, `download.test.ts`); `test/unit/deploy/nginx.test.ts`, which now
+parses nested blocks and checks the chunk location against the routes in `shared/contract.ts` and the
+`Retry-After` map against the page's limit; and `e2e/nginx.spec.ts` against the shipped config: chunk requests
+reach the app with the general zone empty, its refusals ask for 1 s, 50 small files upload from the page, and
+a chunk route's 413 leaves no address in the log. Each checked by mutation, the e2e tests against the old
+client and configs. The `edge` e2e server now has an upload key.
 
 **Plausible** (the bundled nginx config isn't exercised by any test).
 

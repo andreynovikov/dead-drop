@@ -230,7 +230,13 @@ export class DropSession {
   }
 
   async refresh(signal?: AbortSignal): Promise<FilesResponse> {
-    const response = await this.withTicket((ticket) => this.api.files(ticket, signal), signal);
+    // No retries (a failed refresh says so, and the next one comes soon), but a short rate limit
+    // is waited out: after a batch of uploads, the last refresh must get through (review L13).
+    const response = await withRetries(
+      () => this.withTicket((ticket) => this.api.files(ticket, signal), signal),
+      { retries: 0 },
+      signal,
+    );
     this.current = { ...this.current, files: response.files, usage: response.usage };
     return response;
   }

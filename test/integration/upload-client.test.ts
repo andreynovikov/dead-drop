@@ -19,6 +19,7 @@ import {
   errorReply,
   type Fault,
   gate,
+  rateLimited,
   Wire,
 } from '../helpers/wire.ts';
 
@@ -179,6 +180,44 @@ describe('the upload client', () => {
       (err) => err instanceof ApiClientError && err.code === 'UNEXPECTED' && err.status === 507,
     );
     assert.equal(wire.count('PUT', CHUNK), 1);
+    await settled(drop);
+  });
+
+  test('waits out a short rate limit on every request of an upload (review L13)', async () => {
+    const { drop, wire } = await open();
+    // The start, the chunk (twice) and the completion are each refused for a second.
+    wire.fault = (call) => {
+      const refuse =
+        (call.method === 'POST' && call.attempt === 1) ||
+        (chunkOf(call) !== undefined && call.attempt <= 2);
+      return refuse ? rateLimited(1) : undefined;
+    };
+    const waited: number[] = [];
+    const rateLimitDelayMs = (seconds: number) => {
+      waited.push(seconds);
+      return 1;
+    };
+    const info = await uploadFile(drop.session, file(10), options({ rateLimitDelayMs }));
+    assert.equal(info.size, 10);
+    assert.deepEqual(waited, [1, 1, 1, 1]);
+    assert.equal(wire.count('POST', /^\/uploads$/), 2);
+    assert.equal(wire.count('PUT', CHUNK), 3);
+    assert.equal(wire.count('POST', /\/complete$/), 2);
+    await settled(drop);
+  });
+
+  test('a rate limit that asks for longer fails the upload at once, and releases it', async () => {
+    const { drop, wire } = await open();
+    wire.fault = (call) => (chunkOf(call) === 0 ? rateLimited(60) : undefined);
+    await assert.rejects(
+      uploadFile(drop.session, file(10), options()),
+      (err) =>
+        err instanceof ApiClientError &&
+        err.code === 'RATE_LIMITED' &&
+        err.retryAfterSeconds === 60,
+    );
+    assert.equal(wire.count('PUT', CHUNK), 1);
+    assert.equal(wire.count('DELETE', /^\/uploads\//), 1);
     await settled(drop);
   });
 

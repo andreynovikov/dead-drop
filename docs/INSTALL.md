@@ -262,9 +262,11 @@ you already run, under a path, see [§6.8](#68-under-a-path-of-an-existing-site)
   mobile link can take minutes);
 - passes the client address in `X-Real-IP`;
 - reuses its connections to the app, but closes idle ones after 4 seconds, before the app does (after 5);
-- rate-limits the API (20 requests/s per address, bursts of 60) and, more strictly, opening drops
-  (30 per minute per address, bursts of 10). Requests over the limit get the app's own JSON error, so the
-  page shows its usual "too many attempts" message.
+- rate-limits the API (20 requests/s per address, bursts of 60), chunk transfers on their own (100/s,
+  bursts of 200: each carries up to 4 MiB) and, more strictly, opening drops (30 per minute per address,
+  bursts of 10). Requests over the limit get the app's own JSON error. When opening a drop, it asks to try
+  again in a minute, and the page shows its usual "too many attempts" message. Anywhere else, it asks for a
+  second, and the page waits that out and sends the request again.
 
 ### 6.1 Install nginx and certbot
 

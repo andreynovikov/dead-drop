@@ -25,7 +25,7 @@ import { addKeyWithCli, runKeys } from '../helpers/cli.ts';
 import { TestClock } from '../helpers/clock.ts';
 import { assertLogsFree, type Drop, dropSecrets, openDrop, rejectsWith } from '../helpers/drops.ts';
 import { startTestServer, type TestServer } from '../helpers/server.ts';
-import { chunkOf, gate, Wire } from '../helpers/wire.ts';
+import { chunkOf, gate, rateLimited, Wire } from '../helpers/wire.ts';
 
 const MiB = 1024 * 1024;
 
@@ -302,6 +302,43 @@ describe('downloads', () => {
       assert.equal(wire.count('GET', /\/chunks\/0$/), 2);
       assert.equal(wire.count('GET', /\/chunks\/1$/), 3);
       assert.equal(wire.count('GET', /\/chunks\/2$/), 2);
+    });
+
+    test('a short rate limit on a chunk, the claim or the list is waited out (review L13)', async () => {
+      const sent = await upload(drop, key, CHUNK_SIZE + 5, { burn: true });
+      secrets.push(sent.info.id);
+      const wire = new Wire();
+      const reader = await openDrop(server, { password: drop.password, fetch: wire.fetch });
+      secrets.push(...dropSecrets(reader));
+      const refuse = new Set(['chunk 1', 'claim', 'list']);
+      wire.fault = (call) => {
+        const what =
+          chunkOf(call, 'GET') === 1
+            ? 'chunk 1'
+            : call.path.endsWith('/claim')
+              ? 'claim'
+              : call.method === 'GET' && call.path === '/files'
+                ? 'list'
+                : undefined;
+        return what && refuse.delete(what) ? rateLimited(1) : undefined;
+      };
+      const waited: number[] = [];
+      const rateLimitDelayMs = (seconds: number) => {
+        waited.push(seconds);
+        return 1;
+      };
+      const got = await download(reader, sent.info, { rateLimitDelayMs });
+      assert.deepEqual(got.bytes, sent.bytes);
+      assert.equal(got.result.claimed, true);
+      assert.deepEqual(waited, [1, 1]);
+      assert.equal(wire.count('GET', /\/chunks\/1$/), 2);
+      assert.equal(wire.count('POST', /\/claim$/), 2);
+
+      // The list refresh has no retries, but waits out the second it is asked to (for real).
+      const listed = await reader.session.refresh();
+      assert.equal(refuse.size, 0);
+      assert.equal(wire.count('GET', /^\/files$/), 2);
+      assert.ok(!listed.files.some((f) => f.id === sent.info.id && !f.claimed));
     });
 
     test('reads at most two chunks ahead', async () => {

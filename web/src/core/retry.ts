@@ -4,11 +4,22 @@ import { ApiClientError } from './api.ts';
 /** Retries per request after the first attempt (decision 21). */
 export const DEFAULT_RETRIES = 3;
 
+/**
+ * A request refused as one too many (RATE_LIMITED) with a Retry-After of at most this many seconds
+ * is sent again once that time has passed: nginx's general limit and the app's cap on transfers at
+ * once ask for 1 s (review L13). A longer wait is a real budget running out, and the refusal stands.
+ */
+export const RATE_LIMIT_WAIT_MAX_SECONDS = 10;
+/** Refusals one request waits out, besides its retries; then the refusal stands. */
+export const RATE_LIMIT_WAITS = 10;
+
 export interface RetryPolicy {
   /** Retries after the first attempt. */
   readonly retries?: number;
   /** Delay before retry number `attempt` (1-based). */
   readonly retryDelayMs?: (attempt: number) => number;
+  /** Delay before sending again a request refused with `Retry-After: seconds`. */
+  readonly rateLimitDelayMs?: (seconds: number) => number;
 }
 
 /** 0.5 s, 1 s, 2 s … with ±25 % jitter so many clients don't retry in lockstep. */
@@ -16,7 +27,15 @@ export function backoffDelay(attempt: number): number {
   return 500 * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5);
 }
 
-/** Runs `attempt`, retrying transient API failures (ApiClientError.retryable) with backoff. */
+/** What Retry-After asks for, and up to a quarter more, so refused requests don't return together. */
+export function rateLimitDelay(seconds: number): number {
+  return seconds * 1000 * (1 + Math.random() * 0.25);
+}
+
+/**
+ * Runs `attempt`, retrying transient API failures (ApiClientError.retryable) with backoff, and
+ * waiting out short rate limits (RATE_LIMIT_WAIT_MAX_SECONDS). `retries: 0` keeps only the latter.
+ */
 export async function withRetries<T>(
   attempt: () => Promise<T>,
   policy: RetryPolicy,
@@ -24,15 +43,35 @@ export async function withRetries<T>(
 ): Promise<T> {
   const retries = policy.retries ?? DEFAULT_RETRIES;
   const delay = policy.retryDelayMs ?? backoffDelay;
-  for (let failures = 0; ; failures++) {
+  const rateLimitDelayMs = policy.rateLimitDelayMs ?? rateLimitDelay;
+  let failures = 0;
+  let waits = 0;
+  for (;;) {
     try {
       return await attempt();
     } catch (err) {
+      if (signal?.aborted) throw err;
+      const seconds = shortRateLimit(err);
+      if (seconds !== undefined && waits < RATE_LIMIT_WAITS) {
+        waits++;
+        await sleep(rateLimitDelayMs(seconds), signal);
+        continue;
+      }
       const retryable = err instanceof ApiClientError && err.retryable;
-      if (signal?.aborted || !retryable || failures >= retries) throw err;
-      await sleep(delay(failures + 1), signal);
+      if (!retryable || failures >= retries) throw err;
+      failures++;
+      await sleep(delay(failures), signal);
     }
   }
+}
+
+/** The Retry-After of a RATE_LIMITED refusal worth waiting out, in seconds. */
+function shortRateLimit(err: unknown): number | undefined {
+  if (!(err instanceof ApiClientError) || err.code !== 'RATE_LIMITED') return undefined;
+  const seconds = err.retryAfterSeconds;
+  if (seconds === undefined || seconds < 0 || seconds > RATE_LIMIT_WAIT_MAX_SECONDS)
+    return undefined;
+  return seconds;
 }
 
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {

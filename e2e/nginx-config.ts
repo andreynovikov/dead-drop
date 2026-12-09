@@ -60,7 +60,8 @@ export function writeNginxConfig(dir: string, site: NginxSite): void {
 
 /** Rates far above what the suite's parallel tests need. */
 function loosenRates(conf: string): string {
-  return replace(replace(conf, 'rate=20r/s', 'rate=1000r/s'), 'rate=30r/m', 'rate=1000r/s');
+  const chunks = replace(conf, 'rate=100r/s', 'rate=2000r/s');
+  return replace(replace(chunks, 'rate=20r/s', 'rate=1000r/s'), 'rate=30r/m', 'rate=1000r/s');
 }
 
 /** A connection cap far above what the suite's parallel tests need. */

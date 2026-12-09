@@ -204,8 +204,9 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   network namespace, so nginx reaches the app on 127.0.0.1:8080 as in `deploy/`. The configs come from
   `deploy/nginx/` (`e2e/nginx-config.ts`): the site config for `main` and `closed`, the path configs for
   `sub`, with rate limits loosened (every test shares one address). A fourth server, `edge` (`EDGE_URL`,
-  port 80 on `EDGE_HTTP_PORT`), runs the site config unchanged for `e2e/nginx.spec.ts`, which runs in one
-  project and in order. URLs are HTTPS then (`MAIN_URL`, `SUB_ORIGIN`… in `e2e/env.ts`; never write
+  port 80 on `EDGE_HTTP_PORT`), runs the site config unchanged, with a key of its own (`uploadKey('edge')`),
+  for `e2e/nginx.spec.ts`. That spec runs in one project and in order, since its tests share nginx's zones:
+  a test that empties one either waits for it to refill or runs after those that need it full. URLs are HTTPS then (`MAIN_URL`, `SUB_ORIGIN`… in `e2e/env.ts`; never write
   `http://127.0.0.1` in a spec), with a self-signed certificate that Node trusts via `NODE_EXTRA_CA_CERTS`.
   nginx's output goes to `test-results/e2e-<name>-nginx.log` (`nginxLogPath()`).
   `E2E_MEASURE=1 npx playwright test e2e/measure.spec.ts --workers=1` times PBKDF2 and the PoW worker in each

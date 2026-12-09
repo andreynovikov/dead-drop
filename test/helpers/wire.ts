@@ -28,13 +28,21 @@ export function chunkOf(call: Call, method = 'PUT'): number | undefined {
   return call.method === method && match ? Number(match[1]) : undefined;
 }
 
-export function errorReply(status: number, code: ErrorCode | string): Response {
+export function errorReply(
+  status: number,
+  code: ErrorCode | string,
+  headers: Readonly<Record<string, string>> = {},
+): Response {
   const body: ErrorBody = { error: { code: code as ErrorCode, message: code } };
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
   });
 }
+
+/** A RATE_LIMITED refusal as nginx and the app send it, asking for `seconds`. */
+export const rateLimited = (seconds: number): Response =>
+  errorReply(429, 'RATE_LIMITED', { 'retry-after': String(seconds) });
 
 export class Wire {
   readonly calls: Call[] = [];
