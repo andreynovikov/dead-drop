@@ -1,4 +1,5 @@
 import type { Download, Page, Route } from '@playwright/test';
+import { BLOB_FOLD_BYTES } from '../web/src/core/download.ts';
 import { uploadKey } from './env.ts';
 import { expect, test } from './fixtures.ts';
 import {
@@ -513,5 +514,76 @@ test.describe('with service workers blocked', () => {
     await row.getByRole('button', { name: `Dismiss ${once.name}` }).click();
     await expect(row).toHaveCount(0);
     await expect(page.getByText('No files yet.', { exact: false })).toBeVisible();
+  });
+
+  test('a file larger than one fold comes out whole', async ({ page }) => {
+    // BlobSink folds its chunks into a growing Blob every BLOB_FOLD_BYTES (review M10).
+    const big = { name: 'big.bin', buffer: bytes(BLOB_FOLD_BYTES + 4 * MiB + 1, 11) };
+    const password = await uploadFromNode([big], { burn: false });
+    await openDrop(page, password);
+    await expect(page.locator('#app')).toHaveAttribute('data-download', 'blob');
+    const saved = await download(page, big.name, { expectWarning: true });
+    expect(saved.bytes.length).toBe(big.buffer.length);
+    expect(sha256(saved.bytes)).toBe(sha256(big.buffer));
+  });
+
+  test('a saved Blob is let go when a later file is saved, or after a minute', async ({
+    page,
+    browser,
+    pageWatch,
+  }) => {
+    // A saved file stays in memory while its URL lives (review M10). The next save revokes the URLs
+    // at least 10 s old; younger ones live on, since the browser may not have read them yet.
+    const files = ['a', 'b', 'c'].map((n) => ({
+      name: `${n}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from(n.repeat(1000)),
+    }));
+    const { password } = await uploaderWith(browser, pageWatch, files, { burn: false });
+    await page.addInitScript(() => {
+      const urls = { created: [] as string[], revoked: [] as string[] };
+      Object.assign(window, { blobUrls: urls });
+      const create = URL.createObjectURL.bind(URL);
+      const revoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = (blob: Blob) => {
+        const url = create(blob);
+        urls.created.push(url);
+        return url;
+      };
+      URL.revokeObjectURL = (url: string) => {
+        urls.revoked.push(url);
+        revoke(url);
+      };
+    });
+    const blobUrls = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { blobUrls: { created: string[]; revoked: string[] } }).blobUrls,
+      );
+    const links = page.locator('a[download][hidden]');
+    await page.clock.install();
+    await openDrop(page, password);
+    await expect(page.locator('#app')).toHaveAttribute('data-download', 'blob');
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+
+    for (const file of files.slice(0, 2)) {
+      const saved = await download(page, file.name);
+      expect(sha256(saved.bytes)).toBe(sha256(file.buffer));
+    }
+    const [a, b] = (await blobUrls()).created;
+    expect((await blobUrls()).revoked).toEqual([]);
+    await expect(links).toHaveCount(2);
+
+    await page.clock.fastForward(10_000);
+    const c = await download(page, 'c.txt');
+    expect(sha256(c.bytes)).toBe(sha256(files[2]?.buffer ?? Buffer.alloc(0)));
+    const after = await blobUrls();
+    expect(after.created).toHaveLength(3);
+    expect(after.revoked).toEqual([a, b]);
+    await expect(links).toHaveCount(1);
+
+    await page.clock.fastForward(60_000);
+    expect((await blobUrls()).revoked).toEqual([a, b, after.created[2]]);
+    await expect(links).toHaveCount(0);
   });
 });

@@ -37,27 +37,52 @@ export interface DownloadSink {
 /** Opens a sink once the metadata (name, type) is known. */
 export type SinkFactory = (meta: FileMeta, file: FileInfo) => DownloadSink | Promise<DownloadSink>;
 
+/**
+ * BlobSink folds the chunks it holds into its Blob once they add up to this much. A Blob copies what
+ * it's built from, so building it once at the end held the file twice (review M10); folding holds
+ * the Blob plus at most this much, and lets the browser keep the Blob outside the page's heap.
+ */
+export const BLOB_FOLD_BYTES = 64 * 1024 * 1024;
+
 /** Collects the file in memory; `blob()` after the download. */
 export class BlobSink implements DownloadSink {
   private readonly type: string;
+  private readonly foldBytes: number;
+  /** Chunks not yet folded into `folded`, and their total length. */
   private parts: Bytes[] = [];
+  private partBytes = 0;
+  private folded: Blob | undefined;
   private result: Blob | undefined;
 
-  constructor(type = '') {
+  constructor(type = '', foldBytes = BLOB_FOLD_BYTES) {
     this.type = type;
+    this.foldBytes = foldBytes;
   }
 
   async write(plaintext: Bytes): Promise<void> {
     this.parts.push(plaintext);
+    this.partBytes += plaintext.length;
+    if (this.partBytes >= this.foldBytes) this.fold();
   }
 
   async close(): Promise<void> {
-    this.result = new Blob(this.parts, { type: this.type });
-    this.parts = [];
+    this.fold();
+    this.result = this.folded;
+    this.folded = undefined;
   }
 
   async abort(): Promise<void> {
     this.parts = [];
+    this.partBytes = 0;
+    this.folded = undefined;
+  }
+
+  /** A Blob built from Blobs refers to their contents rather than copying them. */
+  private fold(): void {
+    const parts = this.folded ? [this.folded, ...this.parts] : this.parts;
+    this.folded = new Blob(parts, { type: this.type });
+    this.parts = [];
+    this.partBytes = 0;
   }
 
   blob(): Blob {

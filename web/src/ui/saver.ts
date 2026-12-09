@@ -12,8 +12,49 @@ import { strings } from './strings.ts';
 
 export type DownloadMode = 'stream' | 'blob';
 
-/** Revoking the URL too soon can break a download that is still being written. */
+/** A saved Blob stays in memory while its URL lives: at most this long. */
 const BLOB_URL_LIFETIME_MS = 60_000;
+/**
+ * The next save revokes the URLs at least this old, so "Download all" holds about one saved file
+ * rather than a minute's worth (review M10). Revoking at once can break a download that the browser
+ * hasn't started reading yet.
+ */
+const BLOB_URL_MIN_LIFETIME_MS = 10_000;
+
+interface SavedUrl {
+  readonly url: string;
+  readonly link: HTMLAnchorElement;
+  readonly savedAt: number;
+  readonly timer: ReturnType<typeof setTimeout>;
+}
+
+const savedUrls = new Set<SavedUrl>();
+
+function revoke(saved: SavedUrl): void {
+  clearTimeout(saved.timer);
+  URL.revokeObjectURL(saved.url);
+  saved.link.remove();
+  savedUrls.delete(saved);
+}
+
+/** Hands a Blob to the browser as a download. */
+function saveBlob(blob: Blob, name: string): void {
+  const now = Date.now();
+  for (const saved of savedUrls) {
+    if (now - saved.savedAt >= BLOB_URL_MIN_LIFETIME_MS) revoke(saved);
+  }
+  const url = URL.createObjectURL(blob);
+  const link = h('a', { href: url, download: name, hidden: '' });
+  document.body.append(link);
+  link.click();
+  const saved: SavedUrl = {
+    url,
+    link,
+    savedAt: now,
+    timer: setTimeout(() => revoke(saved), BLOB_URL_LIFETIME_MS),
+  };
+  savedUrls.add(saved);
+}
 
 /**
  * Collects the file, then hands it to the browser as a download once every chunk is verified.
@@ -36,14 +77,7 @@ export class SavingBlobSink extends BlobSink {
 
   /** Hands the collected file to the browser as a download (again). */
   save(): void {
-    const url = URL.createObjectURL(this.blob());
-    const link = h('a', { href: url, download: this.name, hidden: '' });
-    document.body.append(link);
-    link.click();
-    setTimeout(() => {
-      URL.revokeObjectURL(url);
-      link.remove();
-    }, BLOB_URL_LIFETIME_MS);
+    saveBlob(this.blob(), this.name);
   }
 }
 

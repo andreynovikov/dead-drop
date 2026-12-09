@@ -31,7 +31,7 @@ File references are `path:line` at `c139b29`.
 | M7  | Medium   | Operability         | Client disconnects log at error level; real failures look identical                        | Fixed                                               |
 | M8  | Medium   | Operability         | Refused uploads (disk low, server full, expired key) are never logged                      | Fixed (logging); status endpoint not built          |
 | M9  | Medium   | Operability         | The trusted-proxy default is too broad and too narrow, and misconfiguration is silent      | Fixed                                               |
-| M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Open                                                |
+| M10 | Medium   | Performance         | Blob fallback (all iOS browsers) peaks at twice the file size                              | Fixed                                               |
 | L1  | Low      | Rate limits         | A backslash in the path skips nginx's rate limits (reproduced)                             | Fixed                                               |
 | L2  | Low      | DoS                 | Other sites can drain a visitor's rate-limit buckets                                       | Fixed                                               |
 | L3  | Low      | DoS                 | Slow clients hold connections and file handles indefinitely                                | Fixed                                               |
@@ -393,6 +393,17 @@ mutation; `docs/INSTALL.md` §6.5 and the README describe both.
   arrives without it. In the Compose file, pin the network's subnet and trust only its gateway (/32).
 
 ### M10. Blob fallback (all iOS browsers) peaks at twice the file size
+
+**Status:** Fixed. `BlobSink` folds the chunks it holds into a growing Blob every 64 MiB (`BLOB_FOLD_BYTES`),
+so the page holds the Blob plus less than one fold, not the whole file twice. Collecting 512 MiB in 4 MiB
+chunks in Node peaked at 644 MiB of RSS instead of 1,088 MiB; what each browser engine does with the Blob
+itself was not measured. A saved Blob stays in memory while its URL lives: the next save now revokes every URL
+at least 10 s old (revoking at once could break a download the browser has not read yet), and a minute is
+still the limit, so "Download all" holds about one saved file rather than a minute's worth. A burned file kept
+for "Save again" (M1) keeps its Blob until dismissed, as before. Tests: `test/unit/web/download.test.ts` (the
+contents at any fold size, and that folded chunks are released, seen through `gc()` and `WeakRef`), and two
+e2e tests with service workers blocked, in all four projects: a file larger than one fold comes out whole, and
+the URL lifetimes under a fake clock. Each checked by mutation.
 
 **Confirmed** that both copies coexist; what each engine does underneath is **plausible**.
 
