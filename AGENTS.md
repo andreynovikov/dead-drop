@@ -27,20 +27,25 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
 - Planning changes go into `implementation_plan.md` (decision table, or the milestone's bullets) in the same
   commit as the code that needs them.
 - **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `npm run check`,
-  and `npm run test:e2e`, `test:e2e:docker` and `test:e2e:nginx` in parallel jobs on ubuntu-24.04. GitHub
+  and `npm run test:e2e`, `test:e2e:bundle`, `test:e2e:docker` and `test:e2e:nginx` in parallel jobs on
+  ubuntu-24.04. GitHub
   sets `CI=true`, so Playwright retries a failed test once and a `test.only` fails the run.
 - **Releases** are tags `v<major>.<minor>.<patch>[-<prerelease>]`. Make them with
   `npm version <patch|minor|major> -m "Release v%s"`, which bumps `package.json` and `package-lock.json`,
   commits and tags in one step, then `git push --follow-tags`. Never edit the version by hand.
   `.github/workflows/release.yml` refuses a tag that doesn't match `package.json`, runs CI, pushes the image
-  (linux/amd64, linux/arm64) to Docker Hub as `andreygnovikov/dead-drop` and creates the GitHub release.
+  (linux/amd64, linux/arm64) to Docker Hub as `andreygnovikov/dead-drop` and creates the GitHub release,
+  with the single file and its SHA-256 attached (built in a job without write access).
   It also publishes `docs/DOCKERHUB.md` as the Docker Hub overview (not for a prerelease), so edit the
   overview there, never on Docker Hub. The release commit is a commit like any other: it needs the user's approval.
 
 ## Runtime & toolchain
 
-- **Node.js ≥ 24** (`.nvmrc`). The server runs **TypeScript directly** via Node's built-in type stripping.
-  There's no server build step and no `dist/` for the server.
+- **Node.js ≥ 24** (`.nvmrc`, `engines`). The server runs **TypeScript directly** via Node's built-in type
+  stripping, with no build step. For installs without Docker, `npm run build:bundle` bundles the same code
+  and the built page into one file, `dist/dead-drop.mjs` (M10); development, tests and the image never use
+  it. The server refuses to run on an older Node (`server/require-node.ts`, imported first by `cli.ts`),
+  and `.npmrc` sets `engine-strict`, so `npm ci` refuses one too.
 - **Zero runtime npm dependencies.** `dependencies` in `package.json` must stay empty. Use `node:*`
   built-ins (`http`, `crypto`, `fs`, `node:test`) and WebCrypto in the browser.
 - Dev-only tools (pinned exact versions): `typescript` (7.x, type checking only), `esbuild` (browser bundle),
@@ -59,12 +64,14 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
 | --------------------------------- | ------------------------------------------------------------------------------------------ |
 | `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080                |
 | `npm run build`                   | Production bundles into `web/dist`: `app.js`, `pow-worker.js`, `sw.js` (minified, no maps) |
+| `npm run build:bundle`            | The single file `dist/dead-drop.mjs` and its `.sha256`: server and page, for Node 24+      |
 | `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                        |
 | `npm run typecheck`               | `tsc` over 4 configs: base (server, core, tests), web (DOM), worker (WebWorker), e2e       |
 | `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                       |
 | `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                                |
 | `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310–4312)           |
 | `npm run test:e2e:docker`         | Builds the image `dead-drop:e2e`, then runs the same suite against containers of it        |
+| `npm run test:e2e:bundle`         | Builds the single file, smoke-runs it, then the Playwright suite against it                |
 | `npm run test:e2e:nginx`          | The same, with each container behind nginx (the shipped configs, HTTPS), plus nginx.spec   |
 | `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                             |
 | `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout       |
@@ -75,13 +82,15 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
 shared/            Contract shared by server and browser: types, routes, error codes, format constants,
                    the chunk layout and the PoW bit count. Platform-neutral: no node:* imports, no DOM.
 server/
-  cli.ts           Entry point: `serve`, `keys …`
+  cli.ts           Entry point: `serve`, `keys …`. Its first import is require-node.ts (the Node check)
   keys-cli.ts      The `keys` commands: the only writer of keys.json (under keys.json.lock)
   config.ts        DD_* env parsing and validation (fail fast)
   domain/          Business logic (storage, index, quotas, keys, PoW, tickets, uploads, sweeper). No HTTP types.
   http/            Router, handlers, middleware (security headers, static files, rate limits, errors).
                    base-path.ts places a request relative to DD_BASE_PATH before anything routes it
-  lib/             Small infrastructure helpers (logger, atomic fs, lock file, clock, units, ip, version)
+  lib/             Small infrastructure helpers (logger, atomic fs, lock file, clock, units, ip, version).
+                   runtime.ts says where the server runs from (the project, or the single file's folder);
+                   embedded-web.ts is the page built into the single file (null here; the build fills it)
 web/
   index.html, styles.css, favicon.svg   Copied as-is into web/dist
   src/core/        Browser business logic (crypto, password, PoW, API client, upload/download). No DOM.
@@ -102,15 +111,17 @@ e2e/               Playwright specs, plus server.ts (starts a test server), env.
                    global-setup.ts (with Docker, waits for the host's network to settle) and
                    nginx-config.ts (the configs for test:e2e:nginx, made from deploy/nginx/)
 scripts/           build-web.ts, dev.ts, smoke-uploads.ts (20 parallel uploads against any server),
-                   e2e-nginx.ts (makes the test certificate, then runs Playwright for test:e2e:nginx)
+                   e2e-nginx.ts (makes the test certificate, then runs Playwright for test:e2e:nginx),
+                   build-bundle.ts and smoke-bundle.ts (the single file, and a run of it outside the checkout)
+dist/              The single file and its checksum (git-ignored)
 deploy/            nginx/dead-drop.conf (a site of its own), nginx/dead-drop-path.{http,locations}.conf
                    (under a path of an existing site), systemd/dead-drop.service, docker-compose.example.yml
   demo/            The public demo at dead-drop.space (its README.md): Compose file with low limits, the
                    landing page (site/), its nginx config, and the daily rotation of the public upload key
 Dockerfile         Multi-stage: esbuild in the build stage; the runtime image has no node_modules.
 .dockerignore      An allowlist, so data/, .env and test output never enter the build context
-.github/           workflows/ci.yml (check + the 3 e2e modes, on main and pull requests), workflows/release.yml
-                   (on a v* tag: CI, the image to Docker Hub, a GitHub release), dependabot.yml
+.github/           workflows/ci.yml (check + the 4 e2e modes, on main and pull requests), workflows/release.yml
+                   (on a v* tag: CI, the image to Docker Hub, a GitHub release with the single file), dependabot.yml
 ```
 
 ## Layering rules (enforced by `test/unit/boundaries.test.ts`)
@@ -225,6 +236,10 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   (`DD_BLOB_FALLBACK_WARN_BYTES`), so a 5 MiB file shows the warning.
 - CSP violations surface as console errors in all four browsers (`e2e/smoke.spec.ts` proves it), so
   `pageWatch` fails any spec that causes one.
+- `npm run test:e2e:bundle` runs the whole suite against the single file: `e2e/server.ts` then starts each
+  server and the CLI with `node dist/dead-drop.mjs` (`E2E_BUNDLE=1`), which serves its built-in page.
+  First, `scripts/smoke-bundle.ts` runs a copy of the file in a temporary folder: `help`, `keys`, `serve`,
+  the data folder beside the file, `DD_WEB_DIR` refused, an older Node refused.
 - `npm run test:e2e:docker` runs the whole suite against the Docker image: `e2e/server.ts` then starts each
   server with `docker run` (read-only, no capabilities, the data dir bind-mounted as the current user).
 - `npm run test:e2e:nginx` puts an nginx container (`E2E_NGINX=1`) in front of each of those, sharing its
@@ -307,3 +322,8 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   hang. Compare megabytes with `Buffer#equals` (or hashes) instead.
 - Never assert inside an `after` hook ahead of `server.close()`. If the assertion fails, the server stays up and
   `node --test` hangs instead of failing. Close in `after`, and put log checks in a final `test()` of the suite.
+- **The single file has no source tree beside it.** Code that reads a file of the checkout at runtime
+  (`new URL('../x', import.meta.url)`, a path from `import.meta.dirname`) works from source and breaks in
+  `dist/dead-drop.mjs`, where every module shares the file's own `import.meta`. Import what the server needs
+  (as `server/lib/version.ts` imports `package.json`), resolve folders against `RUNTIME.home`
+  (`server/lib/runtime.ts`), and run `npm run test:e2e:bundle` after such a change.

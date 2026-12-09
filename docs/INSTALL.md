@@ -45,7 +45,7 @@ You need:
   (`DD_MIN_FREE_BYTES`, `DD_MIN_FREE_PERCENT`). Plan for roughly the stored total plus that floor.
 - Memory: the server streams every chunk, so it needs little (a few hundred MB is plenty). CPU use is light.
 - For options A and B: Docker Engine with the Compose plugin (`docker compose version` should work).
-- For option C: Node.js **24** or later, and `git`.
+- For option C: Node.js **24** or later (and `git` and npm only to build its single file yourself).
 - nginx **1.25.1 or later** for the shipped config as is (older versions need a one-line change, see
   [§6.4](#64-older-nginx-versions)), and certbot or another way to get a TLS certificate.
 
@@ -149,10 +149,14 @@ Continue with [§6 nginx and TLS](#6-nginx-and-tls).
 
 ## 5. Option C: systemd and Node.js, no Docker
 
+This option runs the single file `dead-drop.mjs`: the server and the web page in one JavaScript file of
+about 260 KB, which Node.js runs. Node isn't inside it, so your system's updates keep Node patched, and the
+same file runs on x86-64 and arm64.
+
 ### 5.1 Install Node.js 24
 
 Distribution packages are often older than 24. NodeSource's packages install `/usr/bin/node`, which is
-what the unit file expects:
+what the unit file expects, and keep it updated with the rest of the system:
 
 ```sh
 curl -fsSL https://deb.nodesource.com/setup_24.x -o nodesource_setup.sh   # Debian/Ubuntu
@@ -162,20 +166,41 @@ node --version            # v24.x or later
 ```
 
 Any other way to get Node 24 works too; if `node` isn't at `/usr/bin/node`, change `ExecStart=` in the unit.
+On an older Node the server refuses to start, and says which version it needs.
 
-### 5.2 Create the service user and install the code
+### 5.2 Create the service user and install the file
+
+Every release on the repository's Releases page carries `dead-drop.mjs` and its checksum. Download both,
+check the file, and take the unit file and the nginx configs (§5.4, §6) from the same release's source:
 
 ```sh
+VERSION=v0.2.0      # the release you install
 sudo useradd --system --home-dir /var/lib/dead-drop --shell /usr/sbin/nologin dead-drop
-sudo git clone <repository URL> /opt/dead-drop
-cd /opt/dead-drop
-sudo npm ci --ignore-scripts --no-audit --no-fund   # build tools only (esbuild); nothing runs at runtime
-sudo npm run build                                  # writes web/dist/
+sudo install -d -m 755 /opt/dead-drop && cd /opt/dead-drop
+sudo curl -fLO <repository URL>/releases/download/$VERSION/dead-drop.mjs
+sudo curl -fLO <repository URL>/releases/download/$VERSION/dead-drop.mjs.sha256
+sha256sum --check dead-drop.mjs.sha256      # dead-drop.mjs: OK
+curl -fL <repository URL>/archive/refs/tags/$VERSION.tar.gz |
+  sudo tar -xz --strip-components=1 --wildcards '*/deploy'
 ```
 
-The server itself needs no `node_modules`: you may delete that folder after the build
-(`sudo rm -rf /opt/dead-drop/node_modules`). The code stays owned by root and read-only to the service;
-only the data directory is writable.
+The checksum catches a damaged download. It comes from the same place as the file, so to rule out a
+tampered release, build the file yourself from the release's tag: the build is reproducible, so it must
+come out with the same checksum.
+
+```sh
+git clone <repository URL> dead-drop-src && cd dead-drop-src
+git checkout $VERSION
+npm ci --ignore-scripts --no-audit --no-fund   # build tools only (esbuild)
+npm run build:bundle                           # dist/dead-drop.mjs and its checksum
+cat dist/dead-drop.mjs.sha256
+```
+
+The file stays owned by root and read-only to the service; only the data directory is writable.
+
+To run from a checkout instead, do `npm ci` and `npm run build` in `/opt/dead-drop`, and use
+`/opt/dead-drop/server/cli.ts` in place of `/opt/dead-drop/dead-drop.mjs` in the unit's `ExecStart=` and
+in the wrapper of §5.5.
 
 ### 5.3 Settings
 
@@ -233,7 +258,7 @@ if [ -f /etc/dead-drop/env ]; then
     esac
   done </etc/dead-drop/env
 fi
-exec runuser -u dead-drop -- /usr/bin/node /opt/dead-drop/server/cli.ts "$@"
+exec runuser -u dead-drop -- /usr/bin/node /opt/dead-drop/dead-drop.mjs "$@"
 EOF
 sudo chmod 755 /usr/local/bin/dead-drop
 sudo dead-drop keys list
@@ -496,8 +521,8 @@ setting.
 | -------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DD_HOST`            | `127.0.0.1` (Docker image: `0.0.0.0`)  | Address to listen on. In Docker, `0.0.0.0` is inside the container; publish the port on the host's loopback only.                                                                                     |
 | `DD_PORT`            | `8080`                                 | Port to listen on (0–65535).                                                                                                                                                                          |
-| `DD_DATA_DIR`        | `data` (Docker image: `/data`)         | Data directory. A relative path is taken from the app's directory (where `package.json` is), not from the current directory.                                                                          |
-| `DD_WEB_DIR`         | `web/dist`                             | The built web page, also relative to the app's directory. Rarely changed.                                                                                                                             |
+| `DD_DATA_DIR`        | `data` (Docker image: `/data`)         | Data directory. A relative path is taken from the app's directory (where `package.json` is, or where `dead-drop.mjs` is), not from the current directory.                                             |
+| `DD_WEB_DIR`         | `web/dist`                             | The built web page, also relative to the app's directory. Rarely changed. `dead-drop.mjs` serves the page built into it and refuses this setting.                                                     |
 | `DD_BASE_PATH`       | `/`                                    | The URL path the app is served under, e.g. `/drop` ([§6.8](#68-under-a-path-of-an-existing-site)). Segments may hold letters, digits, `-`, `_`, `~` and `.` (not first); a trailing slash is ignored. |
 | `DD_LOG_LEVEL`       | `info`                                 | `debug`, `info`, `warn` or `error`. Logs never contain addresses, drop IDs, passwords, keys or file names at any level.                                                                               |
 | `DD_TRUSTED_PROXIES` | `127.0.0.1/32, ::1/128, 172.16.0.0/12` | Proxies whose `X-Real-IP` header is believed ([§6.5](#65-the-client-address)).                                                                                                                        |
@@ -668,13 +693,16 @@ service user, mode 600) and start it; it rebuilds its index from the files.
 ### 10.3 Upgrading
 
 ```sh
-cd /opt/dead-drop && sudo git pull
 # Option A
+cd /opt/dead-drop && sudo git pull
 dd-compose up -d --build
-# Option B: rebuild, then remove and re-run the container as in §4
-# Option C
-sudo npm ci --ignore-scripts --no-audit --no-fund && sudo npm run build && sudo systemctl restart dead-drop
+# Option B: git pull and rebuild as above, then remove and re-run the container as in §4
+# Option C: download and check the new dead-drop.mjs as in §5.2, then
+sudo systemctl restart dead-drop
 ```
+
+With option C, Node's own fixes come with your system's updates (NodeSource's packages through `apt`);
+restart the service after Node is upgraded.
 
 The image's base, `node:24-alpine`, is pinned by digest in the Dockerfile (`NODE_IMAGE`), so a rebuild
 changes only what `git pull` brought. To take Node's and Alpine's security fixes before a release moves the

@@ -3,14 +3,20 @@ import { MAX_KDF_ITERATIONS, MIN_KDF_ITERATIONS } from '../shared/contract.ts';
 import { MIN_FILE_CHARGE } from './domain/records.ts';
 import { parseCidrList } from './lib/ip.ts';
 import type { LogLevel } from './lib/logger.ts';
+import { RUNTIME, type Runtime } from './lib/runtime.ts';
 import { parseBytes, parseDuration } from './lib/units.ts';
+
+/** Where the page comes from: a folder (DD_WEB_DIR), or the files built into the single file (M10). */
+export type WebSource =
+  | { readonly kind: 'folder'; readonly dir: string }
+  | { readonly kind: 'embedded'; readonly files: ReadonlyMap<string, Uint8Array> };
 
 /** Runtime configuration from `DD_*` environment variables (implementation_plan.md §6). */
 export interface Config {
   readonly host: string;
   readonly port: number;
   readonly dataDir: string;
-  readonly webDir: string;
+  readonly web: WebSource;
   /**
    * URL path the app is served under (DD_BASE_PATH): '' at the site's root, otherwise '/a' or
    * '/a/b', without a trailing slash. Every route, static file and `/healthz` lives below it.
@@ -60,8 +66,6 @@ export class ConfigError extends Error {
   override readonly name = 'ConfigError';
 }
 
-const projectRoot = resolve(import.meta.dirname, '..');
-
 const DEFAULTS = {
   DD_HOST: '127.0.0.1',
   DD_PORT: '8080',
@@ -99,7 +103,11 @@ type Key = keyof typeof DEFAULTS;
 const KNOWN_KEYS: ReadonlySet<string> = new Set(Object.keys(DEFAULTS));
 const LOG_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error'];
 
-export function loadConfig(env: Env = process.env): Config {
+/**
+ * Reads the settings from `env`. A relative DD_DATA_DIR or DD_WEB_DIR resolves against
+ * `runtime.home`: the project folder from source, the single file's folder in it (M10).
+ */
+export function loadConfig(env: Env = process.env, runtime: Runtime = RUNTIME): Config {
   const unknown = Object.keys(env).filter((k) => k.startsWith('DD_') && !KNOWN_KEYS.has(k));
   if (unknown.length > 0) {
     throw new ConfigError(`unknown setting(s): ${unknown.sort().join(', ')} (typo?)`);
@@ -139,8 +147,8 @@ export function loadConfig(env: Env = process.env): Config {
   const config: Config = {
     host: raw('DD_HOST'),
     port: field('DD_PORT', parsePort),
-    dataDir: resolve(projectRoot, raw('DD_DATA_DIR')),
-    webDir: resolve(projectRoot, raw('DD_WEB_DIR')),
+    dataDir: resolve(runtime.home, raw('DD_DATA_DIR')),
+    web: webSource(env, runtime),
     basePath: field('DD_BASE_PATH', parseBasePath),
     logLevel: field('DD_LOG_LEVEL', (t) => {
       if (!(LOG_LEVELS as readonly string[]).includes(t)) {
@@ -221,6 +229,17 @@ function checkConsistency(c: Config): void {
   if (!ttl.choicesSeconds.includes(ttl.defaultSeconds)) {
     fail('DD_DEFAULT_TTL must be one of DD_TTL_CHOICES');
   }
+}
+
+/** The single file serves the page built into it, so a folder for the page would go unused. */
+function webSource(env: Env, runtime: Runtime): WebSource {
+  if (runtime.web === null) {
+    return { kind: 'folder', dir: resolve(runtime.home, env.DD_WEB_DIR ?? DEFAULTS.DD_WEB_DIR) };
+  }
+  if (env.DD_WEB_DIR !== undefined) {
+    throw new ConfigError('DD_WEB_DIR: the single file serves the page built into it; unset it');
+  }
+  return { kind: 'embedded', files: runtime.web };
 }
 
 /** One path segment: URL-safe without encoding, and never `.`, `..` or hidden-looking. */

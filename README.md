@@ -26,8 +26,9 @@ npm run test:e2e # Playwright: desktop + mobile, Chromium/Firefox/WebKit
 
 ## Deploying
 
-The server is Node 24 running its TypeScript source directly. It has no runtime npm dependencies, keeps
-everything on the filesystem (one data directory) and must run as a single process. Put it behind nginx (or
+The server is Node 24 running its TypeScript source directly, or the same code bundled into one file. It
+has no runtime npm dependencies, refuses to run on an older Node, keeps everything on the filesystem (one
+data directory) and must run as a single process. Put it behind nginx (or
 another TLS proxy) on the same host: browsers only allow the encryption code on HTTPS or on `127.0.0.1`.
 
 [docs/INSTALL.md](docs/INSTALL.md) walks through each option step by step, including TLS certificates,
@@ -70,9 +71,12 @@ nginx's address; otherwise every visitor shares one rate limit.
 
 ### Without Docker (systemd)
 
-`deploy/systemd/dead-drop.service` runs `/opt/dead-drop` (a checkout after `npm ci && npm run build`) as a
-`dead-drop` system user with data in `/var/lib/dead-drop` and a hardened sandbox. The comments at its top
-list the install steps. Settings go in `/etc/dead-drop/env`.
+Every release carries `dead-drop.mjs`: the server and the web page in one JavaScript file, run by the
+system's Node 24 or later (`node dead-drop.mjs serve`), so system updates keep Node patched. Build it
+yourself with `npm run build:bundle` (into `dist/`); the build is reproducible, so its SHA-256 matches the
+release's. `deploy/systemd/dead-drop.service` runs it from `/opt/dead-drop` as a `dead-drop` system user,
+with data in `/var/lib/dead-drop` and a hardened sandbox; settings go in `/etc/dead-drop/env`. See
+[docs/INSTALL.md §5](docs/INSTALL.md#5-option-c-systemd-and-nodejs-no-docker).
 
 ### Settings
 

@@ -13,3 +13,6 @@ coverage/
 deploy/demo/site/demo-key.txt*
 # Notes that stay on this machine
 private/
+
+# The single file (npm run build:bundle)
+dist/

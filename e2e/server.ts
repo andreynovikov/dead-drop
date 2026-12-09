@@ -10,6 +10,9 @@
  * of 1 GiB). The server's
  * output goes to test-results/e2e-<name>.log, which specs scan for leaks.
  *
+ * With E2E_BUNDLE=1 (`npm run test:e2e:bundle`), both the CLI and the server run from the single
+ * file dist/dead-drop.mjs (M10) instead of the source: the page it serves is the one built into it.
+ *
  * With E2E_DOCKER_IMAGE set (`npm run test:e2e:docker`), both the CLI and the server run in that
  * image instead, the way deploy/ runs it: read-only root filesystem, no capabilities, the data
  * dir mounted at /data (as the current user, so specs can read and delete it).
@@ -37,6 +40,11 @@ if (!name || !port || !/^[a-z0-9-]+$/.test(name) || !/^\d+$/.test(port)) {
 }
 const image = process.env.E2E_DOCKER_IMAGE;
 const nginx = process.env.E2E_NGINX === '1';
+const bundle = process.env.E2E_BUNDLE === '1';
+if (bundle && image) {
+  console.error('E2E_BUNDLE and E2E_DOCKER_IMAGE are separate modes; set one of them');
+  process.exit(2);
+}
 if (nginx && !image) {
   console.error('E2E_NGINX needs E2E_DOCKER_IMAGE (npm run test:e2e:nginx sets both)');
   process.exit(2);
@@ -73,6 +81,7 @@ function deadDrop(
   args: readonly string[],
   dockerFlags: readonly string[] = [],
 ): [string, string[]] {
+  if (bundle) return [process.execPath, [resolve(root, 'dist/dead-drop.mjs'), ...args]];
   if (!image) return [process.execPath, ['server/cli.ts', ...args]];
   return [
     'docker',

@@ -15,7 +15,7 @@ import { applySecurityHeaders } from './headers.ts';
 import { isCrossSite } from './request-origin.ts';
 import { canonicalPath } from './request-target.ts';
 import { sendApiError, sendError, sendJson } from './respond.ts';
-import { serveStatic } from './static.ts';
+import { serveStatic, staticSource } from './static.ts';
 import { isLocalRequest, statusReport } from './status.ts';
 
 /** Settles when the handler is done with the request (it never rejects). */
@@ -25,6 +25,7 @@ export function createRequestHandler(services: Services): RequestHandler {
   const trustedProxies = buildBlockList(services.config.trustedProxies);
   const api = createApiRouter(services);
   const { basePath } = services.config;
+  const page = staticSource(services.config.web);
 
   /**
    * Warns once each about the two ways a proxy setup fails silently (review M9). Neither line
@@ -107,7 +108,7 @@ export function createRequestHandler(services: Services): RequestHandler {
 
     if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
     at.route = 'static';
-    if (await serveStatic(services.config.webDir, pathname, req, res)) return;
+    if (await serveStatic(page, pathname, req, res)) return;
     notFound(res);
   };
 

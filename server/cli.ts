@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// First: on a Node too old to run the rest, say so and stop (M10).
+import './require-node.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import { InstanceError } from './domain/instance.ts';
 import { createServices } from './domain/services.ts';

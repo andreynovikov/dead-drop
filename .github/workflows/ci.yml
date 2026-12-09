@@ -1,5 +1,5 @@
 # Every push to main and every pull request: types, lint, unit and integration tests
-# (`npm run check`), and the e2e suite in each of its three modes. release.yml runs this workflow
+# (`npm run check`), and the e2e suite in each of its four modes. release.yml runs this workflow
 # too, before it publishes anything.
 #
 # Actions are pinned by commit; Dependabot (.github/dependabot.yml) proposes new ones.
@@ -49,6 +49,9 @@ jobs:
           # The servers run from the source.
           - mode: local
             script: test:e2e
+          # The servers run from the single file (dist/dead-drop.mjs), after a smoke run of it.
+          - mode: bundle
+            script: test:e2e:bundle
           # The servers run in the image, as deploy/ runs it.
           - mode: docker
             script: test:e2e:docker

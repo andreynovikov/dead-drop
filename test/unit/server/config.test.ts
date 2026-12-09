@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { isAbsolute } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import {
   ConfigError,
@@ -8,6 +8,9 @@ import {
   parseBasePath,
   parsePort,
 } from '../../../server/config.ts';
+import { RUNTIME } from '../../../server/lib/runtime.ts';
+
+const ROOT = resolve(import.meta.dirname, '../../..');
 
 const GiB = 1024 ** 3;
 
@@ -76,8 +79,8 @@ describe('loadConfig', () => {
     const c = loadConfig({});
     assert.equal(c.host, '127.0.0.1');
     assert.equal(c.port, 8080);
-    assert.ok(isAbsolute(c.dataDir));
-    assert.ok(c.webDir.endsWith('/web/dist'));
+    assert.equal(c.dataDir, join(ROOT, 'data'));
+    assert.deepEqual(c.web, { kind: 'folder', dir: join(ROOT, 'web', 'dist') });
     assert.equal(c.basePath, '');
     assert.equal(c.logLevel, 'info');
     assert.deepEqual(c.trustedProxies, ['127.0.0.1/32', '::1/128', '172.16.0.0/12']);
@@ -137,6 +140,38 @@ describe('loadConfig', () => {
     assert.equal(c.ticketTtlMs, 90 * 60_000);
     assert.deepEqual(c.trustedProxies, []);
     assert.equal(c.logLevel, 'debug');
+  });
+
+  test('from source, relative folders resolve against the project folder', () => {
+    assert.deepEqual(RUNTIME, { home: ROOT, web: null });
+    const c = loadConfig({ DD_DATA_DIR: '../state', DD_WEB_DIR: 'public' });
+    assert.equal(c.dataDir, resolve(ROOT, '../state'));
+    assert.deepEqual(c.web, { kind: 'folder', dir: join(ROOT, 'public') });
+    assert.equal(loadConfig({ DD_DATA_DIR: '/srv/dd' }).dataDir, '/srv/dd');
+  });
+
+  test('relative folders resolve against the folder the runtime names (M10)', () => {
+    const c = loadConfig({ DD_DATA_DIR: 'state' }, { home: '/opt/dead-drop', web: null });
+    assert.equal(c.dataDir, '/opt/dead-drop/state');
+    assert.deepEqual(c.web, { kind: 'folder', dir: '/opt/dead-drop/web/dist' });
+  });
+
+  test('the single file serves its built-in page, beside a data folder of its own (M10)', () => {
+    const files = new Map([['index.html', new Uint8Array([60])]]);
+    const runtime = { home: '/opt/dead-drop', web: files };
+    const c = loadConfig({}, runtime);
+    assert.equal(c.dataDir, '/opt/dead-drop/data');
+    assert.equal(c.web.kind, 'embedded');
+    assert.equal(c.web.kind === 'embedded' && c.web.files, files);
+    assert.equal(loadConfig({ DD_DATA_DIR: '../state' }, runtime).dataDir, '/opt/state');
+    assert.equal(loadConfig({ DD_DATA_DIR: '/var/lib/dd' }, runtime).dataDir, '/var/lib/dd');
+    for (const dir of ['web/dist', '/srv/web', '']) {
+      assert.throws(
+        () => loadConfig({ DD_WEB_DIR: dir }, runtime),
+        (err: unknown) => err instanceof ConfigError && /^DD_WEB_DIR: /.test(err.message),
+        dir,
+      );
+    }
   });
 
   test('unknown DD_* variables fail fast (typo protection)', () => {

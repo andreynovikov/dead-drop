@@ -1,10 +1,7 @@
-import { readFileSync } from 'node:fs';
+/**
+ * The server's version, from package.json. Imported rather than read at runtime, so the single
+ * file (M10) carries it with no package.json beside it.
+ */
+import pkg from '../../package.json' with { type: 'json' };
 
-const pkg: unknown = JSON.parse(
-  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
-);
-
-export const VERSION: string =
-  typeof pkg === 'object' && pkg !== null && 'version' in pkg && typeof pkg.version === 'string'
-    ? pkg.version
-    : '0.0.0';
+export const VERSION: string = pkg.version;
