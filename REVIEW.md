@@ -47,7 +47,7 @@ File references are `path:line` at `c139b29`.
 | L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open                                                |
 | L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Fixed                                               |
 | L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Fixed                                               |
-| L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Open                                                |
+| L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Fixed                                               |
 | L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Open                                                |
 | I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Open                                                |
 | I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Open                                                |
@@ -708,6 +708,14 @@ a session; the next caller starts a fresh one). Each was checked by mutation.
 - **Fix:** run the renewal without a caller's signal, or abort it only when every waiter has aborted.
 
 ### L16. Purged keys are rescanned against every file, every minute, forever
+
+**Status:** Fixed. `Store.purgeKey` returns at once when the index holds no file of the key (`keyQuotaUsage`,
+kept up to date with every add and delete), so a purged key with nothing left costs no scan, while a file
+published after the purge (the race in I3) still raises the count and is purged by the next sweep. Uploads in
+progress are still aborted per key, which walks only the uploads in progress. Measured with 20,000 indexed
+files and 100 purged keys: 0.15 ms per sweep instead of 28 ms, and the scan was synchronous, so that time
+stalled every request. The fix is in the store, so it covers both callers: the sweeper and every `keys.json`
+load. Test: `test/unit/server/store.test.ts` counts the scans; checked by mutation.
 
 **Confirmed** (code).
 

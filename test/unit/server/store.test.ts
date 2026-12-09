@@ -279,6 +279,33 @@ describe('Store', () => {
     assert.deepEqual(store.totals(), { files: 1, bytes: 4 });
   });
 
+  test('purgeKey scans nothing for a key with no file left, yet finds one published later', async () => {
+    const drop = newDropKey();
+    const kept = sampleRecord(clock.now(), { keyId: 'good', size: 4 });
+    await writeDropFile(dataDir, drop, kept);
+    const { store } = await open();
+    let scans = 0;
+    const filesOfKey = store.filesOfKey.bind(store);
+    store.filesOfKey = (keyId) => {
+      scans++;
+      return filesOfKey(keyId);
+    };
+    // Every sweep and keys.json load purges every key ever revoked with --purge (review L16).
+    for (let i = 0; i < 100; i++) {
+      assert.deepEqual(await store.purgeKey(`gone-${i}`), { files: 0, bytes: 0 });
+    }
+    assert.equal(scans, 0);
+
+    // A complete that passed its key check before the purge publishes after it (review I3).
+    const late = sampleRecord(clock.now(), { keyId: 'gone-7', size: 2 });
+    await writeDropFile(dataDir, drop, late);
+    store.addRecord(drop, late);
+    assert.deepEqual(await store.purgeKey('gone-7'), { files: 1, bytes: 2 });
+    assert.equal(scans, 1);
+    assert.deepEqual(await ls(drop), [`${kept.id}.bin`, `${kept.id}.json`].sort());
+    assert.deepEqual(store.totals(), { files: 1, bytes: 4 });
+  });
+
   test('scanKeyUsage counts live files per key without touching anything', async () => {
     const drop = newDropKey();
     const now = clock.now();

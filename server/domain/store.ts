@@ -325,10 +325,14 @@ export class Store {
     return removed;
   }
 
-  /** Deletes every file of a key revoked with --purge. */
+  /**
+   * Deletes every file of a key revoked with --purge. Purged keys stay purged, and every sweep and
+   * keys.json load calls this for each of them, so a key with no file left costs no scan (review L16).
+   */
   async purgeKey(keyId: string): Promise<{ readonly files: number; readonly bytes: number }> {
     let files = 0;
     let bytes = 0;
+    if (this.keyQuotaUsage(keyId).files === 0) return { files, bytes };
     for (const { dropKey, record } of this.filesOfKey(keyId)) {
       if (await this.deleteFile(dropKey, record.id)) {
         files++;
