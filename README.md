@@ -1,5 +1,10 @@
 # Dead Drop
 
+[![CI](https://github.com/andreynovikov/dead-drop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/andreynovikov/dead-drop/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/andreynovikov/dead-drop?sort=semver)](https://github.com/andreynovikov/dead-drop/releases/latest)
+[![Docker Hub](https://img.shields.io/docker/v/andreygnovikov/dead-drop?sort=semver&label=docker%20hub)](https://hub.docker.com/r/andreygnovikov/dead-drop)
+[![License: PolyForm Noncommercial or Internal Use](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%7C%20Internal%20Use-blue)](LICENSE.md)
+
 Anonymous, password-protected file exchange. Files are encrypted in the browser before upload, and the server
 stores only ciphertext. Upload keys issued by the operator control who can upload; anyone who knows a drop's
 password can download from it.
