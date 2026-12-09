@@ -11,3 +11,5 @@ coverage/
 .env.*
 # Written daily on the demo's server by deploy/demo/rotate-demo-key.sh (and its temp files)
 deploy/demo/site/demo-key.txt*
+# Notes that stay on this machine
+private/
