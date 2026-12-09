@@ -23,6 +23,8 @@ repository has an nginx config, a Compose file and the full guide:
 - Configured with `DD_*` environment variables: size limits, quotas, expiry, rate limits.
 - Tags: each release's version (such as `0.1.1`), its `major.minor`, and `latest`. Images for
   linux/amd64 and linux/arm64.
+- Without Docker: each GitHub release also carries `dead-drop.mjs`, the server and the page in one file
+  that the host's Node.js 24 or later runs.
 
 ## License
 

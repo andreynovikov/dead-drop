@@ -215,11 +215,13 @@ dead-drop/
 ├─ shared/                 contract.ts (types, routes, error codes, format constants), encoding.ts, layout.ts, pow.ts
 ├─ server/
 │  ├─ cli.ts               entry: `dead-drop serve | keys add|list|revoke`
+│  ├─ require-node.ts      imported first by cli.ts: refuses a Node older than 24 (M10)
 │  ├─ keys-cli.ts          the `keys` commands (only writer of keys.json)
 │  ├─ config.ts            env parsing + validation
 │  ├─ domain/              business logic, no HTTP: store, index, quotas, keys, pow, tickets, uploads, sweeper
 │  ├─ http/                router, handlers, middleware (rate limit, headers, errors, static files)
-│  └─ lib/                 atomic fs, lock file, statfs, clock (injectable), logger, ip/cidr, units (size/duration parsing)
+│  └─ lib/                 atomic fs, lock file, statfs, clock (injectable), logger, ip/cidr, units (size/duration parsing),
+│                          version, runtime (where the server runs from), embedded-web (the page in the single file, M10)
 ├─ web/
 │  ├─ index.html · styles.css
 │  ├─ src/core/            business logic, no DOM: crypto, password, sha256, pow, api client, upload, download, session, locale (M11)
@@ -233,15 +235,16 @@ dead-drop/
 │  ├─ integration/         real server on an ephemeral port + temp data dir, driven by web/src/core in Node
 │  └─ helpers/
 ├─ e2e/                    Playwright specs (4 projects), server.ts, env.ts, fixtures.ts, helpers.ts
-├─ scripts/                build-web.ts, dev.ts, smoke-uploads.ts
+├─ scripts/                build-web.ts, dev.ts, smoke-uploads.ts, e2e-nginx.ts, build-bundle.ts, smoke-bundle.ts
+├─ dist/                   dead-drop.mjs and its .sha256: the single file (M10; git-ignored)
 ├─ deploy/                 nginx/dead-drop.conf (own site), nginx/dead-drop-path.{http,locations}.conf (under a path),
-│                          systemd/dead-drop.service, docker-compose.example.yml
+│                          systemd/dead-drop.service, docker-compose.example.yml, demo/ (the public demo)
 └─ Dockerfile · .dockerignore
 ```
 
 **Rules:** `web/src/core` and `server/domain` must not import from `ui/`, `http/` or the DOM. A unit test enforces this by scanning imports. All relative imports use the `.ts` extension. Only erasable TS syntax is allowed (`erasableSyntaxOnly`): no enums, namespaces or parameter properties.
 
-**Scripts:** `dev` (server `--watch` + esbuild watch), `build` (web → `web/dist`), `start`, `typecheck`, `lint`, `test` (unit + integration), `test:e2e`, `check` (typecheck + lint + test), `keys` (`npm run keys -- add alice`).
+**Scripts:** `dev` (server `--watch` + esbuild watch), `build` (web → `web/dist`), `build:bundle` (the single file, M10), `start`, `typecheck`, `lint`, `test` (unit + integration), `test:e2e` (and its `:docker`, `:nginx` and `:bundle` variants), `check` (typecheck + lint + test), `keys` (`npm run keys -- add alice`).
 
 ---
 

@@ -480,12 +480,13 @@ smoke test.
    `error`.
 
 For a heavier test from the server itself, run the smoke test against the app directly (not through
-nginx, which replaces the per-client addresses the test uses). It needs a checkout of the repository and
-Node 24 on the machine where you run it:
+nginx, which replaces the per-client addresses the test uses). It needs the repository's source on the
+machine where you run it (a checkout, such as `dead-drop-src` in §5.2; `dead-drop.mjs` doesn't include it)
+and Node 24:
 
 ```sh
 KEY=$(dead-drop keys add smoke --live 10MB)      # the CLI as in §9 (Compose: exec -T)
-SMOKE_UPLOAD_KEY=$KEY node /opt/dead-drop/scripts/smoke-uploads.ts http://127.0.0.1:8080 \
+SMOKE_UPLOAD_KEY=$KEY node dead-drop-src/scripts/smoke-uploads.ts http://127.0.0.1:8080 \
   --uploads 20 --size 1MB --expect-published 10
 dead-drop keys revoke smoke
 ```
