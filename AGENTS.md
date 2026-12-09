@@ -33,8 +33,9 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
   `npm version <patch|minor|major> -m "Release v%s"`, which bumps `package.json` and `package-lock.json`,
   commits and tags in one step, then `git push --follow-tags`. Never edit the version by hand.
   `.github/workflows/release.yml` refuses a tag that doesn't match `package.json`, runs CI, pushes the image
-  (linux/amd64, linux/arm64) to Docker Hub as `andreygnovikov/dead-drop` and creates the GitHub release. The
-  release commit is a commit like any other: it needs the user's approval.
+  (linux/amd64, linux/arm64) to Docker Hub as `andreygnovikov/dead-drop` and creates the GitHub release.
+  It also publishes `docs/DOCKERHUB.md` as the Docker Hub overview (not for a prerelease), so edit the
+  overview there, never on Docker Hub. The release commit is a commit like any other: it needs the user's approval.
 
 ## Runtime & toolchain
 

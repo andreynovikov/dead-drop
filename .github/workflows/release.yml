@@ -8,9 +8,14 @@
 #               1 while the major version is 0).
 #   4. release: a GitHub release with the pull command, the digest and the commits since the
 #               previous tag.
+#   5. overview: docs/DOCKERHUB.md becomes the Docker Hub repository's overview, with the short
+#               description below (not for a prerelease). The GitHub release doesn't wait for it.
 #
-# Needs the secret DOCKERHUB_TOKEN: a Docker Hub access token of andreygnovikov with Read & Write
-# scope. Keep it in the environment `release`, which can be limited to v* tags.
+# Needs two secrets, Docker Hub access tokens of andreygnovikov. Keep them in the environment
+# `release`, which can be limited to v* tags.
+#   DOCKERHUB_TOKEN              Read & Write: pushes the image.
+#   DOCKERHUB_DESCRIPTION_TOKEN  Read, Write, Delete, which Docker Hub requires for editing a
+#                                repository's descriptions. Only the overview job gets it.
 name: Release
 
 on:
@@ -166,3 +171,28 @@ jobs:
           if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Dead Drop $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
+
+  overview:
+    name: overview
+    needs: [version, image]
+    # A prerelease leaves the overview to the release it leads up to.
+    if: needs.version.outputs.prerelease == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: release
+      url: https://hub.docker.com/r/andreygnovikov/dead-drop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_DESCRIPTION_TOKEN }}
+          repository: ${{ env.IMAGE }}
+          # At most 100 bytes (this is 94).
+          short-description: >-
+            Anonymous, password-protected file exchange, encrypted in the browser.
+            https://dead-drop.space
+          readme-filepath: docs/DOCKERHUB.md

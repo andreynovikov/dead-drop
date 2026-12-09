@@ -1,0 +1,30 @@
+# Dead Drop
+
+Anonymous, password-protected file exchange. Files are encrypted in the browser before upload, and the
+server stores only ciphertext. Upload keys issued by the operator control who can upload; anyone who knows
+a drop's password can download.
+
+**Website and live demo:** https://dead-drop.space · **Source:** https://github.com/andreynovikov/dead-drop
+
+## Run it
+
+```sh
+docker run -d --name dead-drop --restart unless-stopped \
+  --read-only --cap-drop ALL -p 127.0.0.1:8080:8080 \
+  -v dead-drop-data:/data andreygnovikov/dead-drop
+docker exec dead-drop dead-drop keys add alice   # prints an upload key, once
+```
+
+Put it behind HTTPS: browsers allow the encryption code only on HTTPS pages (or on 127.0.0.1). The
+repository has an nginx config, a Compose file and the full guide:
+[docs/INSTALL.md](https://github.com/andreynovikov/dead-drop/blob/main/docs/INSTALL.md).
+
+- Runs as the unprivileged `node` user on a read-only root filesystem; all state lives in `/data`.
+- Configured with `DD_*` environment variables: size limits, quotas, expiry, rate limits.
+- Tags: each release's version (such as `0.1.1`), its `major.minor`, and `latest`. Images for
+  linux/amd64 and linux/arm64.
+
+## License
+
+Source-available, not open source: PolyForm Noncommercial 1.0.0 or PolyForm Internal Use 1.0.0, as you
+choose. See [LICENSE.md](https://github.com/andreynovikov/dead-drop/blob/main/LICENSE.md).
