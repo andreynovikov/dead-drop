@@ -10,6 +10,11 @@ password. Uploading or deleting needs an operator-issued **upload key**; downloa
 The design, crypto format, API, storage layout and limits are specified in `implementation_plan.md`. That
 file is the source of truth: if code and plan disagree, fix one of them deliberately, never silently.
 
+**License:** source-available, not open source: PolyForm Noncommercial 1.0.0 or PolyForm Internal Use 1.0.0,
+as the user chooses (`LICENSE.md`; the texts in `LICENSES/` stay byte for byte as published, so Biome skips
+them). Never call the project open source. Code copied in from elsewhere needs a license that allows this:
+permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GPL and AGPL code is not.
+
 ## How work proceeds (important)
 
 - **One milestone per session.** At the start, read the **Progress** list in `implementation_plan.md`. Do

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Anonymous, password-protected, end-to-end encrypted file drop",
-  "license": "UNLICENSED",
+  "license": "PolyForm-Noncommercial-1.0.0 OR LicenseRef-PolyForm-Internal-Use-1.0.0",
   "type": "module",
   "engines": {
     "node": ">=24"

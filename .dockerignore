@@ -2,6 +2,8 @@
 # out, above all data/ (instance secret, keys.json), .env files, logs and test output.
 *
 !package.json
+!LICENSE.md
+!LICENSES/
 !package-lock.json
 !scripts/build-web.ts
 !shared/

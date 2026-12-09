@@ -24,7 +24,8 @@ ENV NODE_ENV=production \
     DD_PORT=8080 \
     DD_DATA_DIR=/data
 WORKDIR /app
-COPY package.json ./
+COPY package.json LICENSE.md ./
+COPY LICENSES LICENSES/
 COPY shared shared/
 COPY server server/
 COPY --from=build /src/web/dist web/dist/

@@ -153,3 +153,10 @@ quotas held and deletes its files. Point it at the app itself, not at nginx: the
 ```sh
 SMOKE_UPLOAD_KEY=ddk_… node scripts/smoke-uploads.ts http://127.0.0.1:8080 --uploads 20 --size 1MB
 ```
+
+## License
+
+Source-available, not open source: the [PolyForm Noncommercial License 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.md)
+or the [PolyForm Internal Use License 1.0.0](LICENSES/PolyForm-Internal-Use-1.0.0.md), as you choose. Companies
+may run Dead Drop for their own file exchange, including with their customers and partners; nobody may sell
+it or offer it to others as a commercial service. See [LICENSE.md](LICENSE.md).
