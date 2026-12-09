@@ -1,6 +1,6 @@
 {
   "name": "dead-drop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Anonymous, password-protected, end-to-end encrypted file drop",
   "license": "PolyForm-Noncommercial-1.0.0 OR LicenseRef-PolyForm-Internal-Use-1.0.0",
