@@ -11,7 +11,7 @@ import { formatBytes } from '../core/format.ts';
 import type { DropSession } from '../core/session.ts';
 import { uploadFile } from '../core/upload.ts';
 import { uploadKeyFormat } from '../core/upload-key.ts';
-import { button, field, icons, progressBar, toast } from './components.ts';
+import { button, field, icons, progressBar, showFileName, toast } from './components.ts';
 import { h, uid } from './dom.ts';
 import { codeOf, keyFormatProblem, messageFor } from './errors.ts';
 import { forgetUploadKey, loadUploadKey, saveUploadKey } from './settings.ts';
@@ -256,6 +256,8 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
 
   const makeItem = (file: File, key: string): QueueItem => {
     const name = displayName(file.name, strings.unreadableName);
+    const nameEl = h('p', { class: 'file-name', dir: 'auto' });
+    showFileName(nameEl, name);
     const status = h('p', { class: 'upload-status', 'aria-live': 'polite' });
     const progress = progressBar(name);
     const cancel = button(icons.x(), {
@@ -274,7 +276,7 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
       h(
         'div',
         { class: 'upload-head' },
-        h('p', { class: 'file-name', dir: 'auto' }, name),
+        nameEl,
         h('span', { class: 'file-size' }, formatBytes(file.size)),
         retry,
         cancel,

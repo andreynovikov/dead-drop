@@ -13,7 +13,16 @@ import { displayName } from '../core/filename.ts';
 import { formatBytes } from '../core/format.ts';
 import type { DropSession } from '../core/session.ts';
 import { uploadKeyFormat } from '../core/upload-key.ts';
-import { badge, button, confirmDialog, field, icons, progressBar, toast } from './components.ts';
+import {
+  badge,
+  button,
+  confirmDialog,
+  field,
+  icons,
+  progressBar,
+  showFileName,
+  toast,
+} from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { codeOf, isAbort, keyFormatProblem, messageFor } from './errors.ts';
 import { SavingBlobSink } from './saver.ts';
@@ -96,7 +105,7 @@ export function fileListView(options: FileListOptions): FileListView {
 
   const setLabel = (row: Row, meta: FileMeta | null): void => {
     row.label = meta ? displayName(meta.name, strings.unreadableName) : strings.unreadableName;
-    row.name.textContent = row.label;
+    showFileName(row.name, row.label);
     row.name.removeAttribute('aria-busy');
     row.download.setAttribute('aria-label', strings.downloadFile(row.label));
     row.cancel.setAttribute('aria-label', strings.cancelDownload(row.label));

@@ -1,7 +1,8 @@
 /**
  * Decrypted file names are untrusted: whoever uploaded them chose every character. These helpers
- * make them safe to show (no bidi tricks such as "invoice<RLO>fdp.exe", no control characters)
- * and well-formed (a lone surrogate, which JSON can carry, would make encodeURIComponent throw).
+ * make them safe to show (no bidi tricks such as "invoice<RLO>fdp.exe", no control characters, no
+ * invisible padding that pushes the real extension out of view) and well-formed (a lone surrogate,
+ * which JSON can carry, would make encodeURIComponent throw).
  */
 
 /** C0/C1 controls, the Arabic letter mark, LRM/RLM, line/paragraph separators, bidi controls. */
@@ -18,8 +19,33 @@ function isUnsafeForDisplay(cp: number): boolean {
 }
 
 /**
- * A name for display: unsafe characters removed, lone surrogates replaced by U+FFFD, surrounding
- * space trimmed, never empty.
+ * Characters that show as nothing, or as blank space, without being spaces: the soft hyphen, the
+ * zero-width space, invisible operators and format characters, the BOM, and the Hangul and Braille
+ * fillers, which many fonts draw as wide blanks. A run of them pushes an extension out of view
+ * (review L7). ZWJ and ZWNJ stay: emoji sequences and some scripts need them, and having no width,
+ * they hide nothing.
+ */
+function isInvisible(cp: number): boolean {
+  return (
+    cp === 0x00ad ||
+    cp === 0x034f ||
+    cp === 0x115f ||
+    cp === 0x1160 ||
+    cp === 0x17b4 ||
+    cp === 0x17b5 ||
+    cp === 0x180e ||
+    cp === 0x200b ||
+    (cp >= 0x2060 && cp <= 0x206f) ||
+    cp === 0x2800 ||
+    cp === 0x3164 ||
+    cp === 0xfeff ||
+    cp === 0xffa0
+  );
+}
+
+/**
+ * A name for display: unsafe and invisible characters removed, lone surrogates replaced by U+FFFD,
+ * each run of white space cut to its first character, surrounding space trimmed, never empty.
  */
 export function displayName(name: string, fallback: string): string {
   let cleaned = '';
@@ -27,10 +53,25 @@ export function displayName(name: string, fallback: string): string {
     // A string iterates by code point, so a surrogate seen here has no partner.
     const cp = char.codePointAt(0) ?? 0;
     if (cp >= 0xd800 && cp <= 0xdfff) cleaned += '\ufffd';
-    else if (!isUnsafeForDisplay(cp)) cleaned += char;
+    else if (!isUnsafeForDisplay(cp) && !isInvisible(cp)) cleaned += char;
   }
-  cleaned = cleaned.trim();
+  cleaned = cleaned.replace(/(\s)\s+/gu, '$1').trim();
   return cleaned === '' ? fallback : cleaned;
+}
+
+/** The longest extension kept apart, dot included: past it, the last dot is likely part of the name. */
+const MAX_EXTENSION_LENGTH = 16;
+
+/** A name's extension (its last dot and what follows, if short and not all of it), and the rest. */
+export function splitExtension(name: string): {
+  readonly base: string;
+  readonly extension: string;
+} {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot === name.length - 1 || name.length - dot > MAX_EXTENSION_LENGTH) {
+    return { base: name, extension: '' };
+  }
+  return { base: name.slice(0, dot), extension: name.slice(dot) };
 }
 
 /** Characters Windows forbids in file names, plus both path separators. */
@@ -54,8 +95,7 @@ export function safeFileName(name: string, fallback = 'download'): string {
   if (/^[. ]*$/.test(safe)) return fallback;
   if (WINDOWS_DEVICE_NAMES.test(safe)) safe = `_${safe}`;
   if (utf8Length(safe) > MAX_FILE_NAME_BYTES) {
-    const dot = safe.lastIndexOf('.');
-    const extension = dot > 0 && safe.length - dot <= 16 ? safe.slice(dot) : '';
+    const { extension } = splitExtension(safe);
     const base = [...safe.slice(0, safe.length - extension.length)];
     while (base.length > 0 && utf8Length(base.join('') + extension) > MAX_FILE_NAME_BYTES) {
       base.pop();

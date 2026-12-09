@@ -38,7 +38,7 @@ File references are `path:line` at `c139b29`.
 | L4  | Low      | Authorization       | A revoke silently fails open when the server can't read `keys.json`                        | Fixed                                               |
 | L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Fixed                                               |
 | L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Fixed                                               |
-| L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Open                                                |
+| L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Fixed                                               |
 | L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Open                                                |
 | L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        | Fixed (floor, §2); server secret needs a new format |
 | L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Documented (by decision)                            |
@@ -547,6 +547,21 @@ triggers no request carrying it (checked by mutation of each layer).
   say so when the value looks like a drop code (`checkPassword(...).kind === 'code'`).
 
 ### L7. Invisible characters can hide a file's real extension
+
+**Status:** Fixed. `displayName` (`web/src/core/filename.ts`) now also drops characters that show
+as nothing or as a blank without being spaces: the soft hyphen, U+034F, U+115F/U+1160, U+17B4/U+17B5, U+180E,
+U+200B, U+2060–206F, U+2800, U+3164, U+FEFF and U+FFA0. Each run of white space is cut to its first character.
+ZWJ, ZWNJ and variation selectors stay, because emoji and some scripts need them and, having no width, they
+hide nothing. Names are shown in two spans, built by `showFileName()` (`web/src/ui/components.ts`) in the file
+list and the upload rows. The part before a short extension (`splitExtension`, at most 16 characters with the
+dot) is the only one that shrinks and takes the ellipsis, and the extension stays in view. The element's
+`title` holds the whole shown name. Saved names start from the same cleaned name, so `Invoice.pdf` + 40 ×
+U+3164 + `.exe` shows, and saves, as `Invoice.pdf.exe`. Tests: `test/unit/web/filename.test.ts` (each filler,
+whitespace runs, joiners kept, `splitExtension`'s edges), and an e2e test in `e2e/download.spec.ts`, run in
+all four projects. That test uploads the padded names and a long one and checks that each extension lies
+inside its row's box. It checks the title and that only the base is cut, then saves the padded file.
+Screenshots were reviewed on desktop and phone layouts. Checked by mutation: with no stripping, the unit and
+e2e tests fail; with one span, the e2e test fails.
 
 **Confirmed** (code and a Node check); rendering not screenshotted.
 

@@ -792,13 +792,25 @@ body {
 }
 
 .file-name {
+  display: flex;
+  min-width: 0;
   margin: 0;
   font-size: 0.9375rem;
   font-weight: 500;
+  /* pre: a space before the extension must not vanish at the end of the shortened part. */
+  white-space: pre;
+  unicode-bidi: isolate;
+}
+
+/* The extension never shrinks; only the part before it gives way (review L7). */
+/* overflow other than visible already lets a flex item shrink below its content. */
+.file-name-base {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  unicode-bidi: isolate;
+}
+
+.file-name-ext {
+  flex: none;
 }
 
 .file-meta {

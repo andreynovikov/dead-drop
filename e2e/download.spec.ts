@@ -242,6 +242,40 @@ test('a name with a lone surrogate saves under a well-formed name, and only then
   await dismissBurned(page, shown);
 });
 
+test('padding can’t hide a name’s real extension, and a long name keeps its own in view', async ({
+  page,
+  pageWatch,
+}) => {
+  // Hangul fillers draw as wide blanks: before review L7, "Invoice.pdf" and 40 of them, then
+  // ".exe", showed as "Invoice.pdf …" and saved as an .exe.
+  const filler = String.fromCodePoint(0x3164);
+  const files = [
+    { name: `Invoice.pdf${filler.repeat(40)}.exe`, shown: 'Invoice.pdf.exe' },
+    { name: `Receipt.pdf${' '.repeat(40)}.exe`, shown: 'Receipt.pdf .exe' },
+    { name: LONG_NAME, shown: LONG_NAME },
+  ].map((file, i) => ({ ...file, buffer: bytes(1000 + i, 20 + i) }));
+  const password = await uploadFromNode(files, { burn: false });
+  await openDrop(page, password);
+
+  for (const file of files) {
+    const name = fileRow(page, file.shown).locator('.file-name');
+    await expect(name).toHaveAttribute('title', file.shown);
+    const extension = name.locator('.file-name-ext');
+    await expect(extension).toHaveText(file.shown.slice(file.shown.lastIndexOf('.')));
+    // In view: inside the name's box, which the row clips.
+    const [box, ext] = await Promise.all([name.boundingBox(), extension.boundingBox()]);
+    expect(ext && box && ext.x >= box.x && ext.x + ext.width <= box.x + box.width + 0.5).toBe(true);
+  }
+  // Only the part before the extension gives way.
+  const base = fileRow(page, LONG_NAME).locator('.file-name-base');
+  expect(await base.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await pageWatch.screenshot(page, 'names');
+
+  const saved = await download(page, 'Invoice.pdf.exe');
+  expect(saved.name).toBe('Invoice.pdf.exe');
+  expect(sha256(saved.bytes)).toBe(sha256(files[0]?.buffer ?? Buffer.alloc(0)));
+});
+
 test('a cancelled or tampered download saves nothing and never burns the file', async ({
   page,
   browserName,

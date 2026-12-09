@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { contentDisposition, displayName, safeFileName } from '../../../web/src/core/filename.ts';
+import {
+  contentDisposition,
+  displayName,
+  safeFileName,
+  splitExtension,
+} from '../../../web/src/core/filename.ts';
 
 /** Builds a string from code points, so invisible characters stay visible in this file. */
 const cp = (...points: number[]): string => String.fromCodePoint(...points);
@@ -58,6 +63,57 @@ describe('displayName', () => {
     assert.equal(displayName(`${low}${high}.txt`, '?'), `${replacement}${replacement}.txt`);
     assert.equal(displayName(`${high}${low}.txt`, '?'), '🎉.txt');
     assert.ok(displayName(`x${high}`, '?').isWellFormed());
+  });
+});
+
+describe('displayName against invisible padding (review L7)', () => {
+  /** Invisible or blank-looking characters that aren't spaces. */
+  const FILLERS = [
+    0x00ad, 0x034f, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180e, 0x200b, 0x2060, 0x2061, 0x2062, 0x2063,
+    0x2064, 0x206a, 0x206f, 0x2800, 0x3164, 0xfeff, 0xffa0,
+  ];
+
+  test('fillers that push an extension out of view are removed', () => {
+    for (const filler of FILLERS) {
+      const name = `Invoice.pdf${cp(filler).repeat(40)}.exe`;
+      assert.equal(displayName(name, '?'), 'Invoice.pdf.exe', filler.toString(16));
+      assert.equal(safeFileName(name), 'Invoice.pdf.exe', 'and saved as shown');
+    }
+    assert.equal(displayName(cp(0x3164, 0x2800, 0x200b), 'unnamed'), 'unnamed');
+  });
+
+  test('each run of white space is cut to its first character', () => {
+    assert.equal(displayName(`Invoice.pdf${' '.repeat(40)}.exe`, '?'), 'Invoice.pdf .exe');
+    assert.equal(displayName(`a${cp(0x3000, 0x3000, 0x20)}b`, '?'), `a${cp(0x3000)}b`);
+    assert.equal(displayName(`a${cp(0xa0, 0x20, 0x2003)}b c`, '?'), `a${cp(0xa0)}b c`);
+  });
+
+  test('the joiners and selectors that names need stay', () => {
+    const family = cp(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467);
+    const persian = `می${cp(0x200c)}خواهم.txt`;
+    const heart = cp(0x2764, 0xfe0f);
+    for (const name of [`${family}.png`, persian, `${heart} card.jpg`]) {
+      assert.equal(displayName(name, '?'), name);
+    }
+  });
+});
+
+describe('splitExtension', () => {
+  test('keeps a short last extension apart, and nothing else', () => {
+    const cases: [string, string, string][] = [
+      ['report.pdf', 'report', '.pdf'],
+      ['archive.tar.gz', 'archive.tar', '.gz'],
+      ['Invoice.pdf .exe', 'Invoice.pdf ', '.exe'],
+      [`a.${'x'.repeat(15)}`, 'a', `.${'x'.repeat(15)}`],
+      [`a.${'x'.repeat(16)}`, `a.${'x'.repeat(16)}`, ''],
+      ['.bashrc', '.bashrc', ''],
+      ['name.', 'name.', ''],
+      ['README', 'README', ''],
+      ['', '', ''],
+    ];
+    for (const [name, base, extension] of cases) {
+      assert.deepEqual(splitExtension(name), { base, extension }, name);
+    }
   });
 });
 
