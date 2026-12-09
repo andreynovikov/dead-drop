@@ -42,7 +42,7 @@ File references are `path:line` at `c139b29`.
 | L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Open                                                |
 | L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        | Fixed (floor, §2); server secret needs a new format |
 | L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Documented (by decision)                            |
-| L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Open                                                |
+| L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Fixed                                               |
 | L12 | Low      | Operability         | nginx keeps upstream connections longer than Node does (sporadic 502s)                     | Fixed                                               |
 | L13 | Low      | Operability         | nginx's 20 r/s limit vs. a client that never waits out a 429                               | Open                                                |
 | L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Fixed                                               |
@@ -622,6 +622,16 @@ downloader's client, and that expiry is the limit to count on.
   failing on the last chunk doesn't burn the file, so it may be better documented than changed.
 
 ### L11. A fatal startup error can print a drop folder name to the log
+
+**Status:** Fixed, and reproduced first: a drop folder the server cannot read stopped startup with `Fatal:
+Error: EACCES: permission denied, scandir '…/drops/<drop key>'`. What the process prints when it dies now goes
+through `fatalText()` (`server/lib/logger.ts`): the stack, which starts with the message, with every path
+under `drops/` cut to `drops/…`, so the errno, the syscall and the code path stay. The same goes for an error
+nothing catches once the server runs (an uncaught exception or an unhandled rejection): Node's own report
+would print the error's `path` in full, so `server/cli.ts` prints it through `fatalText()` and exits with 1.
+An unreadable drop folder still stops startup. Tests: `test/unit/server/logger.test.ts` (real fs errors, and
+paths in any position), and `test/integration/fatal.test.ts`, which runs the real process: the unreadable
+folder, then an error thrown and a promise rejected in a running server. Each checked by mutation.
 
 **Plausible** (needs a filesystem error at startup).
 

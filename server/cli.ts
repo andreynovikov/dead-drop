@@ -5,7 +5,7 @@ import { createServices } from './domain/services.ts';
 import { startServer } from './http/server.ts';
 import { runKeysCommand } from './keys-cli.ts';
 import { systemClock } from './lib/clock.ts';
-import { createLogger } from './lib/logger.ts';
+import { createLogger, fatalText } from './lib/logger.ts';
 import { VERSION } from './lib/version.ts';
 
 const USAGE = `Usage: dead-drop <command>
@@ -66,6 +66,12 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 }
 
+// Node's own report of an uncaught error would print the error's path in full (review L11).
+process.on('uncaughtException', (err) => {
+  process.stderr.write(`Fatal: ${fatalText(err)}\n`);
+  process.exit(1);
+});
+
 main(process.argv.slice(2)).then(
   (code) => {
     process.exitCode = code;
@@ -76,7 +82,7 @@ main(process.argv.slice(2)).then(
     } else if (err instanceof InstanceError) {
       process.stderr.write(`Refusing to start: ${err.message}\n`);
     } else {
-      process.stderr.write(`Fatal: ${err instanceof Error ? err.stack : String(err)}\n`);
+      process.stderr.write(`Fatal: ${fatalText(err)}\n`);
     }
     process.exitCode = 1;
   },

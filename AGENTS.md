@@ -113,7 +113,8 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 ## Security & privacy conventions (non-negotiable)
 
 - **Never log or persist** IP addresses, lookup IDs, drop keys, session tickets, upload keys, passwords or
-  file names. Log events, byte counts and error codes (see `server/lib/logger.ts`).
+  file names. Log events, byte counts and error codes (see `server/lib/logger.ts`). An error the process
+  dies of goes through `fatalText()`, which cuts every path under `drops/` (its folders are drop keys).
 - Secrets travel in **headers or bodies, never in URLs** (URLs end up in nginx logs and browser history).
 - **No root-absolute URLs in `web/`:** the app may be served under `DD_BASE_PATH` (`/tools/drop/`).
   `index.html` uses relative URLs; code builds every URL with `appUrl('x')` or `APP_ROOT` from

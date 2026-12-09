@@ -33,6 +33,16 @@ export function createLogger(
   };
 }
 
+/**
+ * What to print when the process dies of an error: its stack, which starts with its message, with
+ * every path under drops/ (DROPS_DIR) cut short. Node's fs errors carry their path in the message,
+ * and a drop folder is named by its drop key (review L11).
+ */
+export function fatalText(err: unknown): string {
+  const text = err instanceof Error ? (err.stack ?? `${err.name}: ${err.message}`) : String(err);
+  return text.replace(/\bdrops[\\/][^\s'"`]*/g, 'drops/…');
+}
+
 /** A loggable identifier for an error: its errno code or class name, never its message. */
 export function errorCode(err: unknown): string {
   if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {
