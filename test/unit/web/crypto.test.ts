@@ -38,6 +38,7 @@ import {
   fileMetaFrom,
   hkdfSha256,
   MAX_NAME_LENGTH,
+  META_PADDED_SIZES,
   newFileSalt,
   pbkdf2Sha256,
   type WebCryptoKey,
@@ -368,18 +369,43 @@ describe('format v1', () => {
 
     test('fileMetaFrom normalises and truncates; the worst case still fits', async () => {
       const longName = `${'😀'.repeat(300)}.txt`;
-      const built = fileMetaFrom({
-        name: longName,
-        type: 'x'.repeat(500),
-        size: 1,
-        lastModified: Number.NaN,
-      });
+      const built = fileMetaFrom({ name: longName, type: 'x'.repeat(500), size: 1 });
       assert.equal([...built.name].length, MAX_NAME_LENGTH);
       assert.equal(built.type.length, 127);
-      assert.equal(built.lastModified, 0);
-      const encoded = await encryptMeta(keys, FILE_SALT, built);
-      assert.ok(encoded.length <= META_MAX_ENCODED_LENGTH, `${encoded.length}`);
       assert.equal(fileMetaFrom({ ...meta, name: 'Café.txt' }).name, 'Café.txt');
+
+      // The longest JSON: every character escaped as \uXXXX (a control character, a lone surrogate).
+      const escaped = fileMetaFrom({
+        name: String.fromCodePoint(1).repeat(300),
+        type: '\ud800'.repeat(200),
+        size: Number.MAX_SAFE_INTEGER,
+      });
+      const encoded = await encryptMeta(keys, FILE_SALT, escaped);
+      assert.equal(encoded.length, META_MAX_ENCODED_LENGTH, 'padded to the largest size');
+      assert.deepEqual(await decryptMeta(keys, FILE_SALT, encoded), escaped);
+    });
+
+    test('a file’s own date is not kept (review I1)', () => {
+      const built = fileMetaFrom(new File([], 'a.txt', { lastModified: 1_765_000_000_000 }));
+      assert.equal(built.lastModified, 0);
+    });
+
+    test('the meta is padded, so its length shows only a size class (review I1)', async () => {
+      // iv ‖ ciphertext ‖ tag, base64url without padding.
+      const encodedLength = (plaintext: number) => Math.ceil(((12 + plaintext + 16) * 4) / 3);
+      const lengthFor = async (name: string) =>
+        (await encryptMeta(keys, FILE_SALT, { ...meta, name, type: '' })).length;
+      // {"v":1,"name":"…","type":"","size":12345,"lastModified":1765000000000}
+      const overhead = JSON.stringify({ ...meta, name: '', type: '' }).length;
+
+      for (const name of ['a', 'x'.repeat(200), 'y'.repeat(512 - overhead)]) {
+        assert.equal(await lengthFor(name), encodedLength(512), `${name.length} characters`);
+      }
+      assert.equal(await lengthFor('z'.repeat(513 - overhead)), encodedLength(1024));
+      assert.equal(await lengthFor('é'.repeat(300)), encodedLength(1024), '600 bytes of name');
+      assert.equal(await lengthFor('ü'.repeat(600)), encodedLength(2048));
+      assert.deepEqual(META_PADDED_SIZES, [512, 1024, 2048, 3044]);
+      assert.equal(encodedLength(3044), META_MAX_ENCODED_LENGTH);
     });
   });
 
@@ -462,15 +488,18 @@ describe('cross-check against an independent node:crypto implementation', () => 
   });
 
   test('meta encrypted here decrypts there, and vice versa', async () => {
-    const meta = fileMetaFrom({ name: 'a.txt', type: 'text/plain', size: 3, lastModified: 5 });
+    const meta = fileMetaFrom({ name: 'a.txt', type: 'text/plain', size: 3 });
     const encoded = base64urlDecode(await encryptMeta(ours, fileSalt, meta));
     const json = nodeGcmDecrypt(
       theirs.metaKey,
       encoded.subarray(0, 12),
       metaAad(fileSalt),
       encoded.subarray(12),
-    );
-    assert.deepEqual(JSON.parse(json.toString('utf8')), meta);
+    ).toString('utf8');
+    // Padded with spaces, which any JSON reader skips (review I1).
+    assert.equal(json.length, 512);
+    assert.equal(json.trimEnd(), JSON.stringify(meta));
+    assert.deepEqual(JSON.parse(json), meta);
 
     const iv = random(12);
     const foreign = concatBytes(

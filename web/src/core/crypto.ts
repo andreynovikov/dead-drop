@@ -265,28 +265,51 @@ export interface FileMeta {
   readonly name: string;
   readonly type: string;
   readonly size: number;
+  /** Always 0 from this client (review I1); format v1 readers still require the field. */
   readonly lastModified: number;
 }
+
+/** The most meta JSON that fits in META_MAX_ENCODED_LENGTH once encrypted: 3044 bytes. */
+const META_MAX_PLAINTEXT_BYTES =
+  Math.floor((META_MAX_ENCODED_LENGTH * 3) / 4) - META_IV_BYTES - TAG_BYTES;
+
+/**
+ * The sizes the meta JSON is padded to with trailing spaces, which `JSON.parse` ignores (so every
+ * format v1 reader, older ones included, reads it as before). Its length then tells the server only
+ * which of these a name and type fit in, not their length to the byte (review I1). The worst case
+ * (255 characters escaped as `\uXXXX`, and a type of 127) needs about 2.4 KB.
+ */
+export const META_PADDED_SIZES = [512, 1024, 2048, META_MAX_PLAINTEXT_BYTES] as const;
 
 function truncateCodePoints(text: string, max: number): string {
   const points = [...text];
   return points.length > max ? points.slice(0, max).join('') : text;
 }
 
-/** Builds normalised metadata from a File (or anything shaped like one). */
+/** Builds normalised metadata from a File (or anything shaped like one); its date isn't kept. */
 export function fileMetaFrom(file: {
   readonly name: string;
   readonly type: string;
   readonly size: number;
-  readonly lastModified: number;
 }): FileMeta {
   return {
     v: 1,
     name: truncateCodePoints(file.name.normalize('NFC'), MAX_NAME_LENGTH),
     type: truncateCodePoints(file.type, MAX_TYPE_LENGTH),
     size: file.size,
-    lastModified: Number.isFinite(file.lastModified) ? Math.trunc(file.lastModified) : 0,
+    // Nothing shows the file's own time, and every password holder would learn it.
+    lastModified: 0,
   };
+}
+
+/** The meta JSON, padded with spaces to the smallest of META_PADDED_SIZES that holds it. */
+function paddedMeta(json: string): Bytes {
+  const bytes = utf8Encode(json);
+  const size = META_PADDED_SIZES.find((s) => s >= bytes.length);
+  if (size === undefined) throw new CryptoError('BAD_PARAMS', 'metadata too large');
+  const padded = new Uint8Array(size).fill(0x20);
+  padded.set(bytes);
+  return padded;
 }
 
 function metaAad(fileSalt: Bytes): Bytes {
@@ -312,7 +335,7 @@ export async function encryptMeta(
   const ciphertext = await subtle().encrypt(
     { name: 'AES-GCM', iv, additionalData: metaAad(fileSalt) },
     keys.metaKey,
-    utf8Encode(json),
+    paddedMeta(json),
   );
   const encoded = base64urlEncode(concatBytes(iv, new Uint8Array(ciphertext)));
   if (encoded.length > META_MAX_ENCODED_LENGTH) {

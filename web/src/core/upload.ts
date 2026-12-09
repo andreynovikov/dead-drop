@@ -23,8 +23,8 @@ import type { DropSession } from './session.ts';
 
 export const UPLOAD_CONCURRENCY = 3;
 
-/** A File (browsers and Node have it); only Blob reads plus name and date are used. */
-export type UploadSource = Blob & { readonly name: string; readonly lastModified: number };
+/** A File (browsers and Node have it); only Blob reads and the name are used. */
+export type UploadSource = Blob & { readonly name: string };
 
 export interface UploadProgress {
   /** Plaintext bytes the server has acknowledged. */

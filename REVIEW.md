@@ -49,7 +49,7 @@ File references are `path:line` at `c139b29`.
 | L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Fixed                                               |
 | L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Fixed                                               |
 | L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Fixed                                               |
-| I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Open                                                |
+| I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Fixed                                               |
 | I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Open                                                |
 | I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open                                                |
 | D   | —        | Docs                | Documentation drift                                                                        | Fixed                                               |
@@ -796,6 +796,19 @@ stores a two-chunk file, then compares the `.bin` with what was sent. Each check
 ## Info
 
 ### I1. Encrypted metadata reveals the name length and carries an unused modification time
+
+**Status:** Fixed, within format v1. `encryptMeta` (`web/src/core/crypto.ts`) pads the meta JSON with trailing
+spaces to the smallest of 512, 1024, 2048 or 3044 bytes that holds it (`META_PADDED_SIZES`; 3044 is the most
+that fits in `META_MAX_ENCODED_LENGTH` once encrypted, and the worst case, every character escaped as
+`\uXXXX`, needs about 2.4 KB). Any name of printable ASCII other than `"` and `\` (names are capped at 255
+characters) with any type fits the 512-byte class, as do names of up to about 140 CJK characters or 100 emoji,
+and their blobs are all 720 characters long. `fileMetaFrom` writes `lastModified: 0` and no longer takes a
+date; the field stays because format v1 readers require it. `JSON.parse` skips the spaces, so older clients
+read new metas, and this one reads old ones. Nothing is migrated: files uploaded before keep their exact
+lengths and dates until they expire. Tests: `test/unit/web/crypto.test.ts` (size classes at their edges, the
+escaped worst case at exactly 4096 characters, padding seen through node:crypto, the dropped date) and
+`test/integration/upload.test.ts` (a File with a date uploads with 0). Checked by mutation: without the
+padding, or with the date kept, tests fail.
 
 **Confirmed** (code). `web/src/core/crypto.ts:304`, `:320-326`. The meta JSON isn't padded, so its length
 tells the server the length of name plus type within about a byte, and `lastModified` goes to every

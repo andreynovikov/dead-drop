@@ -101,7 +101,8 @@ describe('uploads', () => {
         assert.deepEqual(listed, info);
         const salt = base64urlDecode(info.fileSalt);
         const meta = await decryptMeta(drop.session.keys, salt, info.meta);
-        assert.deepEqual(meta, { v: 1, name, type, size, lastModified: LAST_MODIFIED });
+        // The file's own date stays on the device (review I1).
+        assert.deepEqual(meta, { v: 1, name, type, size, lastModified: 0 });
 
         // The stored file is exactly the layout's ciphertext, and decrypts to the original.
         const paths = server.services.store.paths(drop.dropKey, info.id);

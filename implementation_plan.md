@@ -99,6 +99,8 @@ meta      = AES-GCM(metaKey, iv = random 12 B, aad = "dd1-meta" ‖ fileSalt,
                     JSON {v:1, name, type, size, lastModified})            // ≤ 4 KiB
 ```
 
+The client writes `lastModified: 0` (nothing shows a file's own date) and pads the meta JSON with trailing spaces to 512, 1024, 2048 or 3044 bytes (the most that fits in 4 KiB encrypted), so its length shows the server only a size class, not the name's length (review I1). `JSON.parse` skips the spaces, so this is still format v1, read alike by older clients.
+
 The server stores `dropKey = HMAC-SHA256(instance.serverSecret, lookupId)` as the folder name, so leaked folder names can't be matched to passwords without the secret.
 
 **Proof of work:** `seed = SHA-256(UTF-8(token))`, `digest = SHA-256(seed ‖ u64be(nonce))` with `0 ≤ nonce ≤ 2^53−1`. The solution is valid when the digest has at least `difficulty` leading zero bits. Since 40 bytes fit in one SHA-256 block, the client's pure-TS solver costs one compression per attempt.
