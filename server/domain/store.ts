@@ -24,6 +24,7 @@ import type { Logger } from '../lib/logger.ts';
 import { mapLimit } from '../lib/pool.ts';
 import { DROPS_DIR } from './instance.ts';
 import {
+  chargedBytes,
   type FileRecord,
   type IndexedFile,
   indexed,
@@ -55,10 +56,11 @@ export interface RebuildReport {
 
 export interface Totals {
   readonly files: number;
-  /** Plaintext bytes (user-facing quotas). */
+  /** Bytes as the quotas count them: plaintext, each file at least MIN_FILE_CHARGE. */
   readonly bytes: number;
 }
 
+/** Files, and bytes as the quotas count them (`chargedBytes`). */
 interface Usage {
   files: number;
   bytes: number;
@@ -93,15 +95,22 @@ interface RebuildTally {
   ignored: number;
 }
 
+/** A key's live files: plaintext bytes, and bytes as its live quota counts them (`chargedBytes`). */
+export interface StoredOfKey {
+  files: number;
+  bytes: number;
+  quotaBytes: number;
+}
+
 /**
  * Stored files and bytes per key, read straight from the records without touching anything:
- * for `keys list`, which runs beside the server (the only writer of drops/).
+ * for `keys list` and `keys revoke`, which run beside the server (the only writer of drops/).
  */
 export async function scanKeyUsage(
   dataDir: string,
   now: number,
-): Promise<Map<string, { files: number; bytes: number }>> {
-  const usage = new Map<string, { files: number; bytes: number }>();
+): Promise<Map<string, StoredOfKey>> {
+  const usage = new Map<string, StoredOfKey>();
   const dropsDir = join(dataDir, DROPS_DIR);
   let drops: string[];
   try {
@@ -128,9 +137,10 @@ export async function scanKeyUsage(
         record = null;
       }
       if (!record || record.expiresAt <= now) continue;
-      const entry = usage.get(record.keyId) ?? { files: 0, bytes: 0 };
+      const entry = usage.get(record.keyId) ?? { files: 0, bytes: 0, quotaBytes: 0 };
       entry.files++;
       entry.bytes += record.size;
+      entry.quotaBytes += chargedBytes(record.size);
       usage.set(record.keyId, entry);
     }
   }
@@ -376,17 +386,18 @@ export class Store {
   }
 
   private adjust(dropKey: string, record: IndexedFile, sign: 1 | -1): void {
+    const charged = chargedBytes(record.size);
     const bump = (map: Map<string, Usage>, key: string): void => {
       const usage = map.get(key) ?? { files: 0, bytes: 0 };
       usage.files += sign;
-      usage.bytes += sign * record.size;
+      usage.bytes += sign * charged;
       if (usage.files === 0) map.delete(key);
       else map.set(key, usage);
     };
     bump(this.dropUsage, dropKey);
     bump(this.keyUsage, record.keyId);
     this.total.files += sign;
-    this.total.bytes += sign * record.size;
+    this.total.bytes += sign * charged;
   }
 
   private async rebuild(): Promise<RebuildReport> {

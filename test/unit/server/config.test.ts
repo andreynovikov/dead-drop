@@ -164,6 +164,12 @@ describe('loadConfig', () => {
     rejects({ DD_MAX_TOTAL_FILES: '49' }, /DD_MAX_DROP_FILES exceeds DD_MAX_TOTAL_FILES/);
     assert.equal(loadConfig({ DD_MAX_TOTAL_FILES: '50' }).limits.maxTotalFiles, 50);
     rejects({ DD_KEY_DAILY_BYTES: '100MiB' }, /per-key quota/);
+    // Each file counts as at least 8 KiB, so a smaller quota could take no file at all.
+    const small = { DD_MAX_FILE_BYTES: '4KiB' };
+    rejects({ ...small, DD_MAX_DROP_BYTES: '8191' }, /DD_MAX_DROP_BYTES is below 8 KiB/);
+    rejects({ ...small, DD_KEY_DAILY_BYTES: '8191' }, /DD_KEY_DAILY_BYTES is below 8 KiB/);
+    rejects({ ...small, DD_KEY_LIVE_BYTES: '8191' }, /DD_KEY_LIVE_BYTES is below 8 KiB/);
+    assert.equal(loadConfig({ ...small, DD_MAX_DROP_BYTES: '8KiB' }).limits.maxDropBytes, 8192);
     rejects({ DD_TTL_CHOICES: '1h,1h' }, /duplicates/);
     rejects({ DD_TTL_CHOICES: '1h,14d' }, /above DD_MAX_TTL/);
     rejects({ DD_DEFAULT_TTL: '2h' }, /DD_DEFAULT_TTL must be one of DD_TTL_CHOICES/);

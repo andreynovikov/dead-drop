@@ -295,6 +295,12 @@ describe('dead-drop keys', () => {
         drop,
         sampleRecord(Date.now(), { keyId: alice.record.id, size: 3 * 1024 ** 2 }),
       );
+      // An empty file counts as 8 KiB against its key's live quota (review M2).
+      await writeDropFile(
+        dataDir,
+        drop,
+        sampleRecord(Date.now(), { keyId: bob.record.id, size: 0 }),
+      );
       await writeFile(
         join(dataDir, KEY_USAGE_FILE),
         JSON.stringify({
@@ -323,7 +329,7 @@ describe('dead-drop keys', () => {
           `^${alice.record.id}\\s+alice\\s+active\\s+\\d{4}-\\d\\d-\\d\\d\\s+never\\s+4 MiB / 5 GiB\\s+3 MiB / 2 GiB\\s+1 / 50\\s+10 MiB\\s+2026-12-07$`,
         ),
       );
-      assert.match(row('bob'), /\sactive\s/);
+      assert.match(row('bob'), /\sactive\s.*\s8 KiB \/ 5 GiB\s+1 \/ 10000\s/);
       assert.match(row('carol'), /\spurged\s.*\s0 B\s+never$/);
       assert.match(result.stdout, /lag the server by up to a minute/);
       assert.ok(!result.stdout.includes(alice.key) && !result.stdout.includes(alice.record.sha256));

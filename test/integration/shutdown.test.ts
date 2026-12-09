@@ -11,6 +11,7 @@ import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
+import { chargedBytes } from '../../server/domain/records.ts';
 import { ROUTES } from '../../shared/contract.ts';
 import type { Bytes } from '../../shared/encoding.ts';
 import { ApiClient } from '../../web/src/core/api.ts';
@@ -212,7 +213,7 @@ describe('stopping the server', () => {
       const usage = JSON.parse(await readFile(join(dataDir, 'key-usage.json'), 'utf8')) as {
         keys: Record<string, { totalBytes: number }>;
       };
-      assert.equal(usage.keys[record.id]?.totalBytes, SIZE);
+      assert.equal(usage.keys[record.id]?.totalBytes, chargedBytes(SIZE));
       for (const secret of [password, key, session.keys.lookupId, session.ticket]) {
         assert.equal(output.includes(secret), false, 'logs never contain secrets');
       }

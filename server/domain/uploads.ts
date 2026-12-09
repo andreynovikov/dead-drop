@@ -23,7 +23,7 @@ import { ApiError } from './errors.ts';
 import type { KeyStore } from './key-store.ts';
 import type { KeyUsage } from './key-usage.ts';
 import { type KeyLimits, type KeyRecord, keyLimits, keyStatus } from './keys.ts';
-import { type FileRecord, toFileInfo } from './records.ts';
+import { chargedBytes, type FileRecord, MIN_FILE_CHARGE, toFileInfo } from './records.ts';
 import type { Store } from './store.ts';
 
 /** Free space as seen by statfs. Injectable so tests can simulate a filling disk. */
@@ -111,6 +111,12 @@ const sameStart = (a: StartUpload, b: StartUpload): boolean =>
 
 const sum = (uploads: readonly Upload[], pick: (u: Upload) => number): number =>
   uploads.reduce((total, u) => total + pick(u), 0);
+
+/** What an upload counts for in the byte quotas. */
+const charged = (u: Upload): number => chargedBytes(u.request.size);
+
+/** Disk space a file of `size` plaintext bytes needs: its ciphertext, at least MIN_FILE_CHARGE. */
+const diskNeed = (size: number): number => Math.max(cipherSize(size), MIN_FILE_CHARGE);
 
 const newId = (): string => base64urlEncode(randomBytes(ID_BYTES));
 
@@ -429,7 +435,7 @@ export class UploadService {
     // Synchronous hand-over from reservation to stored file: quotas never double-count or gap.
     this.release(upload);
     store.addRecord(request.dropKey, record);
-    keyUsage.add(request.keyId, request.size);
+    keyUsage.add(request.keyId, chargedBytes(request.size));
     logger.info('upload.completed', { bytes: request.size, chunks: upload.chunkCount });
     return toFileInfo(record);
   }
@@ -472,14 +478,14 @@ export class UploadService {
 
   /**
    * What a key may still upload: its limits less what it uploaded in the last 24 hours, what it
-   * has stored, and what its uploads in progress have reserved. Negative if an operator lowered
-   * a limit below what's used.
+   * has stored, and what its uploads in progress have reserved, in bytes as the quotas count them
+   * (`chargedBytes`). Negative if an operator lowered a limit below what's used.
    */
   keyRoom(key: KeyRecord): KeyLimits {
     const { config, store, keyUsage } = this.options;
     const limits = keyLimits(key, config.limits);
     const ofKey = [...this.uploads.values()].filter((u) => u.request.keyId === key.id);
-    const reserved = sum(ofKey, (u) => u.request.size);
+    const reserved = sum(ofKey, charged);
     const stored = store.keyQuotaUsage(key.id);
     return {
       dailyBytes: limits.dailyBytes - keyUsage.dailyBytes(key.id) - reserved,
@@ -505,34 +511,35 @@ export class UploadService {
 
     const inFlight = [...this.uploads.values()];
     const ofDrop = inFlight.filter((u) => u.request.dropKey === dropKey);
-    const bytesOf = (u: Upload) => u.request.size;
+    // Every byte quota counts a file as at least MIN_FILE_CHARGE (review M2).
+    const charge = chargedBytes(size);
 
     const drop = store.dropQuotaUsage(dropKey);
     if (drop.files + ofDrop.length + 1 > limits.maxDropFiles) {
       fail('QUOTA_DROP_FILES', `A drop holds at most ${limits.maxDropFiles} files`);
     }
-    if (drop.bytes + sum(ofDrop, bytesOf) + size > limits.maxDropBytes) {
+    if (drop.bytes + sum(ofDrop, charged) + charge > limits.maxDropBytes) {
       fail('QUOTA_DROP_BYTES', 'Not enough space left in this drop');
     }
     const room = this.keyRoom(key);
-    if (size > room.dailyBytes) {
+    if (charge > room.dailyBytes) {
       fail('QUOTA_KEY_DAILY', "This upload key's daily volume is used up");
     }
-    if (size > room.liveBytes) {
+    if (charge > room.liveBytes) {
       fail('QUOTA_KEY_LIVE', 'This upload key has too much stored already');
     }
     if (room.liveFiles < 1) {
       fail('QUOTA_KEY_LIVE', 'This upload key has too many files stored already');
     }
     const totals = store.totals();
-    if (totals.bytes + sum(inFlight, bytesOf) + size > limits.maxTotalBytes) {
+    if (totals.bytes + sum(inFlight, charged) + charge > limits.maxTotalBytes) {
       fail('QUOTA_GLOBAL', 'The server is full');
     }
     if (totals.files + inFlight.length + 1 > limits.maxTotalFiles) {
       fail('QUOTA_GLOBAL', 'The server holds as many files as it may');
     }
-    const pending = sum(inFlight, (u) => u.cipherSize - u.written);
-    if (disk.free - pending - cipherSize(size) < this.diskFloor(disk)) {
+    const pending = sum(inFlight, (u) => diskNeed(u.request.size) - u.written);
+    if (disk.free - pending - diskNeed(size) < this.diskFloor(disk)) {
       fail('DISK_LOW', 'The server is low on disk space');
     }
     // Each upload in progress still needs an inode for its record; this one needs two.

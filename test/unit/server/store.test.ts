@@ -13,7 +13,11 @@ import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { DROPS_DIR } from '../../../server/domain/instance.ts';
-import type { FileRecord, IndexedFile } from '../../../server/domain/records.ts';
+import {
+  type FileRecord,
+  type IndexedFile,
+  MIN_FILE_CHARGE as K,
+} from '../../../server/domain/records.ts';
 import { Store, scanKeyUsage } from '../../../server/domain/store.ts';
 import { cipherSize } from '../../../shared/layout.ts';
 import { TestClock } from '../../helpers/clock.ts';
@@ -177,14 +181,14 @@ describe('Store', () => {
     }
     const { store, report } = await open();
     assert.deepEqual([report.drops, report.files, report.removed.partial], [40, 40, 40]);
-    assert.equal(store.totals().bytes, (39 * 40) / 2);
+    assert.equal(store.totals().bytes, 40 * K); // each counts as at least MIN_FILE_CHARGE
   });
 
   test('listing, usage and totals', async () => {
     const now = clock.now();
     const a = newDropKey();
     const b = newDropKey();
-    const later = sampleRecord(now, { size: 300, keyId: 'k1' });
+    const later = sampleRecord(now, { size: 10_000, keyId: 'k1' });
     const earlier = sampleRecord(now - 1000, { size: 200, keyId: 'k2', expiresAt: now + HOUR });
     const other = sampleRecord(now, { size: 5, keyId: 'k1' });
     await writeDropFile(dataDir, a, later);
@@ -206,10 +210,11 @@ describe('Store', () => {
       expiresAt: earlier.expiresAt,
       claimed: false,
     });
-    assert.deepEqual(store.usage(a), { files: 2, bytes: 500 });
+    // What the page shows counts plaintext; the quotas count each file as at least K (review M2).
+    assert.deepEqual(store.usage(a), { files: 2, bytes: 10_200 });
     assert.deepEqual(store.usage(newDropKey()), { files: 0, bytes: 0 });
-    assert.deepEqual(store.keyQuotaUsage('k1'), { files: 2, bytes: 305 });
-    assert.deepEqual(store.totals(), { files: 3, bytes: 505 });
+    assert.deepEqual(store.keyQuotaUsage('k1'), { files: 2, bytes: 10_000 + K });
+    assert.deepEqual(store.totals(), { files: 3, bytes: 10_000 + 2 * K });
 
     // Expired files vanish from listings at once, but count against quotas until swept.
     clock.advance(HOUR);
@@ -217,16 +222,16 @@ describe('Store', () => {
       (await store.listFiles(a)).map((f) => f.id),
       [later.id],
     );
-    assert.deepEqual(store.usage(a), { files: 1, bytes: 300 });
-    assert.deepEqual(store.dropQuotaUsage(a), { files: 2, bytes: 500 });
+    assert.deepEqual(store.usage(a), { files: 1, bytes: 10_000 });
+    assert.deepEqual(store.dropQuotaUsage(a), { files: 2, bytes: 10_000 + K });
 
     assert.equal(store.removeRecord(a, earlier.id)?.id, earlier.id);
     assert.equal(store.removeRecord(a, earlier.id), undefined);
-    assert.deepEqual(store.dropQuotaUsage(a), { files: 1, bytes: 300 });
+    assert.deepEqual(store.dropQuotaUsage(a), { files: 1, bytes: 10_000 });
     assert.deepEqual(store.keyQuotaUsage('k2'), { files: 0, bytes: 0 });
     store.removeRecord(a, later.id);
     assert.equal(store.getRecord(a, later.id), undefined);
-    assert.deepEqual(store.totals(), { files: 1, bytes: 5 });
+    assert.deepEqual(store.totals(), { files: 1, bytes: K });
   });
 
   test('deleteFile removes record and ciphertext, and updates every counter', async () => {
@@ -239,8 +244,8 @@ describe('Store', () => {
     assert.equal((await store.deleteFile(drop, gone.id))?.id, gone.id);
     assert.equal(await store.deleteFile(drop, gone.id), undefined);
     assert.deepEqual(await ls(drop), [`${kept.id}.bin`, `${kept.id}.json`].sort());
-    assert.deepEqual(store.totals(), { files: 1, bytes: 10 });
-    assert.deepEqual(store.keyQuotaUsage('k1'), { files: 1, bytes: 10 });
+    assert.deepEqual(store.totals(), { files: 1, bytes: K });
+    assert.deepEqual(store.keyQuotaUsage('k1'), { files: 1, bytes: K });
   });
 
   test('deleteFile syncs the folder once both files are gone (review I3)', async () => {
@@ -292,7 +297,7 @@ describe('Store', () => {
     assert.equal(report.removed.purged, 1);
     assert.equal(report.removed.emptyDrop, 1);
     assert.deepEqual(store.filesOfKey('bad'), []);
-    assert.deepEqual(store.totals(), { files: 1, bytes: 4 });
+    assert.deepEqual(store.totals(), { files: 1, bytes: K });
     assert.deepEqual(await readdir(join(dataDir, DROPS_DIR)), [b]);
   });
 
@@ -318,7 +323,7 @@ describe('Store', () => {
       (await store.listFiles(b)).map((f) => f.id),
       [other.id],
     );
-    assert.deepEqual(store.totals(), { files: 1, bytes: 4 });
+    assert.deepEqual(store.totals(), { files: 1, bytes: K });
   });
 
   test('purgeKey scans nothing for a key with no file left, yet finds one published later', async () => {
@@ -345,7 +350,7 @@ describe('Store', () => {
     assert.deepEqual(await store.purgeKey('gone-7'), { files: 1, bytes: 2 });
     assert.equal(scans, 1);
     assert.deepEqual(await ls(drop), [`${kept.id}.bin`, `${kept.id}.json`].sort());
-    assert.deepEqual(store.totals(), { files: 1, bytes: 4 });
+    assert.deepEqual(store.totals(), { files: 1, bytes: K });
   });
 
   test('scanKeyUsage counts live files per key without touching anything', async () => {
@@ -361,7 +366,7 @@ describe('Store', () => {
     const before = await ls(drop);
 
     const usage = await scanKeyUsage(dataDir, now);
-    assert.deepEqual(usage, new Map([['k1', { files: 2, bytes: 12 }]]));
+    assert.deepEqual(usage, new Map([['k1', { files: 2, bytes: 12, quotaBytes: 2 * K }]]));
     assert.deepEqual(await ls(drop), before, 'read-only: debris is left for the server');
     assert.equal(await readFile(corrupt.json, 'utf8'), '{');
     assert.deepEqual(await scanKeyUsage(join(dataDir, 'missing'), now), new Map());

@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Env } from '../../server/config.ts';
+import { MIN_FILE_CHARGE } from '../../server/domain/records.ts';
 import type { DiskSpace, StatDisk } from '../../server/domain/uploads.ts';
 import type { CreateUploadRequest, CreateUploadResponse, FileInfo } from '../../shared/contract.ts';
 import { cipherSize } from '../../shared/layout.ts';
@@ -120,6 +121,8 @@ function disk(initial: DiskSpace): { stat: StatDisk; set(space: DiskSpace): void
 }
 
 const HOUR = 3_600_000;
+/** What an empty file counts for in the byte quotas. */
+const K = MIN_FILE_CHARGE;
 
 describe('quotas, each at its exact boundary', () => {
   test('QUOTA_FILE_SIZE: DD_MAX_FILE_BYTES', () =>
@@ -142,58 +145,57 @@ describe('quotas, each at its exact boundary', () => {
       await rejectsWith(ctx.begin(drop, 0), 'QUOTA_DROP_FILES');
     }));
 
+  // Files above MIN_FILE_CHARGE count as their size, so the byte quotas' own edges show.
   test('QUOTA_DROP_BYTES counts stored bytes and reservations', () =>
-    scenario({ env: { DD_MAX_DROP_BYTES: '300', DD_MAX_FILE_BYTES: '300' } }, async (ctx) => {
+    scenario({ env: { DD_MAX_DROP_BYTES: '30000', DD_MAX_FILE_BYTES: '30000' } }, async (ctx) => {
       const drop = await ctx.open();
-      await ctx.publish(drop, 100);
-      const reserved = await ctx.begin(drop, 100);
-      await rejectsWith(ctx.begin(drop, 101), 'QUOTA_DROP_BYTES');
-      await ctx.begin(drop, 100);
-      await ctx.begin(drop, 0);
-      await rejectsWith(ctx.begin(drop, 1), 'QUOTA_DROP_BYTES');
+      await ctx.publish(drop, 10_000);
+      const reserved = await ctx.begin(drop, 10_000);
+      await rejectsWith(ctx.begin(drop, 10_001), 'QUOTA_DROP_BYTES');
+      await ctx.begin(drop, 10_000);
+      await rejectsWith(ctx.begin(drop, 0), 'QUOTA_DROP_BYTES');
       // Completing hands the reservation over to the stored file: still full.
-      await sendChunks(drop, reserved.uploadId, 100);
+      await sendChunks(drop, reserved.uploadId, 10_000);
       await complete(drop, ctx.key(), reserved.uploadId);
-      await rejectsWith(ctx.begin(drop, 1), 'QUOTA_DROP_BYTES');
-      await ctx.begin(await ctx.open(), 300);
+      await rejectsWith(ctx.begin(drop, 0), 'QUOTA_DROP_BYTES');
+      await ctx.begin(await ctx.open(), 30_000);
     }));
 
   test('QUOTA_KEY_DAILY: per-key --daily, over a rolling 24 h', () => {
     const clock = new TestClock(); // starts on the hour
     return scenario(
-      { keys: { alice: ['--daily', '300'], bob: [] }, server: { clock } },
+      { keys: { alice: ['--daily', '30000'], bob: [] }, server: { clock } },
       async (ctx) => {
         const [a, b] = [await ctx.open(), await ctx.open()];
-        await ctx.publish(a, 200);
-        const reserved = await ctx.begin(b, 100);
+        await ctx.publish(a, 20_000);
+        const reserved = await ctx.begin(b, 10_000);
         const err = await rejectsWith(ctx.begin(a, 1), 'QUOTA_KEY_DAILY');
         assert.equal(err.status, 429);
         await ctx.begin(a, 1, 'bob'); // per key
         await cancel(b, reserved.uploadId);
-        await ctx.begin(b, 100);
+        await ctx.begin(b, 10_000);
         await rejectsWith(ctx.begin(b, 1), 'QUOTA_KEY_DAILY');
 
-        // The 200 published at 12:00 count until 12:00 the next day; tickets renew on the way.
+        // The 20,000 published at 12:00 count until 12:00 the next day; tickets renew meanwhile.
         clock.advance(24 * HOUR - 1);
         await rejectsWith(ctx.begin(a, 1), 'QUOTA_KEY_DAILY');
         clock.advance(1);
-        await rejectsWith(ctx.begin(a, 201), 'QUOTA_KEY_DAILY'); // 100 still reserved
-        await ctx.begin(a, 200);
+        await rejectsWith(ctx.begin(a, 20_001), 'QUOTA_KEY_DAILY'); // 10,000 still reserved
+        await ctx.begin(a, 20_000);
       },
     );
   });
 
   test('QUOTA_KEY_LIVE: per-key --live, across drops', () =>
-    scenario({ keys: { alice: ['--live', '300'], bob: [] } }, async (ctx) => {
+    scenario({ keys: { alice: ['--live', '30000'], bob: [] } }, async (ctx) => {
       const [a, b] = [await ctx.open(), await ctx.open()];
-      await ctx.publish(a, 200);
-      const reserved = await ctx.begin(b, 100);
+      await ctx.publish(a, 20_000);
+      const reserved = await ctx.begin(b, 10_000);
       await rejectsWith(ctx.begin(a, 1), 'QUOTA_KEY_LIVE');
       await ctx.begin(a, 1, 'bob');
       await cancel(b, reserved.uploadId);
-      await ctx.publish(b, 100);
-      await rejectsWith(ctx.begin(b, 1), 'QUOTA_KEY_LIVE');
-      await ctx.begin(b, 0);
+      await ctx.publish(b, 10_000);
+      await rejectsWith(ctx.begin(b, 0), 'QUOTA_KEY_LIVE');
     }));
 
   test('QUOTA_KEY_LIVE: per-key --files and DD_KEY_LIVE_FILES, across drops', () =>
@@ -219,18 +221,21 @@ describe('quotas, each at its exact boundary', () => {
   test('QUOTA_GLOBAL: DD_MAX_TOTAL_BYTES across drops and keys', () =>
     scenario(
       {
-        env: { DD_MAX_TOTAL_BYTES: '500', DD_MAX_DROP_BYTES: '500', DD_MAX_FILE_BYTES: '500' },
+        env: {
+          DD_MAX_TOTAL_BYTES: '50000',
+          DD_MAX_DROP_BYTES: '50000',
+          DD_MAX_FILE_BYTES: '50000',
+        },
         keys: { alice: [], bob: [] },
       },
       async (ctx) => {
-        await ctx.publish(await ctx.open(), 200);
-        await ctx.begin(await ctx.open(), 200, 'bob');
+        await ctx.publish(await ctx.open(), 20_000);
+        await ctx.begin(await ctx.open(), 20_000, 'bob');
         const c = await ctx.open();
-        const err = await rejectsWith(ctx.begin(c, 101), 'QUOTA_GLOBAL');
+        const err = await rejectsWith(ctx.begin(c, 10_001), 'QUOTA_GLOBAL');
         assert.equal(err.status, 507);
-        await ctx.begin(c, 100);
-        await ctx.begin(c, 0);
-        await rejectsWith(ctx.begin(c, 1, 'bob'), 'QUOTA_GLOBAL');
+        await ctx.begin(c, 10_000);
+        await rejectsWith(ctx.begin(c, 0, 'bob'), 'QUOTA_GLOBAL');
       },
     ));
 
@@ -238,7 +243,7 @@ describe('quotas, each at its exact boundary', () => {
     scenario(
       { env: { DD_MAX_TOTAL_FILES: '3', DD_MAX_DROP_FILES: '3' }, keys: { alice: [], bob: [] } },
       async (ctx) => {
-        // Empty files: no byte quota sees them, so only the file count can stop them.
+        // Empty files: the file count limits them however little room they take.
         await ctx.publish(await ctx.open(), 0);
         await ctx.publish(await ctx.open(), 0, 'bob');
         const c = await ctx.open();
@@ -270,7 +275,11 @@ describe('quotas, each at its exact boundary', () => {
     };
     return scenario(
       {
-        env: { DD_MAX_TOTAL_BYTES: '500', DD_MAX_DROP_BYTES: '500', DD_MAX_FILE_BYTES: '500' },
+        env: {
+          DD_MAX_TOTAL_BYTES: '50000',
+          DD_MAX_DROP_BYTES: '50000',
+          DD_MAX_FILE_BYTES: '50000',
+        },
         keys: { alice: [], bob: [] },
         server: { statDisk },
       },
@@ -279,8 +288,8 @@ describe('quotas, each at its exact boundary', () => {
           const [a, b] = [await ctx.open(), await ctx.open()];
           barrier = 2;
           const results = await Promise.allSettled([
-            ctx.begin(a, 300, 'alice'),
-            ctx.begin(b, 300, 'bob'),
+            ctx.begin(a, 30_000, 'alice'),
+            ctx.begin(b, 30_000, 'bob'),
           ]);
           const won = results.filter((r) => r.status === 'fulfilled');
           const lost = results.filter((r) => r.status === 'rejected');
@@ -294,6 +303,38 @@ describe('quotas, each at its exact boundary', () => {
       },
     );
   });
+
+  test('every byte quota counts a file as at least MIN_FILE_CHARGE, an empty one too', () =>
+    scenario(
+      {
+        env: {
+          DD_MAX_FILE_BYTES: '1KiB',
+          DD_MAX_DROP_BYTES: String(2 * K),
+          DD_MAX_TOTAL_BYTES: String(6 * K),
+        },
+        keys: { alice: [], daily: ['--daily', String(2 * K)], live: ['--live', String(2 * K)] },
+      },
+      async (ctx) => {
+        assert.equal(K, 8192);
+        // A drop: a stored empty file and an empty one in progress fill 16 KiB.
+        const drop = await ctx.open();
+        await ctx.publish(drop, 0);
+        await ctx.begin(drop, 0);
+        await rejectsWith(ctx.begin(drop, 0), 'QUOTA_DROP_BYTES');
+        // A key's volume over 24 hours, and what it has stored.
+        for (const [label, code] of [
+          ['daily', 'QUOTA_KEY_DAILY'],
+          ['live', 'QUOTA_KEY_LIVE'],
+        ] as const) {
+          await ctx.publish(await ctx.open(), 0, label);
+          await ctx.begin(await ctx.open(), 0, label);
+          await rejectsWith(ctx.begin(await ctx.open(), 0, label), code);
+        }
+        // The server: six empty files, three stored and three in progress, are 48 KiB.
+        await rejectsWith(ctx.begin(await ctx.open(), 0), 'QUOTA_GLOBAL');
+        assert.deepEqual(ctx.server.services.store.totals(), { files: 3, bytes: 3 * K });
+      },
+    ));
 });
 
 describe('disk floor', () => {
@@ -301,28 +342,34 @@ describe('disk floor', () => {
     const space = disk({ free: 0, total: 0 });
     return scenario(
       {
-        env: { DD_MIN_FREE_BYTES: '1000', DD_MIN_FREE_PERCENT: '10' },
+        env: { DD_MIN_FREE_BYTES: '30000', DD_MIN_FREE_PERCENT: '10' },
         server: { statDisk: space.stat },
       },
       async (ctx) => {
         const drop = await ctx.open();
-        // 10 % of 20 000 = 2000 beats 1000.
-        space.set({ free: 2000 + cipherSize(100), total: 20_000 });
-        const err = await rejectsWith(ctx.begin(drop, 101), 'DISK_LOW');
+        // 10 % of 400,000 = 40,000 beats 30,000.
+        space.set({ free: 40_000 + cipherSize(10_000), total: 400_000 });
+        const err = await rejectsWith(ctx.begin(drop, 10_001), 'DISK_LOW');
         assert.equal(err.status, 507);
-        const first = await ctx.begin(drop, 100);
-        // Its 116 bytes aren't written yet, so they still count against free space.
+        const first = await ctx.begin(drop, 10_000);
+        // Its bytes aren't written yet, so they still count against free space.
         await rejectsWith(ctx.begin(drop, 0), 'DISK_LOW');
-        await sendChunks(drop, first.uploadId, 100);
-        space.set({ free: 2000 + cipherSize(0), total: 20_000 }); // written: the disk filled
+        await sendChunks(drop, first.uploadId, 10_000);
+        // Written: the disk filled. An empty file still needs MIN_FILE_CHARGE free.
+        space.set({ free: 40_000 + K - 1, total: 400_000 });
+        await rejectsWith(ctx.begin(drop, 0), 'DISK_LOW');
+        space.set({ free: 40_000 + K, total: 400_000 });
         const second = await ctx.begin(drop, 0);
+        // And one in progress holds on to its MIN_FILE_CHARGE until it is written.
+        space.set({ free: 40_000 + 2 * K - 1, total: 400_000 });
+        await rejectsWith(ctx.begin(drop, 0), 'DISK_LOW');
         await cancel(drop, first.uploadId);
         await cancel(drop, second.uploadId);
 
-        // 10 % of 5000 = 500 loses to 1000.
-        space.set({ free: 1000 + cipherSize(50), total: 5000 });
-        await rejectsWith(ctx.begin(drop, 51), 'DISK_LOW');
-        await ctx.begin(drop, 50);
+        // 10 % of 200,000 = 20,000 loses to 30,000.
+        space.set({ free: 30_000 + cipherSize(10_000), total: 200_000 });
+        await rejectsWith(ctx.begin(drop, 10_001), 'DISK_LOW');
+        await ctx.begin(drop, 10_000);
       },
     );
   });

@@ -268,6 +268,7 @@ async function revoke(args: readonly string[], io: CliIo): Promise<number> {
     const stored = (await scanKeyUsage(config.dataDir, now)).get(record.id) ?? {
       files: 0,
       bytes: 0,
+      quotaBytes: 0,
     };
     lines.push(
       stored.files === 0
@@ -302,7 +303,7 @@ async function list(args: readonly string[], io: CliIo): Promise<number> {
   };
   const rows = file.keys.map((k) => {
     const used = usage.get(k.id);
-    const live = stored.get(k.id) ?? { files: 0, bytes: 0 };
+    const live = stored.get(k.id) ?? { files: 0, bytes: 0, quotaBytes: 0 };
     const limits = keyLimits(k, config.limits);
     return [
       k.id,
@@ -311,7 +312,7 @@ async function list(args: readonly string[], io: CliIo): Promise<number> {
       day(k.createdAt),
       k.expiresAt === undefined ? 'never' : minute(k.expiresAt),
       `${formatBytes(used?.dailyBytes ?? 0)} / ${formatBytes(limits.dailyBytes)}`,
-      `${formatBytes(live.bytes)} / ${formatBytes(limits.liveBytes)}`,
+      `${formatBytes(live.quotaBytes)} / ${formatBytes(limits.liveBytes)}`,
       `${live.files} / ${limits.liveFiles}`,
       formatBytes(used?.totalBytes ?? 0),
       used?.lastUsedDay ?? 'never',

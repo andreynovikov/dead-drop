@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { MAX_KDF_ITERATIONS, MIN_KDF_ITERATIONS } from '../shared/contract.ts';
+import { MIN_FILE_CHARGE } from './domain/records.ts';
 import { parseCidrList } from './lib/ip.ts';
 import type { LogLevel } from './lib/logger.ts';
 import { parseBytes, parseDuration } from './lib/units.ts';
@@ -196,6 +197,16 @@ function checkConsistency(c: Config): void {
     fail(
       'DD_MAX_FILE_BYTES exceeds a per-key quota, so a maximum-size file could never be uploaded',
     );
+  }
+  // Every file counts as at least MIN_FILE_CHARGE in these quotas (review M2).
+  for (const [name, value] of [
+    ['DD_MAX_DROP_BYTES', limits.maxDropBytes],
+    ['DD_KEY_DAILY_BYTES', limits.keyDailyBytes],
+    ['DD_KEY_LIVE_BYTES', limits.keyLiveBytes],
+  ] as const) {
+    if (value < MIN_FILE_CHARGE) {
+      fail(`${name} is below ${MIN_FILE_CHARGE / 1024} KiB, the least any file counts for`);
+    }
   }
   if (new Set(ttl.choicesSeconds).size !== ttl.choicesSeconds.length) {
     fail('DD_TTL_CHOICES contains duplicates');

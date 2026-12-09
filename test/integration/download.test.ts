@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { access, readFile, writeFile } from 'node:fs/promises';
 import { after, before, describe, test } from 'node:test';
+import { chargedBytes } from '../../server/domain/records.ts';
 import { CHUNK_SIZE, type FileInfo, ROUTES } from '../../shared/contract.ts';
 import { cipherChunkOffset, cipherChunkSize } from '../../shared/layout.ts';
 import { ApiClientError } from '../../web/src/core/api.ts';
@@ -442,7 +443,7 @@ describe('downloads', () => {
       const paths = server.services.store.paths(drop.dropKey, sent.info.id);
       assert.equal(await exists(paths.bin), false);
       assert.equal(await exists(paths.record), false);
-      assert.equal(server.services.store.totals().bytes, before.bytes - 1234);
+      assert.equal(server.services.store.totals().bytes, before.bytes - chargedBytes(1234));
       await rejectsWith(drop.session.deleteFile(key, sent.info.id), 'NOT_FOUND');
       await rejectsWith(
         drop.session.withTicket((t) => drop.api.getChunk(t, sent.info.id, 0)),

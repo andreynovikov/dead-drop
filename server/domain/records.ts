@@ -12,6 +12,15 @@ import { base64urlDecode } from '../../shared/encoding.ts';
 /** Upload key IDs (assigned by the key CLI in M3). */
 export const KEY_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * What a file counts for in every byte quota and against the disk floor: its plaintext size, but
+ * at least what a small file takes on disk, a 4 KiB block for its contents and one for its record.
+ * So an empty file isn't free (review M2).
+ */
+export const MIN_FILE_CHARGE = 8 * 1024;
+
+export const chargedBytes = (size: number): number => Math.max(size, MIN_FILE_CHARGE);
+
 /** Shortest valid meta blob: iv + tag with an empty plaintext, base64url-encoded. */
 const META_MIN_ENCODED_LENGTH = Math.ceil(((META_IV_BYTES + TAG_BYTES) * 4) / 3);
 

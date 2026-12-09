@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DROPS_DIR } from '../../server/domain/instance.ts';
+import { MIN_FILE_CHARGE } from '../../server/domain/records.ts';
 import { addKeyWithCli, readKeys, runKeys } from '../helpers/cli.ts';
 import { TestClock } from '../helpers/clock.ts';
 import {
@@ -70,7 +71,7 @@ describe('the sweeper', () => {
         (await readdir(join(server.dataDir, DROPS_DIR, a.dropKey))).sort(),
         [`${kept.id}.bin`, `${kept.id}.json`].sort(),
       );
-      assert.deepEqual(server.services.store.totals().bytes, 100);
+      assert.deepEqual(server.services.store.totals().bytes, MIN_FILE_CHARGE); // 100 B, as counted
       assert.equal(server.services.uploads.active, 0);
 
       assert.deepEqual(await server.services.sweeper.run(), {
@@ -154,7 +155,7 @@ describe('the sweeper', () => {
         (await readdir(join(server.dataDir, DROPS_DIR, drop.dropKey))).sort(),
         [`${kept.id}.bin`, `${kept.id}.json`].sort(),
       );
-      assert.equal(server.services.store.totals().bytes, 10);
+      assert.equal(server.services.store.totals().bytes, MIN_FILE_CHARGE); // 10 B, as counted
       for (const s of [before, server]) {
         assertLogsFree(s, [alice, mallory, kept.id, doomed.id, ...dropSecrets(drop)]);
       }

@@ -23,7 +23,7 @@ File references are `path:line` at `c139b29`.
 | --- | -------- | ------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------- |
 | H1  | High     | Robustness          | A network drop of ~4 s kills a transfer, and the failed upload keeps its quota for an hour | Fixed                                               |
 | M1  | Medium   | Burn integrity      | A burn file can be claimed although the browser saved nothing                              | Fixed                                               |
-| M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Fixed (2, 3, 4, recovery); 1 declined               |
+| M2  | Medium   | DoS                 | Zero-byte files escape every quota; file count is unbounded; restart can't recover         | Fixed                                               |
 | M3  | Medium   | Robustness          | `complete` is neither retried nor idempotent                                               | Fixed                                               |
 | M4  | Medium   | Robustness          | The 300 s request limit fails uploads below ~335 kbit/s, not 256 kbit/s                    | Fixed                                               |
 | M5  | Medium   | Robustness, privacy | Cancel and Lock can't stop a streamed download the browser isn't reading                   | Fixed                                               |
@@ -167,8 +167,20 @@ before it scans `drops/`, and the rebuild deletes the files of keys revoked with
 them, so `keys revoke --purge` plus a restart recovers a server that a key holder filled. Fix 4: the index
 keeps records without `meta`, and listings read it from disk; the rebuild scans 16 drop folders at a time.
 Measured with 20,000 files carrying maximal meta: 307 B of heap per file instead of 4,209 B, and 83 µs per
-file at startup instead of 128 µs (warm cache). Fix 1 (a minimum charge per file) was declined: the file
-limits bound empty files without changing what the byte quotas mean.
+file at startup instead of 128 µs (warm cache). Fix 1, done later: every byte quota (drop, key daily and live,
+global) and the disk floor count a file as at least 8 KiB (`MIN_FILE_CHARGE`, `chargedBytes` in
+`server/domain/records.ts`), about what a small file takes on disk: a 4 KiB block for its contents and one for
+its record. A flat minimum rather than 4 KiB + meta length, since the index keeps no meta, and since review I1
+pads meta to four sizes anyway. A file above 8 KiB counts as its size, so large files are unaffected. The
+page's usage line and the byte counts in logs stay plaintext; `keys list` shows stored bytes as the quota
+counts them, and `keys revoke --purge` the plaintext bytes it will delete. The server refuses to start with
+`DD_MAX_DROP_BYTES` or a per-key byte default below 8 KiB. Tests: in `test/integration/quotas.test.ts`, an
+empty file stored and one in progress fill a 16 KiB drop, key daily and key live quota, six fill a 48 KiB
+server, and an empty upload needs 8 KiB above the disk floor, also while another is in progress; the boundary
+tests now use files above 8 KiB, so they keep testing each quota's own edge. Checked by mutation: each of the
+twelve places that charges (each quota's new file and its uploads in progress, the key's daily usage, the
+store's counters, the disk need and pending writes, `keys list`) fails a test when it counts plaintext
+instead.
 
 **Confirmed** (accounting path); the scale figures are estimates.
 
