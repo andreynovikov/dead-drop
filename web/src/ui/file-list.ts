@@ -26,6 +26,7 @@ import {
 import { h, setChildren } from './dom.ts';
 import { codeOf, isAbort, keyFormatProblem, messageFor } from './errors.ts';
 import { SavingBlobSink } from './saver.ts';
+import { DownloadEndedByBrowser } from './stream-download.ts';
 import { strings } from './strings.ts';
 import { holdWakeLock } from './wake-lock.ts';
 
@@ -253,6 +254,9 @@ export function fileListView(options: FileListOptions): FileListView {
     } catch (err) {
       if (controller.signal.aborted || isAbort(err)) {
         setState(row, 'idle', strings.downloadCancelled);
+      } else if (err instanceof DownloadEndedByBrowser) {
+        // Cancelled in the browser, or refused by it: the page can't tell which, so it says both.
+        setState(row, 'idle', strings.downloadEndedByBrowser);
       } else {
         setState(row, 'failed', messageFor(err));
         row.el.dataset.error = codeOf(err);

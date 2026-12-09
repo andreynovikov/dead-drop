@@ -60,6 +60,20 @@ function activeWorker(registration: ServiceWorkerRegistration): Promise<ServiceW
   });
 }
 
+/**
+ * The browser ended a streamed download before its end: the user cancelled it there, or the
+ * browser refused it. Chrome and Edge refuse every download after the first one of a page when
+ * the site's "Automatic downloads" setting is Block, even downloads the user clicked for, and
+ * Chromium's "download multiple files" prompt refuses one if it's answered with Block. The page
+ * can't tell a refusal from a cancel.
+ */
+export class DownloadEndedByBrowser extends Error {
+  constructor() {
+    super('The browser ended the download');
+    this.name = 'DownloadEndedByBrowser';
+  }
+}
+
 const cancelled = (): DOMException => new DOMException('The download was cancelled', 'AbortError');
 const stalled = (): DOMException =>
   new DOMException('The browser stopped reading the download', 'TimeoutError');
@@ -89,6 +103,8 @@ class PortSink implements DownloadSink {
   private readonly onDone: () => void;
   private credits = 0;
   private finished = false;
+  /** The browser cancelled the worker's stream (see DownloadEndedByBrowser). */
+  private endedByBrowser = false;
   private wakeWriter: (() => void) | undefined;
 
   constructor(port: MessagePort, onDone: () => void) {
@@ -113,7 +129,10 @@ class PortSink implements DownloadSink {
       } else if (reply.type === 'pull') {
         this.credits++;
       } else {
-        this.done(); // the user cancelled the download in the browser
+        // The browser cancelled the stream: the user cancelled the download there, or the
+        // browser refused it.
+        this.endedByBrowser = true;
+        this.done();
       }
       this.wakeWriter?.();
     };
@@ -133,7 +152,7 @@ class PortSink implements DownloadSink {
 
   /**
    * Waits until the browser wants another chunk; throws if the download ended meanwhile
-   * (cancelled in the browser, or aborted here) or the browser stopped reading.
+   * (ended by the browser, or aborted here) or the browser stopped reading.
    */
   private async nextPull(): Promise<void> {
     while (this.credits === 0 && !this.finished) {
@@ -148,7 +167,7 @@ class PortSink implements DownloadSink {
       this.wakeWriter = undefined;
       if (!woke) throw stalled();
     }
-    if (this.finished) throw cancelled();
+    if (this.finished) throw this.endedByBrowser ? new DownloadEndedByBrowser() : cancelled();
     this.credits--;
   }
 

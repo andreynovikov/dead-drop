@@ -516,6 +516,46 @@ test('Cancel and Lock end a streamed download that the browser stopped reading',
   await expect(fileRow(third, file.name)).toHaveCount(1);
 });
 
+test('a streamed download the browser ends says it may be blocking the site, and burns nothing', async ({
+  page,
+  browserName,
+  pageWatch,
+}) => {
+  test.skip(expectedMode(browserName) === 'blob', 'a Blob reaches the browser whole, at the end');
+  // Firefox's own words when a download the worker was serving ends early: expected here.
+  pageWatch.allowConsole(/A ServiceWorker intercepted the request and encountered an unexpected/);
+  // Three chunks, the middle one held: the browser is still taking the file when the download
+  // ends there, so its end reaches the page before the last chunk does.
+  const file = { name: 'ended.bin', buffer: bytes(9 * MiB, 14) };
+  const password = await uploadFromNode([file], { burn: true });
+  await openDrop(page, password);
+  const held: Route[] = [];
+  await page.route('**/api/v1/files/*/chunks/1', (route) => {
+    held.push(route);
+  });
+  const row = fileRow(page, file.name);
+  const started = page.waitForEvent('download');
+  await row.getByRole('button', { name: `Download ${file.name}` }).click();
+  const ended = await started;
+  await expect.poll(() => held.length).toBe(1);
+  // Cancelled in the browser. A download the browser refuses (Chrome and Edge with "Automatic
+  // downloads" blocked) reaches the page the same way; Playwright's downloads skip that check.
+  await ended.cancel();
+  for (const route of held) await route.continue();
+  await expect(row).toHaveAttribute('data-state', 'idle');
+  await expect(
+    row.getByText(
+      'The browser stopped this download, so the file stays in the drop. If you didn’t cancel it, the browser may be blocking downloads from this site: allow “Automatic downloads” in its settings for this site.',
+    ),
+  ).toBeVisible();
+
+  // Not burned: another page still lists it.
+  const other = await page.context().newPage();
+  pageWatch.watch(other);
+  await openDrop(other, password);
+  await expect(fileRow(other, file.name)).toHaveCount(1);
+});
+
 test.describe('with service workers blocked', () => {
   test.use({ serviceWorkers: 'block' });
 

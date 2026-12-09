@@ -91,6 +91,8 @@ export const strings = {
   downloaded: 'Downloaded',
   downloadedBurned: (name: string) => `Downloaded “${name}”. It was deleted from the drop.`,
   downloadCancelled: 'Cancelled',
+  downloadEndedByBrowser:
+    'The browser stopped this download, so the file stays in the drop. If you didn’t cancel it, the browser may be blocking downloads from this site: allow “Automatic downloads” in its settings for this site.',
   downloadStalled: 'Your browser stopped saving the file, so it was kept in the drop. Try again.',
   blobWarnTitle: 'Large download',
   blobWarnBody: (bytes: number) =>

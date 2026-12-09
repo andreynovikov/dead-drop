@@ -271,6 +271,9 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   `postMessage` that announced it. So the page creates the iframe only after the worker replies `ready`.
 - **Playwright resolves `page.goto('/')` against the origin**, dropping the path of a `baseURL`. Navigate with
   `page.goto('./')` (as `e2e/helpers.ts` does), and give a `baseURL` with a path its trailing slash.
+- **Chromium's "automatic downloads" limiter refuses nothing under Playwright**, even with the setting at Block
+  in the profile, so no spec can make it refuse a download. A refused streamed download reaches the page as a
+  cancel of the worker's stream, the same as `download.cancel()`, which is what specs use.
 - **A service worker's scope must lie under its script's folder** (we send no `Service-Worker-Allowed`), so
   `sw.js` and `_download/` both resolve against the app's root. A root-absolute scope under a base path is
   refused, and downloads quietly fall back to Blobs.
