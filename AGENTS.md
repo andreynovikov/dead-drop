@@ -266,5 +266,9 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - **Node checks `requestTimeout` and `headersTimeout` only every `connectionsCheckingInterval` (30 s)**, and
   swaps the two when `requestTimeout` is the smaller. To test a total-time limit, pass `checkIntervalMs` to
   `startTestServer()` and keep `requestTimeout` above `headersTimeout`.
+- `FileHandle.write()` may write fewer bytes than asked, and says so only in `bytesWritten`. Write file
+  contents with `writeFully()` or `writeFileAtomic()` (`server/lib/atomic-fs.ts`).
+- `assert.deepEqual` on large arrays that differ spends minutes building its diff, which looks like a
+  hang. Compare megabytes with `Buffer#equals` (or hashes) instead.
 - Never assert inside an `after` hook ahead of `server.close()`. If the assertion fails, the server stays up and
   `node --test` hangs instead of failing. Close in `after`, and put log checks in a final `test()` of the suite.

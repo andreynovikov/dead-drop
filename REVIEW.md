@@ -48,7 +48,7 @@ File references are `path:line` at `c139b29`.
 | L14 | Low      | Deployment          | The shipped nginx config blocks webroot certificate renewals                               | Fixed                                               |
 | L15 | Low      | Robustness          | A shared ticket renewal is aborted by the first caller's cancel                            | Fixed                                               |
 | L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Fixed                                               |
-| L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Open                                                |
+| L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Fixed                                               |
 | I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Open                                                |
 | I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Open                                                |
 | I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open                                                |
@@ -725,6 +725,14 @@ load. Test: `test/unit/server/store.test.ts` counts the scans; checked by mutati
 - **Fix:** skip a key when `store.keyQuotaUsage(id).files === 0` and it has no uploads in progress.
 
 ### L17. Chunk writes ignore short writes
+
+**Status:** Fixed. Chunk writes go through `writeFully()` (`server/lib/atomic-fs.ts`), which writes again from
+where a short write stopped until every byte of the piece is written, and fails with `EIO` on a write that
+makes no progress rather than spinning; the chunk then fails like any other write error, and the client
+retries it. It was the only positional write in the server. Tests: `test/unit/server/atomic-fs.test.ts`
+(offsets and positions after short writes, the no-progress case, a real `FileHandle`), and
+`test/integration/upload.test.ts`, which caps every `FileHandle.write` at 1000 bytes while a real server
+stores a two-chunk file, then compares the `.bin` with what was sent. Each checked by mutation.
 
 **Plausible** (rare).
 

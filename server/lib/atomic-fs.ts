@@ -66,3 +66,33 @@ export function isNotFound(err: unknown): boolean {
 export async function removeFile(path: string): Promise<void> {
   await rm(path, { force: true });
 }
+
+/** A file open for positional writes, as `FileHandle` is. */
+export interface PositionalWriter {
+  write(
+    buffer: Uint8Array,
+    offset: number,
+    length: number,
+    position: number,
+  ): Promise<{ readonly bytesWritten: number }>;
+}
+
+/**
+ * Writes all of `bytes` at `position`. One write may write less than asked (close to ENOSPC, for one)
+ * and say so only in `bytesWritten`; the rest would be left a hole of zeros (review L17).
+ */
+export async function writeFully(
+  handle: PositionalWriter,
+  bytes: Uint8Array,
+  position: number,
+): Promise<void> {
+  let written = 0;
+  while (written < bytes.length) {
+    const left = bytes.length - written;
+    const { bytesWritten } = await handle.write(bytes, written, left, position + written);
+    if (!(bytesWritten > 0)) {
+      throw Object.assign(new Error('a write made no progress'), { code: 'EIO' });
+    }
+    written += bytesWritten;
+  }
+}

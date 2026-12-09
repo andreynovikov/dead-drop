@@ -5,7 +5,8 @@
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { access, readFile, stat } from 'node:fs/promises';
+import { access, open, readFile, stat } from 'node:fs/promises';
+import { devNull } from 'node:os';
 import { after, before, describe, test } from 'node:test';
 import { COMPLETED_KEEP_MS } from '../../server/domain/uploads.ts';
 import { CHUNK_SIZE, ROUTES, UPLOAD_KEY_HEADER } from '../../shared/contract.ts';
@@ -292,6 +293,40 @@ describe('uploads', () => {
       const stored = await readFile(server.services.store.paths(drop.dropKey, fileId).bin);
       assert.deepEqual(new Uint8Array(stored), final);
       secrets.push(fileId);
+    });
+
+    test('a chunk the disk takes in short writes is still stored whole', async () => {
+      // One write may write less than asked (review L17): here no write takes more than 1000 bytes.
+      const handle = await open(devNull, 'r');
+      const proto = Object.getPrototypeOf(handle) as { write: (...args: unknown[]) => unknown };
+      await handle.close();
+      const write = proto.write;
+      let shortened = 0;
+      proto.write = function (this: unknown, ...args: unknown[]) {
+        const [buffer, offset, length, position] = args;
+        if (typeof length !== 'number' || length <= 1000) return write.apply(this, args);
+        shortened++;
+        return write.call(this, buffer, offset, 1000, position);
+      };
+      const big = CHUNK_SIZE + 5000;
+      const chunks = [0, 1].map((index) => fakeChunk(big, index));
+      try {
+        const { uploadId, fileId } = await begin(drop, key, big);
+        for (const [index, chunk] of chunks.entries()) {
+          await drop.session.withTicket((t) => drop.api.putChunk(t, uploadId, index, chunk));
+        }
+        await complete(drop, key, uploadId);
+        secrets.push(fileId);
+        const stored = await readFile(server.services.store.paths(drop.dropKey, fileId).bin);
+        // Not deepEqual: its diff of two 4 MiB arrays takes minutes.
+        assert.ok(
+          stored.equals(Buffer.concat(chunks)),
+          'the stored file differs from what was sent',
+        );
+      } finally {
+        proto.write = write;
+      }
+      assert.ok(shortened > 0, 'the server wrote through FileHandle.write');
     });
 
     test("another drop's upload is indistinguishable from a missing one", async () => {

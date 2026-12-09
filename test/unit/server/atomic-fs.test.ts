@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import {
+  type PositionalWriter,
   readJsonFile,
   removeFile,
   TEMP_MARKER,
   writeFileAtomic,
+  writeFully,
 } from '../../../server/lib/atomic-fs.ts';
 
 describe('atomic-fs', () => {
@@ -55,5 +57,56 @@ describe('atomic-fs', () => {
     await writeFile(join(dir, 'x'), '');
     await removeFile(join(dir, 'x'));
     assert.deepEqual(await readdir(dir), []);
+  });
+
+  /** A file of `size` bytes whose writes take at most `most` bytes each, and a log of them. */
+  function shortWriter(size: number, most: number) {
+    const file = new Uint8Array(size);
+    const calls: [offset: number, length: number, position: number][] = [];
+    const writer: PositionalWriter = {
+      write: async (buffer, offset, length, position) => {
+        if (calls.length === 1000) throw new Error('still writing after 1000 writes');
+        calls.push([offset, length, position]);
+        const taken = Math.min(length, most);
+        file.set(buffer.subarray(offset, offset + taken), position);
+        return { bytesWritten: taken };
+      },
+    };
+    return { file, calls, writer };
+  }
+
+  test('writeFully goes on after a short write until every byte is written (review L17)', async () => {
+    const bytes = Uint8Array.from({ length: 10 }, (_, i) => i + 1);
+    const { file, calls, writer } = shortWriter(20, 4);
+    await writeFully(writer, bytes, 5);
+    assert.deepEqual([...file], [0, 0, 0, 0, 0, ...bytes, 0, 0, 0, 0, 0]);
+    assert.deepEqual(calls, [
+      [0, 10, 5],
+      [4, 6, 9],
+      [8, 2, 13],
+    ]);
+
+    const whole = shortWriter(10, 100);
+    await writeFully(whole.writer, bytes, 0);
+    assert.equal(whole.calls.length, 1);
+    await writeFully(whole.writer, new Uint8Array(0), 3);
+    assert.equal(whole.calls.length, 1, 'nothing to write, no write');
+  });
+
+  test('writeFully fails with EIO on a write that makes no progress, instead of spinning', async () => {
+    const { writer } = shortWriter(10, 0);
+    await assert.rejects(writeFully(writer, new Uint8Array(3), 0), { code: 'EIO' });
+  });
+
+  test('writeFully writes through a real FileHandle at its position', async () => {
+    const path = join(dir, 'part');
+    await writeFile(path, new Uint8Array(8));
+    const handle = await open(path, 'r+');
+    try {
+      await writeFully(handle, Uint8Array.from([7, 8, 9]), 4);
+    } finally {
+      await handle.close();
+    }
+    assert.deepEqual([...(await readFile(path))], [0, 0, 0, 0, 7, 8, 9, 0]);
   });
 });

@@ -16,7 +16,7 @@ import { type ErrorCode, type FileInfo, ID_BYTES } from '../../shared/contract.t
 import { base64urlEncode } from '../../shared/encoding.ts';
 import { chunkCount, cipherChunkOffset, cipherChunkSize, cipherSize } from '../../shared/layout.ts';
 import type { Config } from '../config.ts';
-import { isNotFound, removeFile, writeFileAtomic } from '../lib/atomic-fs.ts';
+import { isNotFound, removeFile, writeFileAtomic, writeFully } from '../lib/atomic-fs.ts';
 import type { Clock } from '../lib/clock.ts';
 import type { Logger } from '../lib/logger.ts';
 import { ApiError } from './errors.ts';
@@ -282,7 +282,7 @@ export class UploadService {
           received += piece.length;
           // If the upload was cancelled meanwhile, drain (bounded by Content-Length) but don't write.
           if (upload.state !== 'open' || received > expected) continue;
-          await handle.write(piece, 0, piece.length, offset);
+          await writeFully(handle, piece, offset);
           offset += piece.length;
         }
       } finally {
