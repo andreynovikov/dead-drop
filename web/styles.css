@@ -2,6 +2,8 @@
  * Dead Drop styles: hand-written, modelled on shadcn/ui design tokens (zinc palette).
  * No runtime dependencies. Mobile-first: controls are 44 px tall unless the pointer is precise.
  * Light and dark follow the system. No inline styles anywhere (the CSP forbids them).
+ * Logical properties only (margin-inline-start, inset-inline-end, text-align: start…), so an
+ * Arabic page (dir="rtl") mirrors by itself; test/unit/web/styles.test.ts holds the line.
  */
 
 :root {
@@ -393,6 +395,16 @@ body {
   font-family: var(--font-mono);
 }
 
+/* Empty, a dir="auto" field would lay its placeholder out left to right; it follows the page. */
+.input[dir="auto"]:placeholder-shown {
+  direction: inherit;
+}
+
+/* Monospaced Arabic spreads its letters apart: the Arabic example reads in the page's font. */
+.input-mono:lang(ar)::placeholder {
+  font-family: var(--font-sans);
+}
+
 /* An input with buttons inside its border (show/hide, copy). */
 .input-group {
   display: flex;
@@ -429,7 +441,7 @@ body {
   display: flex;
   align-items: center;
   gap: 0.125rem;
-  padding-right: 0.25rem;
+  padding-inline-end: 0.25rem;
 }
 
 .input-addons .btn {
@@ -448,7 +460,7 @@ body {
 
 /* The hint lines up with the label text, not the box. */
 .checkbox-field .field-hint {
-  padding-left: 1.75rem;
+  padding-inline-start: 1.75rem;
 }
 
 /* A fieldset that looks like any other field. */
@@ -793,6 +805,9 @@ body {
 
 .file-name {
   display: flex;
+  /* As wide as the name: a name drawn in the other direction still starts at the page's start. */
+  width: fit-content;
+  max-width: 100%;
   min-width: 0;
   margin: 0;
   font-size: 0.9375rem;
@@ -952,9 +967,14 @@ body {
 }
 
 .upload-head .file-name {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   font-size: 0.875rem;
+}
+
+/* The size and the buttons sit at the end, whatever the name's own direction. */
+.upload-head .file-size {
+  margin-inline-start: auto;
 }
 
 .file-size {
@@ -964,7 +984,8 @@ body {
 }
 
 .upload-head .btn {
-  margin: -0.5rem -0.5rem -0.5rem 0;
+  margin-block: -0.5rem;
+  margin-inline: 0 -0.5rem;
 }
 
 .upload-status {
@@ -995,9 +1016,8 @@ body {
 .toaster {
   position: fixed;
   z-index: 50;
-  right: 1rem;
+  inset-inline: 1rem;
   bottom: 1rem;
-  left: 1rem;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -1007,7 +1027,7 @@ body {
 
 @media (min-width: 560px) {
   .toaster {
-    left: auto;
+    inset-inline-start: auto;
     width: 22rem;
   }
 }
@@ -1016,7 +1036,8 @@ body {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  padding-block: 0.5rem;
+  padding-inline: 1rem 0.5rem;
   background: var(--card);
   color: var(--card-foreground);
   border: 1px solid var(--border);
@@ -1033,11 +1054,11 @@ body {
 }
 
 .toast-success {
-  border-left: 3px solid var(--success);
+  border-inline-start: 3px solid var(--success);
 }
 
 .toast-error {
-  border-left: 3px solid var(--destructive);
+  border-inline-start: 3px solid var(--destructive);
 }
 
 @keyframes toast-in {

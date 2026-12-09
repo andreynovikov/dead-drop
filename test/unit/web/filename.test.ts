@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import {
   contentDisposition,
   displayName,
+  nameDirection,
   safeFileName,
   splitExtension,
 } from '../../../web/src/core/filename.ts';
@@ -114,6 +115,25 @@ describe('splitExtension', () => {
     for (const [name, base, extension] of cases) {
       assert.deepEqual(splitExtension(name), { base, extension }, name);
     }
+  });
+});
+
+describe('nameDirection (M11)', () => {
+  test('with an extension: the direction of the base’s last letter', () => {
+    assert.equal(nameDirection('quarterly-report.pdf'), 'ltr');
+    assert.equal(nameDirection('تقرير الربع الثالث.pdf'), 'rtl');
+    assert.equal(nameDirection('تقرير Q3 report.txt'), 'ltr'); // ".txt" follows "report"
+    assert.equal(nameDirection('Q3 report تقرير.txt'), 'rtl');
+    assert.equal(nameDirection('דוח שנתי 2026.pdf'), 'rtl'); // Hebrew; digits don't count
+    assert.equal(nameDirection('Отчёт.docx'), 'ltr');
+    assert.equal(nameDirection('报告.pdf'), 'ltr');
+  });
+
+  test('one box (no extension, or no letter): auto, as for any text', () => {
+    assert.equal(nameDirection('تقرير'), 'auto');
+    assert.equal(nameDirection('README'), 'auto');
+    assert.equal(nameDirection('2026-12-09.tar'), 'auto');
+    assert.equal(nameDirection('🎉 ١٢٣.bin'), 'auto');
   });
 });
 

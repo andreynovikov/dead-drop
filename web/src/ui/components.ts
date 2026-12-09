@@ -1,7 +1,7 @@
 /** Reusable pieces styled after shadcn/ui: buttons, fields, progress, badges, toasts, dialogs. */
-import { splitExtension } from '../core/filename.ts';
+import { nameDirection, splitExtension } from '../core/filename.ts';
 import { type Child, h, setChildren, svg, uid } from './dom.ts';
-import { strings } from './strings.ts';
+import { strings } from './i18n/index.ts';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'destructive' | 'link';
 
@@ -118,7 +118,8 @@ export function progressBar(label: string): HTMLProgressElement {
 
 /**
  * Shows a file name (from displayName) in `el` with its extension always in view: only the part
- * before it gives way to an ellipsis, and the whole name is the tooltip (review L7).
+ * before it gives way to an ellipsis, and the whole name is the tooltip (review L7). Its direction
+ * comes from the name (`nameDirection`); it lines up with the page's start side either way.
  */
 export function showFileName(el: HTMLElement, name: string): void {
   const { base, extension } = splitExtension(name);
@@ -127,6 +128,7 @@ export function showFileName(el: HTMLElement, name: string): void {
     ...(extension ? [h('span', { class: 'file-name-ext' }, extension)] : []),
   );
   el.title = name;
+  el.dir = nameDirection(name);
 }
 
 export function badge(content: Child | readonly Child[], variant = 'secondary'): HTMLElement {

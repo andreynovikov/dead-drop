@@ -21,6 +21,8 @@ repository has an nginx config, a Compose file and the full guide:
 
 - Runs as the unprivileged `node` user on a read-only root filesystem; all state lives in `/data`.
 - Configured with `DD_*` environment variables: size limits, quotas, expiry, rate limits.
+- The page speaks English, Spanish, Chinese (Simplified), Arabic and Russian, following each visitor's
+  browser settings.
 - Tags: each release's version (such as `0.1.1`), its `major.minor`, and `latest`. Images for
   linux/amd64 and linux/arm64.
 - Without Docker: each GitHub release also carries `dead-drop.mjs`, the server and the page in one file

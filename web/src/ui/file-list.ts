@@ -10,7 +10,6 @@ import { base64urlDecode } from '../../../shared/encoding.ts';
 import { decryptMeta, type FileMeta } from '../core/crypto.ts';
 import { type DownloadSink, downloadFile, type SinkFactory } from '../core/download.ts';
 import { displayName } from '../core/filename.ts';
-import { formatBytes } from '../core/format.ts';
 import type { DropSession } from '../core/session.ts';
 import { uploadKeyFormat } from '../core/upload-key.ts';
 import {
@@ -25,9 +24,9 @@ import {
 } from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { codeOf, isAbort, keyFormatProblem, messageFor } from './errors.ts';
+import { strings } from './i18n/index.ts';
 import { SavingBlobSink } from './saver.ts';
 import { DownloadEndedByBrowser } from './stream-download.ts';
-import { strings } from './strings.ts';
 import { holdWakeLock } from './wake-lock.ts';
 
 export interface FileListOptions {
@@ -146,7 +145,11 @@ export function fileListView(options: FileListOptions): FileListView {
     const { file } = row;
     setChildren(
       row.details,
-      h('span', {}, `${formatBytes(file.size)} · ${strings.expiresIn(file.expiresAt - now())}`),
+      h(
+        'span',
+        {},
+        `${strings.fileSize(file.size)} · ${strings.expiresIn(file.expiresAt - now())}`,
+      ),
       file.burn
         ? badge([icons.flame(), strings.burnBadge], 'outline')
         : badge([icons.clock(), strings.keepBadge], 'secondary'),
@@ -246,7 +249,7 @@ export function fileListView(options: FileListOptions): FileListView {
           row.kept = sink;
           setState(row, 'kept', strings.keptOnPage);
           // No expiry or burn badge: it's gone from the drop.
-          setChildren(row.details, h('span', {}, formatBytes(row.file.size)));
+          setChildren(row.details, h('span', {}, strings.fileSize(row.file.size)));
         }
         toast(strings.downloadedBurned(row.label), 'success');
         options.onChange();
@@ -306,6 +309,7 @@ export function fileListView(options: FileListOptions): FileListView {
     const input = h('input', {
       type: 'password',
       class: 'input input-mono',
+      dir: 'ltr', // a key is Latin: it reads left to right on an Arabic page too
       autocomplete: 'off',
       autocapitalize: 'none',
       spellcheck: 'false',

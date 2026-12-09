@@ -2,7 +2,7 @@
 import { ApiClientError } from '../core/api.ts';
 import { CryptoError } from '../core/crypto.ts';
 import type { UploadKeyFormat } from '../core/upload-key.ts';
-import { strings } from './strings.ts';
+import { strings } from './i18n/index.ts';
 
 export function isAbort(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';

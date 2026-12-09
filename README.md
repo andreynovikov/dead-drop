@@ -9,6 +9,9 @@ Anonymous, password-protected file exchange. Files are encrypted in the browser 
 stores only ciphertext. Upload keys issued by the operator control who can upload; anyone who knows a drop's
 password can download from it.
 
+The page speaks English, Spanish, Chinese (Simplified), Arabic (laid out right to left) and Russian. It follows
+the browser's language settings; there is nothing to configure.
+
 **Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes files up to 1 MB and
 deletes them within an hour).
 

@@ -1,25 +1,43 @@
-/** Every user-visible UI string lives here (English only for the MVP, decision 22). */
-import type { ErrorCode } from '../../../shared/contract.ts';
-import type { CryptoErrorCode } from '../core/crypto.ts';
-import { formatBytes, formatDuration } from '../core/format.ts';
+/**
+ * English: every user-visible UI string, and the shape (`Messages`) that each other language
+ * satisfies, so a missing or misshapen string fails the type check. A new string goes into all
+ * five languages in the same commit.
+ */
+import type { ErrorCode } from '../../../../shared/contract.ts';
+import type { CryptoErrorCode } from '../../core/crypto.ts';
+import { formatBytes, formatDuration, formatNumber, formatPeriod } from '../../core/format.ts';
+import type { Locale } from '../../core/locale.ts';
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../../core/password.ts';
+import { isolate, type PluralForms, plural } from './text.ts';
 
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+const LOCALE: Locale = 'en';
+const size = (bytes: number): string => formatBytes(bytes, LOCALE);
+const duration = (ms: number): string => formatDuration(ms, LOCALE);
+const num = (n: number): string => formatNumber(n, LOCALE);
 
-/** "1 hour", "3 days", "90 minutes": for expiry presets. */
-function ttlLabel(seconds: number): string {
-  const minutes = seconds / 60;
-  if (minutes % 1440 === 0) return plural(minutes / 1440, 'day', 'days');
-  if (minutes % 60 === 0) return plural(minutes / 60, 'hour', 'hours');
-  return plural(minutes, 'minute', 'minutes');
-}
+/** Texts that change with a count. */
+export type PluralName = 'files' | 'deleteAllBody' | 'deletedAll';
 
-export const strings = {
+/** Each language gives every plural form it has (`Intl.PluralRules(…).resolvedOptions()`). */
+const PLURALS: Readonly<Record<PluralName, PluralForms>> = {
+  files: { one: '# file', other: '# files' },
+  deleteAllBody: {
+    one: '# file will be deleted for everyone with the password. This can’t be undone.',
+    other: '# files will be deleted for everyone with the password. This can’t be undone.',
+  },
+  deletedAll: { one: 'Deleted # file', other: 'Deleted # files' },
+};
+const count = (name: PluralName, n: number): string => plural(LOCALE, n, PLURALS[name]);
+
+export const en = {
+  plurals: PLURALS,
+
   appName: 'Dead Drop',
   tagline: 'Anonymous, password-protected file exchange. Files are encrypted in your browser.',
 
   // ── Loading and fatal states ──
   loading: 'Loading…',
-  configFailedTitle: "Can't reach the server",
+  configFailedTitle: 'Can’t reach the server',
   configFailedBody: 'Check your connection and try again.',
   retry: 'Try again',
   noCryptoTitle: 'This browser can’t encrypt files',
@@ -40,8 +58,8 @@ export const strings = {
   copyFailed: 'Couldn’t copy. Select the password and copy it by hand.',
   showPassword: 'Show password',
   passwordEmpty: 'Enter the drop’s password, or generate a code for a new drop.',
-  passwordTooShort: 'Custom passwords need at least 12 characters. Or generate a code.',
-  passwordTooLong: 'That password is too long (at most 256 characters).',
+  passwordTooShort: `Custom passwords need at least ${num(MIN_PASSWORD_LENGTH)} characters. Or generate a code.`,
+  passwordTooLong: `That password is too long (at most ${num(MAX_PASSWORD_LENGTH)} characters).`,
   passwordTooWeak:
     'That password is too easy to guess: no repeats, sequences like “abcd” or “1234”, or common passwords. Or generate a code.',
   openDrop: 'Open drop',
@@ -54,14 +72,14 @@ export const strings = {
   // ── Drop view ──
   dropTitle: 'Your drop',
   dropUsage: (files: number, bytes: number, maxFiles: number) =>
-    `${plural(files, 'file', 'files')} · ${formatBytes(bytes)} · up to ${maxFiles} files`,
+    `${count('files', files)} · ${size(bytes)} · up to ${count('files', maxFiles)}`,
   lock: 'Lock',
   lockTitle: 'Lock this drop?',
   lockBusy: 'Uploads and downloads in progress will be cancelled.',
   lockConfirm: 'Lock and cancel transfers',
   locked: 'Drop locked. Its keys were cleared from this page.',
   lockedIdle: (minutes: number) =>
-    `Drop locked after ${plural(minutes, 'minute', 'minutes')} without use. Its keys were cleared from this page.`,
+    `Drop locked after ${formatPeriod(minutes * 60, LOCALE)} without use. Its keys were cleared from this page.`,
 
   // ── File list ──
   filesTitle: 'Files',
@@ -69,7 +87,8 @@ export const strings = {
   refreshList: 'Refresh the file list',
   noFiles: 'No files yet. Uploaded files appear here for everyone with the password.',
   unreadableName: '(name can’t be decrypted)',
-  expiresIn: (ms: number) => `expires in ${formatDuration(ms)}`,
+  fileSize: size,
+  expiresIn: (ms: number) => `expires in ${duration(ms)}`,
   refreshFailed: 'Couldn’t refresh the list. Retrying…',
   burnBadge: 'Deleted after download',
   keepBadge: 'Kept until it expires',
@@ -86,29 +105,28 @@ export const strings = {
   stopDownloads: 'Stop downloads',
   deleteAll: 'Delete all',
   downloadStarting: 'Decrypting…',
-  downloadProgress: (received: number, total: number) =>
-    `${formatBytes(received)} of ${formatBytes(total)}`,
+  downloadProgress: (received: number, total: number) => `${size(received)} of ${size(total)}`,
   downloaded: 'Downloaded',
-  downloadedBurned: (name: string) => `Downloaded “${name}”. It was deleted from the drop.`,
+  downloadedBurned: (name: string) =>
+    `Downloaded “${isolate(name)}”. It was deleted from the drop.`,
   downloadCancelled: 'Cancelled',
   downloadEndedByBrowser:
     'The browser stopped this download, so the file stays in the drop. If you didn’t cancel it, the browser may be blocking downloads from this site: allow “Automatic downloads” in its settings for this site.',
   downloadStalled: 'Your browser stopped saving the file, so it was kept in the drop. Try again.',
   blobWarnTitle: 'Large download',
   blobWarnBody: (bytes: number) =>
-    `This browser has to hold the whole file (${formatBytes(bytes)}) in memory before saving it. On phones and older devices, large files may fail.`,
+    `This browser has to hold the whole file (${size(bytes)}) in memory before saving it. On phones and older devices, large files may fail.`,
   blobWarnConfirm: 'Download anyway',
-  deleteTitle: (name: string) => `Delete “${name}”?`,
+  deleteTitle: (name: string) => `Delete “${isolate(name)}”?`,
   deleteBody: 'Everyone with the password loses it. This can’t be undone.',
   deleteConfirm: 'Delete',
   deleteAllTitle: 'Delete every file?',
-  deleteAllBody: (files: number) =>
-    `${plural(files, 'file', 'files')} will be deleted for everyone with the password. This can’t be undone.`,
+  deleteAllBody: (files: number) => count('deleteAllBody', files),
   deleteAllConfirm: 'Delete all',
   deleteKeyHint: 'Deleting needs an upload key, like uploading.',
   deleteKeyNeeded: 'Enter an upload key to delete.',
-  deleted: (name: string) => `Deleted “${name}”`,
-  deletedAll: (files: number) => `Deleted ${plural(files, 'file', 'files')}`,
+  deleted: (name: string) => `Deleted “${isolate(name)}”`,
+  deletedAll: (files: number) => count('deletedAll', files),
 
   // ── Upload area ──
   uploadTitle: 'Upload',
@@ -121,27 +139,27 @@ export const strings = {
   keyChecking: 'Checking key…',
   keyIsDropCode: 'That’s a drop password, not an upload key. It wasn’t sent.',
   keyMalformed: 'That isn’t an upload key: keys start with “ddk_”. It wasn’t sent.',
-  keyOk: (remaining: number) => `Key accepted · up to ${formatBytes(remaining)} more`,
+  keyOk: (remaining: number) => `Key accepted · up to ${size(remaining)} more`,
   keyNeeded: 'Enter your upload key to upload files.',
   forgetKey: 'Forget key',
   keyForgotten: 'Upload key forgotten on this device.',
   ttlLabel: 'Delete after',
-  ttlOption: ttlLabel,
+  ttlOption: (seconds: number) => formatPeriod(seconds, LOCALE),
   burnLabel: 'Delete after the first download',
   burnHint: 'Expiry still applies if nobody downloads it.',
   dropzone: 'Drop files here',
   dropzoneOr: 'or',
   browse: 'Choose files',
-  maxFileSize: (bytes: number) => `Up to ${formatBytes(bytes)} per file`,
+  maxFileSize: (bytes: number) => `Up to ${size(bytes)} per file`,
   uploadQueued: 'Waiting…',
   uploadPreparing: 'Encrypting…',
-  uploadProgress: (sent: number, total: number) => `${formatBytes(sent)} of ${formatBytes(total)}`,
+  uploadProgress: (sent: number, total: number) => `${size(sent)} of ${size(total)}`,
   uploadDone: 'Uploaded',
   uploadCancelled: 'Cancelled',
   uploadPaused: 'Connection lost. Paused: it carries on when you’re back online.',
   uploadResuming: 'Resuming…',
-  retryUpload: 'Retry upload',
-  cancelUpload: 'Cancel upload',
+  retryUpload: (name: string) => `Retry upload: ${name}`,
+  cancelUpload: (name: string) => `Cancel upload: ${name}`,
   leaveWarning: 'Uploads are still running. Leaving cancels them.',
 
   // ── Errors (codes from shared/contract.ts and the client) ──
@@ -179,7 +197,10 @@ export const strings = {
     DECRYPT_FAILED: 'The file is damaged or was tampered with. Nothing was saved.',
   } satisfies Record<CryptoErrorCode, string>,
   rateLimitedFor: (seconds: number) =>
-    `Too many attempts. Please try again in ${formatDuration(seconds * 1000)}.`,
+    `Too many attempts. Please try again in ${duration(seconds * 1000)}.`,
   unknownError: 'Something went wrong. Please try again.',
   dismiss: 'Dismiss',
-} as const;
+};
+
+/** Every UI string, as each language gives it. */
+export type Messages = typeof en;

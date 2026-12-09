@@ -9,8 +9,8 @@ import { DropSession, type OpenStep } from '../core/session.ts';
 import { button, field, icons, setBusy, spinner, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { messageFor } from './errors.ts';
+import { strings } from './i18n/index.ts';
 import { solvePowInWorker } from './pow-client.ts';
-import { strings } from './strings.ts';
 
 export interface UnlockViewOptions {
   readonly api: ApiClient;
@@ -32,6 +32,8 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
     type: 'password',
     name: 'password',
     class: 'input input-mono',
+    // A generated code reads left to right; a custom password may be Arabic.
+    dir: 'auto',
     autocomplete: 'off',
     autocapitalize: 'none',
     autocorrect: 'off',

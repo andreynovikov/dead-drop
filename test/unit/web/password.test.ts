@@ -68,6 +68,66 @@ describe('checkPassword canonicalisation', () => {
     assert.equal(canonical('o0oo-iiii-llll-0000-1111'), '0000-1111-1111-0000-1111');
   });
 
+  describe('a code typed on another keyboard opens its drop (M11)', () => {
+    // Each case is the code 7KQ2-M9XA-PRWN-R4TD-H3VE, typed as someone on that keyboard might.
+    const fullWidth = (text: string): string =>
+      [...text]
+        .map((ch) =>
+          ch === ' '
+            ? String.fromCodePoint(0x3000)
+            : String.fromCodePoint((ch.codePointAt(0) ?? 0) + 0xfee0),
+        )
+        .join('');
+    const arabicIndic = (text: string, zero: number): string =>
+      text.replace(/[0-9]/g, (d) => String.fromCodePoint(zero + Number(d)));
+
+    test('full-width forms (a Chinese input method), the ideographic space included', () => {
+      assert.equal(canonical(fullWidth(code)), code);
+      assert.equal(canonical(fullWidth('7kq2 m9xa prwn r4td h3ve')), code);
+    });
+
+    test('Arabic-Indic and Extended Arabic-Indic (Persian, Urdu) digits', () => {
+      assert.equal(canonical(arabicIndic(code, 0x0660)), code);
+      assert.equal(canonical(arabicIndic(code, 0x06f0)), code);
+      assert.equal(canonical(arabicIndic('7kq2m9xaprwnr4tdh3ve', 0x0660)), code);
+    });
+
+    test('Cyrillic letters drawn like the Latin ones, either case', () => {
+      // К, М, Х, А, Р, Т, Н, Е are Cyrillic here; Q, 9, W, N, D, V have no look-alike.
+      const cyrillic = '7КQ2-М9ХА-РRWN-R4ТD-Н3VЕ';
+      assert.equal(canonical(cyrillic), code);
+      assert.equal(canonical(cyrillic.toLowerCase()), code);
+      // О (Cyrillic) is O, so 0; С is C, У is Y, В is B.
+      assert.equal(canonical('ОСУВ-0000-0000-0000-0000'), '0CYB-0000-0000-0000-0000');
+    });
+
+    test('other dashes: en dash, em dash, minus, full-width hyphen', () => {
+      for (const dash of [0x2013, 0x2014, 0x2212, 0x2010, 0xff0d].map((c) =>
+        String.fromCodePoint(c),
+      )) {
+        assert.equal(canonical(code.replaceAll('-', dash)), code, dash);
+      }
+    });
+
+    test('a custom password in those characters stays as typed: only the code check folds', () => {
+      for (const password of [
+        'كلمة سر ٧٣٩ للصندوق',
+        'Ｐａｓｓｗｏｒｄ ｆｏｒ ｔｈｅ ｄｒｏｐ ７',
+        'Мой тайный пароль 2026',
+        '秘密的投递箱密码 ２０２６ 年',
+      ]) {
+        const result = checkPassword(password);
+        assert.deepEqual(result, { ok: true, password, kind: 'custom' }, password);
+      }
+    });
+
+    test('a look-alike that isn’t in the alphabet keeps it a custom password', () => {
+      // Ы and Ж look like nothing in the code: 20 characters, but not a code.
+      const result = checkPassword('ЫЖQ2-M9XA-PRWN-R4TD-H3VE');
+      assert.equal(result.ok && result.kind, 'custom');
+    });
+  });
+
   test('strings with non-alphabet symbols are custom passwords, kept verbatim', () => {
     const result = checkPassword('UQ2V-M9XA-PRWN-R4TD-H3VE');
     assert.deepEqual(result, { ok: true, password: 'UQ2V-M9XA-PRWN-R4TD-H3VE', kind: 'custom' });

@@ -28,6 +28,15 @@ export function bytes(size: number, seed = 1): Buffer {
   return out;
 }
 
+/**
+ * A name as the page draws it inside a sentence (`Deleted “…”`, the delete dialog's title): between
+ * a first strong isolate and a pop directional isolate, so its direction can't reorder the words
+ * around it (M11). Labels (`aria-label`) carry names as they are.
+ */
+export function isolated(name: string): string {
+  return `${String.fromCodePoint(0x2068)}${name}${String.fromCodePoint(0x2069)}`;
+}
+
 export function passwordInput(page: Page): Locator {
   return page.getByLabel('Password', { exact: true });
 }

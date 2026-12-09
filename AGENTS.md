@@ -93,9 +93,11 @@ server/
                    embedded-web.ts is the page built into the single file (null here; the build fills it)
 web/
   index.html, styles.css, favicon.svg   Copied as-is into web/dist
-  src/core/        Browser business logic (crypto, password, PoW, API client, upload/download). No DOM.
-  src/ui/          DOM rendering and event wiring only. strings.ts holds every user-visible string,
-                   errors.ts maps error codes to them, components.ts has the shared widgets.
+  src/core/        Browser business logic (crypto, password, PoW, API client, upload/download, the
+                   language pick in locale.ts, number/size/duration formatting in format.ts). No DOM.
+  src/ui/          DOM rendering and event wiring only. i18n/ holds every user-visible string, one module
+                   per language (see Languages), errors.ts maps error codes to them, components.ts has the
+                   shared widgets.
                    stream-download.ts is the page side of the download worker; saver.ts picks stream or Blob.
                    base.ts gives the app's root URL (DD_BASE_PATH aware) and `appUrl()`
   src/workers/     Web workers: pow.ts (built to pow-worker.js); pow-protocol.ts holds its message types
@@ -145,6 +147,29 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - Inject time (`now()`), randomness and filesystem stats where behaviour depends on them, so tests stay
   deterministic.
 
+## Languages
+
+- The page speaks English, Spanish, Chinese (Simplified), Arabic (right to left) and Russian, picked in the
+  page from `navigator.languages` by `pickLocale()` (`web/src/core/locale.ts`), English when none matches.
+  The server never learns the language. The server's messages, the CLI and the docs stay English.
+- Every UI string lives in `web/src/ui/i18n/`: `en.ts` defines `Messages`, and `es.ts`, `zh-Hans.ts`,
+  `ar.ts` and `ru.ts` each `satisfies` it. **A new string goes into all five languages in the same
+  commit.** `test/unit/web/i18n.test.ts` fails on a text left in English, a string function without
+  samples, an argument the text doesn't show, or a missing plural form. Translations are drafts until a
+  native speaker has reviewed them (the plan's M11 lists which are).
+- Counts pick their words with `plural()` and a `PluralForms` table under `plurals` (Arabic has six forms,
+  Russian four), never `n === 1 ? … : …`. Numbers, sizes and durations go through `web/src/core/format.ts`,
+  whose functions take the locale and never fall back to the runtime's (in Node, the machine's language).
+- A file name, or any text from the user, inside a sentence the page draws goes through `isolate()` (FSI …
+  PDI), so its direction can't reorder the words around it. `aria-label`s take names as they are: they're
+  never drawn. A Latin-only field (an upload key) is `dir="ltr"`; the password field is `dir="auto"`; a file
+  name takes `nameDirection()`.
+- `web/styles.css` uses logical properties only (`margin-inline-start`, `inset-inline-end`,
+  `text-align: start`), so the Arabic page mirrors by itself; `test/unit/web/styles.test.ts` refuses `left`
+  and `right` outside a short allowlist.
+- The e2e suite pins `locale: 'en-US'` in `playwright.config.ts`, since Playwright otherwise takes the
+  machine's locale and the specs match English text. `e2e/i18n.spec.ts` opens contexts in the others.
+
 ## Security & privacy conventions (non-negotiable)
 
 - **Never log or persist** IP addresses, lookup IDs, drop keys, drop secrets, session tickets, upload keys,
@@ -159,7 +184,7 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - Strict CSP (`server/http/headers.ts`): no inline scripts or styles, no third-party origins. Build DOM with
   `h()` in `web/src/ui/dom.ts`. **Never use `innerHTML`** with dynamic content (decrypted names are untrusted).
 - API errors use the envelope `{ error: { code, message } }` with codes from `shared/contract.ts`. The UI maps
-  codes to text in `strings.ts`; it never shows raw server messages for known codes.
+  codes to text in `web/src/ui/i18n/`; it never shows raw server messages for known codes.
 - The server is the only writer of data files, except `keys.json`, which only the CLI writes. Writes are
   atomic: temp file, fsync, rename.
 - **Crypto format v1 is frozen.** Constants in the "Crypto format v1" block of `shared/contract.ts`, the
@@ -236,6 +261,11 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   (`DD_BLOB_FALLBACK_WARN_BYTES`), so a 5 MiB file shows the warning.
 - CSP violations surface as console errors in all four browsers (`e2e/smoke.spec.ts` proves it), so
   `pageWatch` fails any spec that causes one.
+- Text with a file name in a sentence carries bidi isolates: match it with `isolated(name)` from
+  `e2e/helpers.ts` (`` `Deleted “${isolated('a.txt')}”` ``). `e2e/i18n.spec.ts` covers the languages: the
+  pick from the browser, an Arabic drop end to end compared box by box with the English page, a code typed
+  on each language's keyboard, nothing wider than a phone, and screenshots of each language in light and
+  dark for review.
 - `npm run test:e2e:bundle` runs the whole suite against the single file: `e2e/server.ts` then starts each
   server and the CLI with `node dist/dead-drop.mjs` (`E2E_BUNDLE=1`), which serves its built-in page.
   First, `scripts/smoke-bundle.ts` runs a copy of the file in a temporary folder: `help`, `keys`, `serve`,

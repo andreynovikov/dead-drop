@@ -74,6 +74,26 @@ export function splitExtension(name: string): {
   return { base: name.slice(0, dot), extension: name.slice(dot) };
 }
 
+/** Letters of the scripts written right to left. */
+const RTL_LETTER =
+  /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}\p{Script=Yezidi}]/u;
+const LETTER = /\p{L}/u;
+
+/**
+ * The direction to draw a name in (M11). The page draws a name with an extension as two boxes, the
+ * part that gives way to an ellipsis and the extension (review L7), and two boxes match the way a
+ * browser lays out the whole name only in the direction of the base's last letter: "تقرير Q3
+ * report.txt" left to right, so ".txt" follows "report"; "تقرير.pdf" right to left. A name
+ * without an extension is one box: `auto` (its first letter), as for any text. No letter: `auto`.
+ */
+export function nameDirection(name: string): 'ltr' | 'rtl' | 'auto' {
+  const { base, extension } = splitExtension(name);
+  if (extension === '') return 'auto';
+  const last = [...base].reverse().find((ch) => LETTER.test(ch));
+  if (last === undefined) return 'auto';
+  return RTL_LETTER.test(last) ? 'rtl' : 'ltr';
+}
+
 /** Characters Windows forbids in file names, plus both path separators. */
 const FORBIDDEN_IN_FILE_NAMES = new Set(['/', '\\', ':', '*', '?', '"', '<', '>', '|']);
 const WINDOWS_DEVICE_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;

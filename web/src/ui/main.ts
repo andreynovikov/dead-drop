@@ -9,9 +9,9 @@ import { APP_ROOT, appUrl } from './base.ts';
 import { alert, button, spinner, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { type DropView, dropView, IDLE_LOCK_MS } from './drop-view.ts';
+import { applyLocale, strings } from './i18n/index.ts';
 import { Saver } from './saver.ts';
 import { StreamDownloads } from './stream-download.ts';
-import { strings } from './strings.ts';
 import { unlockView } from './unlock-view.ts';
 
 function header(): HTMLElement {
@@ -110,5 +110,6 @@ function start(root: HTMLElement): void {
   load();
 }
 
+applyLocale(document.documentElement);
 const root = document.getElementById('app');
 if (root) start(root);

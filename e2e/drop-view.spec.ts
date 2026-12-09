@@ -8,6 +8,7 @@ import {
   enterKey,
   fileList,
   fileRow,
+  isolated,
   openDrop,
   openNewDrop,
   passwordInput,
@@ -170,13 +171,15 @@ test('a page leaving for the back/forward cache locks first, leaving no dialog o
     .getByRole('button', { name: 'Delete gone-soon.txt' })
     .click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByText('Deleted “gone-soon.txt”')).toBeVisible();
+  await expect(page.getByText(`Deleted “${isolated('gone-soon.txt')}”`)).toBeVisible();
   // Toasts go after 5 s: the clock stops, so this one is still up when the page leaves.
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
   await fileRow(page, 'still-here.txt')
     .getByRole('button', { name: 'Delete still-here.txt' })
     .click();
-  await expect(page.getByRole('dialog', { name: 'Delete “still-here.txt”?' })).toBeVisible();
+  await expect(
+    page.getByRole('dialog', { name: `Delete “${isolated('still-here.txt')}”?` }),
+  ).toBeVisible();
 
   // What a browser dispatches as it puts the page in its back/forward cache. (Playwright's
   // browsers keep no page there; the next test makes Chromium do it.)

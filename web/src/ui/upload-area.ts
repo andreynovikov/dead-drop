@@ -7,15 +7,14 @@
 import type { PublicConfig } from '../../../shared/contract.ts';
 import { ApiClientError } from '../core/api.ts';
 import { displayName } from '../core/filename.ts';
-import { formatBytes } from '../core/format.ts';
 import type { DropSession } from '../core/session.ts';
 import { uploadFile } from '../core/upload.ts';
 import { uploadKeyFormat } from '../core/upload-key.ts';
 import { button, field, icons, progressBar, showFileName, toast } from './components.ts';
 import { h, uid } from './dom.ts';
 import { codeOf, keyFormatProblem, messageFor } from './errors.ts';
+import { strings } from './i18n/index.ts';
 import { forgetUploadKey, loadUploadKey, saveUploadKey } from './settings.ts';
-import { strings } from './strings.ts';
 import { holdWakeLock } from './wake-lock.ts';
 
 /** How often a paused upload tries again while the browser believes it is online. */
@@ -73,6 +72,7 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     type: 'password',
     name: 'upload-key',
     class: 'input input-mono',
+    dir: 'ltr', // a key is Latin: it reads left to right on an Arabic page too
     autocomplete: 'off',
     autocapitalize: 'none',
     autocorrect: 'off',
@@ -263,12 +263,12 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     const cancel = button(icons.x(), {
       variant: 'ghost',
       size: 'icon',
-      attrs: { 'aria-label': `${strings.cancelUpload}: ${name}` },
+      attrs: { 'aria-label': strings.cancelUpload(name) },
     });
     const retry = button([icons.refresh(), strings.retry], {
       variant: 'outline',
       size: 'sm',
-      attrs: { 'aria-label': `${strings.retryUpload}: ${name}` },
+      attrs: { 'aria-label': strings.retryUpload(name) },
     });
     const el = h(
       'li',
@@ -277,7 +277,7 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
         'div',
         { class: 'upload-head' },
         nameEl,
-        h('span', { class: 'file-size' }, formatBytes(file.size)),
+        h('span', { class: 'file-size' }, strings.fileSize(file.size)),
         retry,
         cancel,
       ),

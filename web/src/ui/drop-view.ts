@@ -10,8 +10,8 @@ import { alert, button, clearToasts, closeDialogs, confirmDialog, icons } from '
 import { h } from './dom.ts';
 import { isAbort } from './errors.ts';
 import { fileListView } from './file-list.ts';
+import { strings } from './i18n/index.ts';
 import type { Saver } from './saver.ts';
-import { strings } from './strings.ts';
 import { type UploadArea, uploadArea } from './upload-area.ts';
 
 export const REFRESH_MS = 20_000;

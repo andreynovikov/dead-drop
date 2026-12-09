@@ -58,6 +58,9 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   use: {
     baseURL,
+    // The specs match English text. Without a pin, Playwright takes the machine's locale (which
+    // may be Russian), and the page follows it (M11). e2e/i18n.spec.ts sets others per test.
+    locale: 'en-US',
     ignoreHTTPSErrors: NGINX,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',

@@ -7,8 +7,8 @@ import { BlobSink, type DownloadSink, type SinkFactory } from '../core/download.
 import { safeFileName } from '../core/filename.ts';
 import { confirmDialog } from './components.ts';
 import { h } from './dom.ts';
+import { strings } from './i18n/index.ts';
 import type { StreamDownloads } from './stream-download.ts';
-import { strings } from './strings.ts';
 
 export type DownloadMode = 'stream' | 'blob';
 

@@ -9,6 +9,7 @@ import {
   download,
   fileList,
   fileRow,
+  isolated,
   openDrop,
   readDownload,
   type Saved,
@@ -91,7 +92,7 @@ test('a burn file disappears from both lists after one download; a keep file sta
   const saved = await download(page, burn.name);
   expect(sha256(saved.bytes)).toBe(sha256(burn.buffer));
   await expect(
-    page.getByText(`Downloaded “${burn.name}”. It was deleted from the drop.`),
+    page.getByText(`Downloaded “${isolated(burn.name)}”. It was deleted from the drop.`),
   ).toBeVisible();
   await dismissBurned(page, burn.name);
 
@@ -170,7 +171,7 @@ test('deleting needs an upload key and a confirmation, for one file and for all'
   await openDrop(page, password);
   const deleteOne = () =>
     fileRow(page, 'one.txt').getByRole('button', { name: 'Delete one.txt' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Delete “one.txt”?' });
+  const dialog = page.getByRole('dialog', { name: `Delete “${isolated('one.txt')}”?` });
   await deleteOne();
   await expect(
     dialog.getByText('Everyone with the password loses it.', { exact: false }),
@@ -202,7 +203,7 @@ test('deleting needs an upload key and a confirmation, for one file and for all'
   await deleteOne();
   await dialog.getByLabel('Upload key').fill(uploadKey());
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByText('Deleted “one.txt”')).toBeVisible();
+  await expect(page.getByText(`Deleted “${isolated('one.txt')}”`)).toBeVisible();
   await expect(fileRow(page, 'one.txt')).toHaveCount(0);
 
   // The uploader has a key in its upload area, so "Delete all" only asks for confirmation.
@@ -238,7 +239,7 @@ test('a name with a lone surrogate saves under a well-formed name, and only then
   expect(saved.name).toMatch(/^lone.*\.txt$/);
   expect(sha256(saved.bytes)).toBe(sha256(content));
   await expect(
-    page.getByText(`Downloaded “${shown}”. It was deleted from the drop.`),
+    page.getByText(`Downloaded “${isolated(shown)}”. It was deleted from the drop.`),
   ).toBeVisible();
   await dismissBurned(page, shown);
 });

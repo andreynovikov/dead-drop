@@ -22,6 +22,10 @@ const common: BuildOptions = {
   minify: !watchMode,
   sourcemap: watchMode ? 'linked' : false,
   legalComments: 'none',
+  // The translations (M11) go out as UTF-8, which the server declares for every script, rather
+  // than as \u escapes: six bytes for each Cyrillic, Arabic or Chinese character instead of two
+  // or three.
+  charset: 'utf8',
   logLevel: 'info',
 };
 
