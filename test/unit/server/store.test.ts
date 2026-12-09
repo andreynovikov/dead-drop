@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import {
+  type FileHandle,
+  mkdir,
+  mkdtemp,
+  open as openFile,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { DROPS_DIR } from '../../../server/domain/instance.ts';
@@ -232,6 +241,39 @@ describe('Store', () => {
     assert.deepEqual(await ls(drop), [`${kept.id}.bin`, `${kept.id}.json`].sort());
     assert.deepEqual(store.totals(), { files: 1, bytes: 10 });
     assert.deepEqual(store.keyQuotaUsage('k1'), { files: 1, bytes: 10 });
+  });
+
+  test('deleteFile syncs the folder once both files are gone (review I3)', async () => {
+    const drop = newDropKey();
+    const gone = sampleRecord(clock.now(), { size: 20 });
+    await writeDropFile(dataDir, drop, gone);
+    const { store } = await open();
+    const folder = join(dataDir, DROPS_DIR, drop);
+    const handle = await openFile(devNull, 'r');
+    const proto = Object.getPrototypeOf(handle) as { sync: FileHandle['sync'] };
+    await handle.close();
+    const sync = proto.sync;
+    // What the folder held at each fsync of a folder.
+    const seen: string[][] = [];
+    proto.sync = async function (this: FileHandle) {
+      if ((await this.stat()).isDirectory()) seen.push(await readdir(folder));
+      return sync.call(this);
+    };
+    try {
+      await store.deleteFile(drop, gone.id);
+    } finally {
+      proto.sync = sync;
+    }
+    assert.deepEqual(seen, [[]]);
+  });
+
+  test('deleteFile doesn’t mind a folder the sweeper removed first', async () => {
+    const drop = newDropKey();
+    const gone = sampleRecord(clock.now(), { size: 20 });
+    await writeDropFile(dataDir, drop, gone);
+    const { store } = await open();
+    await rm(join(dataDir, DROPS_DIR, drop), { recursive: true });
+    assert.equal((await store.deleteFile(drop, gone.id))?.id, gone.id);
   });
 
   test('rebuild deletes the files of purged keys instead of indexing them', async () => {

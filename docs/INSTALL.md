@@ -670,6 +670,11 @@ dd-compose up -d --build
 sudo npm ci --ignore-scripts --no-audit --no-fund && sudo npm run build && sudo systemctl restart dead-drop
 ```
 
+The image's base, `node:24-alpine`, is pinned by digest in the Dockerfile (`NODE_IMAGE`), so a rebuild
+changes only what `git pull` brought. To take Node's and Alpine's security fixes before a release moves the
+pin, build on today's tag: `dd-compose build --build-arg NODE_IMAGE=node:24-alpine` (Option B: the same
+argument to `docker build`).
+
 On restart the server stops accepting connections, gives requests in flight up to 8 seconds, saves its
 counters and exits. Uploads and downloads in progress at that moment usually fail and have to be started
 again (the page retries each request for only a few seconds). Opened drops stay open: the new process

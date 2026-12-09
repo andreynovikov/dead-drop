@@ -8,10 +8,11 @@
  *  - .json without .bin, unparsable, or with a .bin of the wrong size is corrupt → deleted.
  */
 import { mkdir, readdir, rmdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { DropUsage, FileInfo } from '../../shared/contract.ts';
 import { cipherSize } from '../../shared/layout.ts';
 import {
+  fsyncDir,
   isNotFound,
   readJsonFile,
   removeFile,
@@ -267,8 +268,9 @@ export class Store {
 
   /**
    * Removes a published file from the index and the disk. The record goes first: a crash in
-   * between leaves an orphan .bin, which the next rebuild deletes. Empty drop folders are left to
-   * the sweeper and the rebuild, so this never races an upload creating a file in the same drop.
+   * between leaves an orphan .bin, which the next rebuild deletes. Then the folder is synced, or a
+   * power cut could bring the file back (review I3). Empty drop folders are left to the sweeper
+   * and the rebuild, so this never races an upload creating a file in the same drop.
    */
   deleteFile(dropKey: string, fileId: string): Promise<IndexedFile | undefined> {
     return this.exclusive(dropKey, fileId, async () => {
@@ -277,6 +279,10 @@ export class Store {
       const { record: recordPath, bin } = this.paths(dropKey, fileId);
       await removeFile(recordPath);
       await removeFile(bin);
+      // The sweeper may have removed the emptied folder already: then there's nothing to sync.
+      await fsyncDir(dirname(recordPath)).catch((err: unknown) => {
+        if (!isNotFound(err)) throw err;
+      });
       return record;
     });
   }

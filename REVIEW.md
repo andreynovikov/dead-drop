@@ -51,7 +51,7 @@ File references are `path:line` at `c139b29`.
 | L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Fixed                                               |
 | I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Fixed                                               |
 | I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Fixed                                               |
-| I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open                                                |
+| I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Fixed (4 of 5); version kept                        |
 | D   | —        | Docs                | Documentation drift                                                                        | Fixed                                               |
 | T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    | Fixed                                               |
 | X   | —        | Maintainability     | Duplicated quota logic, dead code, inconsistent error logging                              | Fixed                                               |
@@ -832,6 +832,25 @@ an existing ID for another file in the same drop: the row keeps the old name whi
 the other file. Key the cache by `id + fileSalt + meta`.
 
 ### I3. Smaller items
+
+**Status:** Fixed, but for the version, kept by decision. **Purge vs complete:** `publish`
+(`server/domain/uploads.ts`) checks whether its key was purged at the hand-over to the store. Nothing is
+awaited between that check and `addRecord`, so a purge either stops the publish there or finds the file in the
+store. A stopped publish removes its `.bin` and record and answers `KEY_INVALID`, as a key check does. The
+purge's abort could also delete the `.part` while it was being fsynced; the `stat` that followed then made it
+answer `INTERNAL`. That ENOENT now answers `KEY_INVALID` too. Test: `test/integration/keys.test.ts` holds the
+publish at its first fsync (the `.part`) and at its second (the record), purges the key, then lets it finish:
+`KEY_INVALID`, no file listed, nothing of it on disk. On the old code the first window answered `INTERNAL` and
+the second published the file. **Deletes:** `deleteFile` (`server/domain/store.ts`) syncs the drop folder
+after removing the record and `.bin`; a folder the sweeper removed first is fine. Tests in
+`test/unit/server/store.test.ts` see one folder fsync, with the folder already empty, and a delete into a
+removed folder; checked by mutation. **Version:** kept in `/healthz`: `/api/v1/config` gives the same version
+to anyone, so dropping it from `/healthz` would hide nothing, and the README offers `/healthz` to check what's
+deployed. **Base image:** both stages build from `NODE_IMAGE`, `node:24-alpine` pinned by its index digest
+(amd64 and arm64 alike); docs/INSTALL.md §10.3 says how to build on today's tag instead. **Health check:**
+busybox's `wget` replaces a Node process. In a container it took under 1 ms a check against about 115 ms (130
+ms of CPU) for Node. The image was healthy at the root, under `/drop` and under `/drop/`, and `wget` exits 1
+on a 404 and on a refused connection.
 
 - **Purge vs complete:** a `complete` that passed its key check before a `--purge` can publish after the
   purge took its file list (`server/domain/uploads.ts:257-296`); the sweeper deletes it within a minute.

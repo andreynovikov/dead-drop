@@ -3,9 +3,9 @@
  */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdtemp, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { devNull, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -19,7 +19,16 @@ import {
 } from '../../shared/contract.ts';
 import { addKeyWithCli, runKeys } from '../helpers/cli.ts';
 import { TestClock } from '../helpers/clock.ts';
-import { begin, cancel, openDrop } from '../helpers/drops.ts';
+import {
+  assertLogsFree,
+  begin,
+  cancel,
+  complete,
+  dropSecrets,
+  openDrop,
+  rejectsWith,
+  sendChunks,
+} from '../helpers/drops.ts';
 import { newDropKey, sampleRecord, writeDropFile, writeInstanceFile } from '../helpers/fixtures.ts';
 import { startTestServer, type TestServer } from '../helpers/server.ts';
 
@@ -267,4 +276,66 @@ describe('key checks are rate limited', () => {
     const limited = await checkKey(server, key);
     assert.deepEqual([limited.status, limited.code], [429, 'RATE_LIMITED']);
   });
+});
+
+describe('a purge while an upload is being published', () => {
+  // publish() fsyncs the .part, renames it to .bin, then writes the record, whose temp file is the
+  // second fsync. A purge can land in either window.
+  const windows = [
+    [1, 'the .part is fsynced'],
+    [2, 'the record is written'],
+  ] as const;
+  for (const [fsync, window] of windows) {
+    test(`wins while ${window}: the upload is refused and leaves nothing (review I3)`, async () => {
+      let key = '';
+      const server = await startTestServer({
+        setup: async (dir) => {
+          key = (await addKeyWithCli(dir, 'mallory')).key;
+        },
+      });
+      const handle = await open(devNull, 'r');
+      const proto = Object.getPrototypeOf(handle) as { sync: (...args: unknown[]) => unknown };
+      await handle.close();
+      const sync = proto.sync;
+      try {
+        const drop = await openDrop(server);
+        const { uploadId, fileId } = await begin(drop, key, 10);
+        await sendChunks(drop, uploadId, 10);
+
+        // That fsync waits until the purge has run (the keys CLI's own fsyncs come after it).
+        let calls = 0;
+        let reached = (): void => undefined;
+        const atFsync = new Promise<void>((resolve) => {
+          reached = resolve;
+        });
+        let purged = (): void => undefined;
+        const purgeDone = new Promise<void>((resolve) => {
+          purged = resolve;
+        });
+        proto.sync = function (this: unknown, ...args: unknown[]) {
+          if (++calls !== fsync) return sync.apply(this, args);
+          reached();
+          return purgeDone.then(() => sync.apply(this, args));
+        };
+        const completing = complete(drop, key, uploadId);
+        await atFsync;
+        assert.equal((await runKeys(server.dataDir, ['revoke', 'mallory', '--purge'])).code, 0);
+        await server.services.keys.reload();
+        purged();
+
+        await rejectsWith(completing, 'KEY_INVALID');
+        assert.deepEqual(await server.services.store.listFiles(drop.dropKey), []);
+        const folder = dirname(server.services.store.paths(drop.dropKey, fileId).bin);
+        // No .part, .bin, record or temp file of it.
+        assert.deepEqual(
+          (await readdir(folder)).filter((name) => name.startsWith(fileId)),
+          [],
+        );
+        assertLogsFree(server, [key, uploadId, fileId, ...dropSecrets(drop)]);
+      } finally {
+        proto.sync = sync;
+        await server.close();
+      }
+    });
+  }
 });

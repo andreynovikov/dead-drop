@@ -130,6 +130,9 @@ async function createPart(path: string): Promise<FileHandle> {
   }
 }
 
+const revokedError = (): ApiError =>
+  new ApiError('KEY_INVALID', 'The upload key was revoked; the upload was cancelled');
+
 function isNoSpace(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOSPC';
 }
@@ -410,7 +413,18 @@ export class UploadService {
       await this.abort(upload, 'error');
       await removeFile(paths.bin);
       if (isNoSpace(err)) throw new ApiError('DISK_LOW', 'The server is out of disk space');
+      // A purge removed the .part mid-way (abortKey): that is the answer, not the ENOENT it caused.
+      if (this.purged(request.keyId)) throw revokedError();
       throw err;
+    }
+    // A purge that began while the file was written took its file list without it, and abortKey
+    // can't stop a publish half-way: so the hand-over checks, with nothing awaited between this
+    // check and addRecord. A purge from then on finds the file in the store (review I3).
+    if (this.purged(request.keyId)) {
+      await this.abort(upload, 'key');
+      await removeFile(paths.record);
+      await removeFile(paths.bin);
+      throw revokedError();
     }
     // Synchronous hand-over from reservation to stored file: quotas never double-count or gap.
     this.release(upload);
@@ -563,7 +577,12 @@ export class UploadService {
     await this.abort(upload, 'key');
     throw status === 'expired'
       ? new ApiError('KEY_EXPIRED', 'The upload key expired; the upload was cancelled')
-      : new ApiError('KEY_INVALID', 'The upload key was revoked; the upload was cancelled');
+      : revokedError();
+  }
+
+  /** Whether the key was revoked with --purge, which deletes its files and aborts its uploads. */
+  private purged(keyId: string): boolean {
+    return this.options.keys.get(keyId)?.purge === true;
   }
 
   private release(upload: Upload): void {
