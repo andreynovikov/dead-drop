@@ -1,8 +1,8 @@
 # The public demo at https://demo.dead-drop.space (deploy/demo/README.md): the published image with
 # limits low enough that it can't serve as a real exchange. Small files, gone within the hour.
 #
-#   sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml up -d
-#   sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml exec dead-drop dead-drop keys list
+#   sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml up -d
+#   sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml exec dead-drop dead-drop keys list
 #
 # Settings are DD_* variables (implementation_plan.md §6); unknown DD_* names stop the server.
 # The landing page (deploy/demo/site/index.html) quotes the file size and expiry: change it with them.

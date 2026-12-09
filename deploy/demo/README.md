@@ -6,20 +6,22 @@ This folder holds everything specific to it; the rest is the ordinary install fr
 [docs/INSTALL.md](../../docs/INSTALL.md).
 
 ```
-dead-drop.space, www  ──▶ nginx ──▶ /var/www/dead-drop.space   landing page + demo-key.txt
+dead-drop.space, www  ──▶ nginx ──▶ /www/dead-drop.space/deploy/demo/site   landing page + demo-key.txt
 demo.dead-drop.space  ──▶ nginx ──▶ 127.0.0.1:8080 ──▶ container andreygnovikov/dead-drop
 daily timer ──▶ rotate-demo-key.sh ──▶ `keys add` in the container ──▶ demo-key.txt
 ```
 
-| File                                         | What it is                                                              |
-| -------------------------------------------- | ----------------------------------------------------------------------- |
-| `compose.yml`                                | The app: the published image, with the demo's limits                    |
-| `site/`                                      | The landing page (static: HTML, CSS, one script). Add `web/favicon.svg` |
-| `nginx/dead-drop.space.conf`                 | nginx for the landing page (and `www`, which redirects to it)           |
-| `rotate-demo-key.sh`                         | Adds a new public upload key and writes it to `demo-key.txt`            |
-| `systemd/dead-drop-demo-key.{service,timer}` | Run the rotation daily at 04:00 UTC                                     |
+| File                                         | What it is                                                    |
+| -------------------------------------------- | ------------------------------------------------------------- |
+| `compose.yml`                                | The app: the published image, with the demo's limits          |
+| `site/`                                      | The landing page (static: HTML, CSS, one script)              |
+| `nginx/dead-drop.space.conf`                 | nginx for the landing page (and `www`, which redirects to it) |
+| `rotate-demo-key.sh`                         | Adds a new public upload key and writes it to `demo-key.txt`  |
+| `systemd/dead-drop-demo-key.{service,timer}` | Run the rotation daily at 04:00 UTC                           |
 
-The demo's own nginx site is the shipped `deploy/nginx/dead-drop.conf` with its name put in (step 5).
+The repository is checked out in `/www/dead-drop.space`, like the VPS's other sites, and nginx serves the
+landing page straight from its `deploy/demo/site/` (the icon from `web/`), so `git pull` updates it. The
+demo's own nginx site is the shipped `deploy/nginx/dead-drop.conf` with its name put in (step 5).
 
 ## The demo's limits
 
@@ -43,7 +45,7 @@ with a copy button. Visitors paste it into the demo once; the page remembers it.
 - Every visitor shares that key, so its quotas are the demo's quotas, and the per-address limits keep one
   visitor from spending them alone.
 - `rotate-demo-key.sh` adds a new key every day, valid for two days, and writes it to
-  `/var/www/dead-drop.space/demo-key.txt`, which the landing page reads. A key copied elsewhere stops
+  `deploy/demo/site/demo-key.txt` in the checkout (git ignores it), which the landing page reads. A key copied elsewhere stops
   working within two days, and each new key starts with a fresh daily volume. The previous key keeps
   working for a day, so visitors with it remembered aren't cut off at once, and one failed run breaks
   nothing. After that, a returning visitor sees "This upload key has expired" and copies the new one.
@@ -70,17 +72,17 @@ docker compose version            # the Compose plugin must answer
 sudo apt-get install -y nginx certbot git
 ```
 
-**2. The code.** The paths in the script and the timer assume `/opt/dead-drop`:
+**2. The code.** The script, the timer and the nginx config expect it in `/www/dead-drop.space`:
 
 ```sh
-sudo git clone https://github.com/andreynovikov/dead-drop.git /opt/dead-drop
+sudo git clone https://github.com/andreynovikov/dead-drop.git /www/dead-drop.space
 ```
 
 **3. The app.** If port 8080 is taken on the VPS, change it in `compose.yml` and in step 5's file.
 
 ```sh
-sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml up -d
-sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml ps     # healthy within ~30 s
+sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml up -d
+sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml ps     # healthy within ~30 s
 curl -s http://127.0.0.1:8080/healthz
 ```
 
@@ -109,7 +111,7 @@ sudo rm /etc/nginx/conf.d/acme-bootstrap.conf
 **5. The nginx sites.**
 
 ```sh
-cd /opt/dead-drop
+cd /www/dead-drop.space
 sed 's/drop\.example\.com/demo.dead-drop.space/g' deploy/nginx/dead-drop.conf \
   | sudo tee /etc/nginx/conf.d/demo.dead-drop.space.conf >/dev/null
 sudo cp deploy/demo/nginx/dead-drop.space.conf /etc/nginx/conf.d/
@@ -117,38 +119,31 @@ sudo nginx -t && sudo systemctl reload nginx
 sudo certbot renew --dry-run
 ```
 
-**6. The landing page.**
+**6. The key rotation.** The first run publishes the first key:
 
 ```sh
-sudo install -d /var/www/dead-drop.space
-sudo cp /opt/dead-drop/deploy/demo/site/* /opt/dead-drop/web/favicon.svg /var/www/dead-drop.space/
-```
-
-**7. The key rotation.** The first run publishes the first key:
-
-```sh
-sudo cp /opt/dead-drop/deploy/demo/systemd/dead-drop-demo-key.* /etc/systemd/system/
+sudo cp /www/dead-drop.space/deploy/demo/systemd/dead-drop-demo-key.* /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl start dead-drop-demo-key.service
 sudo systemctl enable --now dead-drop-demo-key.timer
 curl -s https://dead-drop.space/demo-key.txt          # ddk_…
 ```
 
-**8. Check it.** Open `https://dead-drop.space`, copy the key, open the demo, press _Generate_ and _Open
+**7. Check it.** Open `https://dead-drop.space`, copy the key, open the demo, press _Generate_ and _Open
 drop_, paste the key and upload a small image. Open the same code in a private window and download it.
 Then try a file over 1 MB: it is refused before any upload starts. `curl -sI https://demo.dead-drop.space/`
 should show HSTS and the app's CSP (INSTALL.md §7 has the full checklist).
 
 ## Running it
 
-| Task                    | Command                                                                                                                              |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Update the landing page | `sudo git -C /opt/dead-drop pull && sudo cp /opt/dead-drop/deploy/demo/site/* /var/www/dead-drop.space/`                             |
-| Upgrade the app         | Change the image's version in `compose.yml`, pull, then `sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml up -d`        |
-| Change a limit          | Edit `compose.yml` (and the landing page's text), then `up -d` as above                                                              |
-| Logs                    | `sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml logs --tail 50`; the rotation's in `journalctl -u dead-drop-demo-key` |
-| Keys                    | `sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml exec dead-drop dead-drop keys list`                                   |
-| Publish a new key now   | `sudo systemctl start dead-drop-demo-key`                                                                                            |
+| Task                    | Command                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Update the landing page | `sudo git -C /www/dead-drop.space pull`                                                                                                    |
+| Upgrade the app         | Change the image's version in `compose.yml`, pull, then `sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml up -d`        |
+| Change a limit          | Edit `compose.yml` (and the landing page's text), then `up -d` as above                                                                    |
+| Logs                    | `sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml logs --tail 50`; the rotation's in `journalctl -u dead-drop-demo-key` |
+| Keys                    | `sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml exec dead-drop dead-drop keys list`                                   |
+| Publish a new key now   | `sudo systemctl start dead-drop-demo-key`                                                                                                  |
 
 `keys list` grows by one key a day. The CLI can't remove records, and expired keys cost nothing.
 
@@ -161,5 +156,5 @@ revoke the old one with its files at once:
 
 ```sh
 sudo systemctl start dead-drop-demo-key
-sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml exec dead-drop dead-drop keys revoke demo-YYYY-MM-DD-HHMMSS --purge
+sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml exec dead-drop dead-drop keys revoke demo-YYYY-MM-DD-HHMMSS --purge
 ```

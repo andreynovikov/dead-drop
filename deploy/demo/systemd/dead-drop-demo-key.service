@@ -7,4 +7,4 @@ After=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/dead-drop/deploy/demo/rotate-demo-key.sh
+ExecStart=/www/dead-drop.space/deploy/demo/rotate-demo-key.sh

@@ -9,8 +9,8 @@
 # Settings, if the paths differ: COMPOSE_FILE (the demo's Compose file) and KEY_FILE.
 set -eu
 
-COMPOSE_FILE=${COMPOSE_FILE:-/opt/dead-drop/deploy/demo/compose.yml}
-KEY_FILE=${KEY_FILE:-/var/www/dead-drop.space/demo-key.txt}
+COMPOSE_FILE=${COMPOSE_FILE:-/www/dead-drop.space/deploy/demo/compose.yml}
+KEY_FILE=${KEY_FILE:-/www/dead-drop.space/deploy/demo/site/demo-key.txt}
 
 label="demo-$(date -u +%Y-%m-%d-%H%M%S)"
 # The key is the only thing on stdout; the CLI's message goes to stderr (the journal). -T keeps a
