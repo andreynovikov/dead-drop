@@ -44,9 +44,9 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
   built-ins (`http`, `crypto`, `fs`, `node:test`) and WebCrypto in the browser.
 - Dev-only tools (pinned exact versions): `typescript` (7.x, type checking only), `esbuild` (browser bundle),
   `@biomejs/biome` (lint + format), `@playwright/test`, `@types/node`.
-- Playwright is pinned to **1.64.1** because it matches the browsers cached in `~/.cache/ms-playwright`
-  (chromium-1248, firefox-1555, webkit-2370). To upgrade, bump the version, then run `npx playwright install`.
-  CI installs the browsers of whatever version is pinned, so a Dependabot bump needs only the local install.
+- Playwright's version is pinned exactly, and each version needs its own browser builds in
+  `~/.cache/ms-playwright` (listed in `node_modules/playwright-core/browsers.json`). After a bump, whether by
+  hand or from Dependabot, run `npx playwright install` once. CI installs the browsers on every run.
 - **Dependabot** (`.github/dependabot.yml`) proposes updates every Monday: npm (minor and patch grouped, a
   week's cooldown, `@types/node` held at 24.x), the workflows' actions (pinned by commit SHA, with the
   version in a comment), and the Dockerfile's base image, which both stages pin by digest. The nginx image
