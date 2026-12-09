@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { Route } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { CLOSED_URL, NGINX, serverLogPath, uploadKey } from './env.ts';
 import { expect, test } from './fixtures.ts';
 import {
@@ -240,4 +240,128 @@ test('Back to a drop left open brings it back locked, in Chromium with its back/
   } finally {
     await browser.close();
   }
+});
+
+const MINUTE = 60_000;
+/** The page checks its idle clock every 5 s, so the lock comes up to that long after the limit. */
+const PAST_LIMIT = MINUTE + 5_000;
+const IDLE_LOCKED =
+  'Drop locked after 15 minutes without use. Its keys were cleared from this page.';
+
+/** Makes the page hidden or visible as far as the page can tell, as a switch of tabs would. */
+async function setVisibility(page: Page, state: 'hidden' | 'visible'): Promise<void> {
+  await page.evaluate((value) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+}
+
+test('a drop nobody uses for 15 minutes locks itself, hidden or not, and input puts that off', async ({
+  page,
+}) => {
+  const password = await uploadFromNode([{ name: 'idle-name.txt', buffer: bytes(100, 10) }], {
+    burn: false,
+  });
+  await page.clock.install();
+  await openDrop(page, password);
+  await expect(fileRow(page, 'idle-name.txt')).toBeVisible();
+  // From here, time passes only on demand.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  const drop = page.getByRole('heading', { name: 'Your drop' });
+
+  await page.clock.runFor(14 * MINUTE);
+  await expect(drop).toBeVisible();
+  await page.keyboard.press('Shift');
+  await page.clock.runFor(14 * MINUTE);
+  await expect(drop).toBeVisible();
+  await page.getByRole('button', { name: 'Refresh the file list' }).click();
+
+  // The tab goes to the background: the clock goes on.
+  await setVisibility(page, 'hidden');
+  await page.clock.runFor(14 * MINUTE);
+  await expect(drop).toBeVisible();
+  await page.clock.runFor(PAST_LIMIT);
+  await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
+  expect(await page.content()).not.toContain('idle-name');
+  // Its message waits for the user, rather than come and go unseen.
+  await page.clock.runFor(MINUTE);
+  await expect(page.getByText(IDLE_LOCKED)).toHaveCount(0);
+  await setVisibility(page, 'visible');
+  await expect(page.getByText(IDLE_LOCKED)).toBeVisible();
+});
+
+test('an upload in progress keeps an idle drop open, and the 15 minutes start when it ends', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await openNewDrop(page);
+  await enterKey(page, uploadKey());
+  const held: Route[] = [];
+  await page.route(CHUNK_PUT, (route) => {
+    held.push(route);
+  });
+  await chooseFiles(page, [
+    { name: 'slow.bin', mimeType: 'application/octet-stream', buffer: bytes(1000, 12) },
+  ]);
+  const item = uploadItems(page).first();
+  await expect(item).toHaveAttribute('data-state', 'running');
+  await expect.poll(() => held.length).toBe(1);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  const drop = page.getByRole('heading', { name: 'Your drop' });
+
+  await page.clock.runFor(20 * MINUTE);
+  await expect(drop).toBeVisible();
+  await expect(item).toHaveAttribute('data-state', 'running');
+  for (const route of held) await route.continue();
+  await expect(item).toHaveAttribute('data-state', 'done');
+
+  await page.clock.runFor(14 * MINUTE);
+  await expect(drop).toBeVisible();
+  await page.clock.runFor(PAST_LIMIT);
+  await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
+});
+
+test('after a sleep past 15 minutes, the first key or a return to the tab locks the drop', async ({
+  page,
+}) => {
+  const password = await uploadFromNode([{ name: 'kept-awake.txt', buffer: bytes(100, 13) }], {
+    burn: false,
+  });
+  await page.clock.install();
+  await openDrop(page, password);
+  await fileRow(page, 'kept-awake.txt')
+    .getByRole('button', { name: 'Delete kept-awake.txt' })
+    .focus();
+  // The key would reach the button even once it left the page: the browser picks an event's
+  // path before it dispatches. A handler of the drop's that listened for keys would then run.
+  await page.evaluate(() => {
+    document.activeElement?.addEventListener('keydown', () => {
+      document.documentElement.dataset.reached = 'yes';
+    });
+  });
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(now + 1_000);
+  // The device slept for 20 minutes: the clock moved on, and no timer has run since.
+  await page.clock.setSystemTime(now + 20 * MINUTE);
+
+  // Enter, on the focused Delete button.
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
+  await expect(page.getByText(IDLE_LOCKED)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('html[data-reached]')).toHaveCount(0);
+  expect(await page.content()).not.toContain('kept-awake');
+
+  await page.clock.resume();
+  await openDrop(page, password);
+  await expect(fileRow(page, 'kept-awake.txt')).toBeVisible();
+
+  // A phone froze the tab in the background for 20 minutes; it comes back into view.
+  await setVisibility(page, 'hidden');
+  const later = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(later + 1_000);
+  await page.clock.setSystemTime(later + 20 * MINUTE);
+  await setVisibility(page, 'visible');
+  await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
+  await expect(page.getByText(IDLE_LOCKED)).toBeVisible();
 });

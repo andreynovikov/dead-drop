@@ -1,8 +1,8 @@
 /**
  * The open drop (decision 17): its file list and the upload area in one view. The list refreshes
  * every 20 s while the page is visible, after each upload and on demand. "Lock" drops the session
- * and its derived keys and returns to the unlock view, as does leaving the page for the
- * back/forward cache.
+ * and its derived keys and returns to the unlock view, as do leaving the page for the
+ * back/forward cache and 15 minutes without use.
  */
 import type { PublicConfig } from '../../../shared/contract.ts';
 import type { DropSession } from '../core/session.ts';
@@ -15,12 +15,21 @@ import { strings } from './strings.ts';
 import { type UploadArea, uploadArea } from './upload-area.ts';
 
 export const REFRESH_MS = 20_000;
+/** A drop nobody has used for this long locks by itself; a transfer in progress counts as use. */
+export const IDLE_LOCK_MS = 15 * 60_000;
+/** How often the idle clock is checked, so a device waking from sleep locks within seconds. */
+const IDLE_CHECK_MS = 5_000;
+/** What counts as use of the page. */
+const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'dragover'] as const;
+
+/** `idle`: nobody used the page for IDLE_LOCK_MS. `user`: Lock, or leaving the page. */
+export type LockReason = 'user' | 'idle';
 
 export interface DropViewOptions {
   readonly session: DropSession;
   readonly config: PublicConfig;
   readonly saver: Saver;
-  readonly onLock: () => void;
+  readonly onLock: (reason: LockReason) => void;
 }
 
 export interface DropView {
@@ -87,10 +96,11 @@ export function dropView(options: DropViewOptions): DropView {
   const timer = setInterval(() => {
     if (document.visibilityState === 'visible') void refresh();
   }, REFRESH_MS);
+  // A phone freezes a page in the background: back in view, it locks before anything else runs.
   const onVisible = (): void => {
-    if (document.visibilityState === 'visible' && Date.now() - lastRefresh >= REFRESH_MS) {
-      void refresh();
-    }
+    if (document.visibilityState !== 'visible') return;
+    if (idle()) lockNow('idle');
+    else if (Date.now() - lastRefresh >= REFRESH_MS) void refresh();
   };
   document.addEventListener('visibilitychange', onVisible);
 
@@ -120,27 +130,54 @@ export function dropView(options: DropViewOptions): DropView {
   // included, for whoever uses the device next. So such a page locks on its way out (review L8).
   const onPageHide = (event: PageTransitionEvent): void => {
     session.releaseOnExit();
-    if (event.persisted) lockNow();
+    if (event.persisted) lockNow('user');
   };
   window.addEventListener('online', onOnline);
   window.addEventListener('pagehide', onPageHide);
 
+  // ── Idle lock ──
+  // A drop left open on a shared device locks by itself once nobody has used the page for
+  // IDLE_LOCK_MS, hidden or not; uploads and downloads in progress (paused ones too) count as use
+  // (review L8). Timers stand still while a device sleeps and run late after it wakes, so the
+  // first input past the limit locks the drop instead of reaching it.
+  let lastUsed = Date.now();
+  const idle = (): boolean => {
+    if (busy()) lastUsed = Date.now();
+    return Date.now() - lastUsed >= IDLE_LOCK_MS;
+  };
+  const idleTimer = setInterval(() => {
+    if (idle()) lockNow('idle');
+  }, IDLE_CHECK_MS);
+  const onActivity = (event: Event): void => {
+    if (!idle()) {
+      lastUsed = Date.now();
+      return;
+    }
+    // A browser picks an event's path before it dispatches it, so without this the drop's own
+    // handlers would still get the event, its keys focused on an element that has left the page.
+    event.stopImmediatePropagation();
+    lockNow('idle');
+  };
+  for (const type of ACTIVITY) window.addEventListener(type, onActivity, true);
+
   const destroy = (): void => {
     controller.abort();
     clearInterval(timer);
+    clearInterval(idleTimer);
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('beforeunload', guard);
     window.removeEventListener('online', onOnline);
     window.removeEventListener('pagehide', onPageHide);
+    for (const type of ACTIVITY) window.removeEventListener(type, onActivity, true);
     uploads?.destroy();
     files.destroy();
     // A confirmation still open (Delete names its file) or a toast would outlive the view.
     closeDialogs();
     clearToasts();
   };
-  const lockNow = (): void => {
+  const lockNow = (reason: LockReason): void => {
     destroy();
-    options.onLock();
+    options.onLock(reason);
   };
 
   // ── Lock ──
@@ -156,7 +193,7 @@ export function dropView(options: DropViewOptions): DropView {
         });
         if (!confirmed) return;
       }
-      lockNow();
+      lockNow('user');
     },
   });
 

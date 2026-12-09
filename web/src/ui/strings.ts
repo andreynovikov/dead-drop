@@ -60,6 +60,8 @@ export const strings = {
   lockBusy: 'Uploads and downloads in progress will be cancelled.',
   lockConfirm: 'Lock and cancel transfers',
   locked: 'Drop locked. Its keys were cleared from this page.',
+  lockedIdle: (minutes: number) =>
+    `Drop locked after ${plural(minutes, 'minute', 'minutes')} without use. Its keys were cleared from this page.`,
 
   // ── File list ──
   filesTitle: 'Files',

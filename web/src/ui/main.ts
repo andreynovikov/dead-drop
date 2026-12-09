@@ -8,7 +8,7 @@ import type { DropSession } from '../core/session.ts';
 import { APP_ROOT, appUrl } from './base.ts';
 import { alert, button, spinner, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
-import { type DropView, dropView } from './drop-view.ts';
+import { type DropView, dropView, IDLE_LOCK_MS } from './drop-view.ts';
 import { Saver } from './saver.ts';
 import { StreamDownloads } from './stream-download.ts';
 import { strings } from './strings.ts';
@@ -26,6 +26,20 @@ function header(): HTMLElement {
       h('p', { class: 'muted' }, strings.tagline),
     ),
   );
+}
+
+/** Runs `show` once the page is visible: a toast that comes and goes in a hidden tab is never seen. */
+function whenVisible(show: () => void): void {
+  if (document.visibilityState === 'visible') {
+    show();
+    return;
+  }
+  const onVisible = (): void => {
+    if (document.visibilityState !== 'visible') return;
+    document.removeEventListener('visibilitychange', onVisible);
+    show();
+  };
+  document.addEventListener('visibilitychange', onVisible);
 }
 
 function start(root: HTMLElement): void {
@@ -56,9 +70,10 @@ function start(root: HTMLElement): void {
       session,
       config,
       saver,
-      onLock: () => {
+      onLock: (reason) => {
         showUnlock(config);
-        toast(strings.locked);
+        if (reason === 'idle') whenVisible(() => toast(strings.lockedIdle(IDLE_LOCK_MS / 60_000)));
+        else toast(strings.locked);
       },
     });
     setChildren(view, current.el);

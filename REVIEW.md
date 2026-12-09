@@ -39,7 +39,7 @@ File references are `path:line` at `c139b29`.
 | L5  | Low      | State               | Taking over a stale `keys.json.lock` is racy and can lose a revoke                         | Fixed                                               |
 | L6  | Low      | Secret leak         | The upload-key field sends anything pasted into it, including a drop password              | Fixed                                               |
 | L7  | Low      | UI spoofing         | Invisible characters can hide a file's real extension                                      | Fixed                                               |
-| L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Fixed (no idle lock)                                |
+| L8  | Low      | Local residue       | An open drop may survive the back/forward cache on a shared device                         | Fixed                                               |
 | L9  | Low      | Design              | Custom passwords have no strength floor, and `drops/` alone allows offline guessing        | Fixed (floor, §2); server secret needs a new format |
 | L10 | Low      | Design              | Burn-after-download relies on the downloader's client to claim                             | Documented (by decision)                            |
 | L11 | Low      | Privacy             | A fatal startup error can print a drop folder name to the log                              | Fixed                                               |
@@ -577,14 +577,13 @@ e2e tests fail; with one span, the e2e test fails.
 
 ### L8. An open drop may survive the back/forward cache on a shared device
 
-**Status:** Fixed, except the optional idle auto-lock, which needs a timeout chosen first. A page that leaves
-for the back/forward cache now locks on its way out: the drop view's `pagehide` handler
-(`web/src/ui/drop-view.ts`), after sending the exit releases, takes the same path as Lock when
-`event.persisted` is set. So Back brings the unlock view and the "Drop locked" toast, with no keys or names on
-the page. Every lock now also dismisses the drop's open dialogs, as Cancel would, and removes its toasts
-(`closeDialogs`, `clearToasts` in `web/src/ui/components.ts`). Without that, a Delete question naming a file
-would have come back from the cache over the unlock view, and answering it would still have deleted the file.
-The page keeps `Cache-Control: no-cache`. `no-store` does keep Chromium from caching it (checked:
+**Status:** Fixed. A page that leaves for the back/forward cache now locks on its way out: the drop view's
+`pagehide` handler (`web/src/ui/drop-view.ts`), after sending the exit releases, takes the same path as Lock
+when `event.persisted` is set. So Back brings the unlock view and the "Drop locked" toast, with no keys or
+names on the page. Every lock now also dismisses the drop's open dialogs, as Cancel would, and removes its
+toasts (`closeDialogs`, `clearToasts` in `web/src/ui/components.ts`). Without that, a Delete question naming a
+file would have come back from the cache over the unlock view, and answering it would still have deleted the
+file. The page keeps `Cache-Control: no-cache`. `no-store` does keep Chromium from caching it (checked:
 `MainResourceHasCacheControlNoStore`), but every browser fires `pagehide` before it caches a page, so the lock
 alone covers them all. Tests, in `e2e/drop-view.spec.ts`: in all four projects, a dispatched `pagehide` with
 `persisted` locks the drop and leaves no dialog, toast or file name in the DOM; a paused clock keeps a toast
@@ -592,7 +591,21 @@ that names a file on screen until then. After that, the dismissed question has d
 Chromium with its back/forward cache on, opening a drop, leaving for another page and going Back restores the
 same document, locked. Playwright's Firefox and WebKit keep no page in the cache. Without the lock, that test
 restores the drop open: the bug, reproduced. Checked by mutation: without the lock, both tests fail; without
-the dialog close or the toast clear, the first fails.
+the dialog close or the toast clear, the first fails. The optional idle lock came after, with 15 minutes
+chosen: a drop locks by itself, visible or hidden, once nobody has used the page for `IDLE_LOCK_MS`
+(`web/src/ui/drop-view.ts`): no key, pointer, wheel or drag input, and no upload or download in progress (a
+paused upload counts as one, as it does for Lock's question). It is a fixed value, not a setting. The page
+compares the wall clock every 5 s, on each input and when it comes back into view, because timers stand still
+while a device sleeps: the first key, click or return to the tab after that locks the drop. The input that
+finds it idle is stopped in the capture phase, since the browser has already picked its path and the drop's
+own handlers would still get it. Its message, "Drop locked after 15 minutes without use…", waits until the
+page is visible. Tests, in the same spec, with a fake clock: input puts the lock off; the clock runs on in a
+hidden tab, and the message shows only when the tab does; a held upload keeps the drop open for 20 minutes,
+and the 15 minutes start when it ends; after a jump of 20 minutes with no timer run, Enter on a focused Delete
+button locks the drop, opens no dialog, reaches no listener on that button and deletes nothing; a tab shown
+again after such a jump locks before anything else. Checked by mutation: without the check before input, the
+reset on input, transfers counting as use, the deferred message, the stop or the check on return, a test
+fails.
 
 **Plausible** (not verifiable here: Playwright's Chromium disables the back/forward cache).
 
