@@ -21,7 +21,7 @@ import {
   type SessionResponse,
   UPLOAD_KEY_HEADER,
 } from '../../shared/contract.ts';
-import { base64urlDecode } from '../../shared/encoding.ts';
+import { base64urlDecode, base64urlEncode } from '../../shared/encoding.ts';
 import { chunkCount } from '../../shared/layout.ts';
 import { ApiError } from '../domain/errors.ts';
 import type { LayeredLimiter } from '../domain/rate-limit.ts';
@@ -176,7 +176,13 @@ export function createApiRouter(services: Services): Router {
       const files = await store.listFiles(dropKey);
       if (files.length === 0) pow.openedEmpty(); // a guess that missed, or a new drop (review M6)
       logger.info('session.opened', { files: files.length });
-      const response: SessionResponse = { ticket, expiresAt, files, usage: store.usage(dropKey) };
+      const response: SessionResponse = {
+        ticket,
+        expiresAt,
+        dropSecret: base64urlEncode(services.secrets.dropSecretFor(lookupId)),
+        files,
+        usage: store.usage(dropKey),
+      };
       sendJson(res, 200, response);
     })
 

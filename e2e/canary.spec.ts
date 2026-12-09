@@ -1,22 +1,28 @@
 /**
  * Plaintext canary through the UI: the scan of test/integration/canary.test.ts, with the files
  * going through a real browser this time (its file picker, its WebCrypto, the pages as built).
- * Names, types and contents carry unique markers; none of them, nor the password, the upload key
- * or any key derived from the password, may appear in this drop's folder, in the server's own
- * files or in the server's log. Keys are derived here independently, with node:crypto.
+ * Names, types and contents carry unique markers; none of them, nor the password, the upload key,
+ * the drop secret or any key derived from them, may appear in this drop's folder, in the server's
+ * own files or in the server's log. Keys are derived here independently, with node:crypto.
  */
-import { hkdfSync, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import {
   CHUNK_SIZE,
   type CompleteUploadResponse,
   type FileInfo,
-  HKDF_INFO,
   type PublicConfig,
 } from '../shared/contract.ts';
 import { base64urlDecode } from '../shared/encoding.ts';
-import { byteForms, filesUnder, textForms } from '../test/helpers/canary.ts';
+import {
+  byteForms,
+  filesUnder,
+  nodeDropSecrets,
+  openMeta,
+  readServerSecret,
+  textForms,
+} from '../test/helpers/canary.ts';
 import { dataDirPath, serverLogPath, uploadKey } from './env.ts';
 import { expect, test } from './fixtures.ts';
 import { download, enterKey, openNewDrop, upload } from './helpers.ts';
@@ -72,20 +78,21 @@ test('no marker, password or key reaches the server’s disk or log', async ({ p
 
   // Every secret, derived independently of web/src/core.
   const config = (await (await page.request.get('/api/v1/config')).json()) as PublicConfig;
-  const master = pbkdf2Sync(
-    Buffer.from(password, 'utf8'),
-    base64urlDecode(config.kdf.salt),
-    config.kdf.iterations,
-    32,
-    'sha256',
-  );
-  const hkdf = (salt: Uint8Array, info: string) =>
-    Buffer.from(hkdfSync('sha256', master, salt, Buffer.from(info), 32));
+  const dataDir = dataDirPath('main');
+  const secrets = nodeDropSecrets(password, config.kdf, await readServerSecret(dataDir));
+  // They are the keys in use: the drop's own meta key opens what the page sent.
+  const names = published.map((file) => {
+    const json = openMeta(secrets.metaKey, file.fileSalt, file.meta);
+    return JSON.parse(json ?? '{}').name;
+  });
+  expect(names.sort()).toEqual([markers.nameAscii, markers.nameUnicode, markers.nameRtl].sort());
   const keys = [
-    master,
-    hkdf(new Uint8Array(0), HKDF_INFO.lookup),
-    hkdf(new Uint8Array(0), HKDF_INFO.meta),
-    ...published.map((file) => hkdf(base64urlDecode(file.fileSalt), HKDF_INFO.file)),
+    secrets.master,
+    secrets.lookupId,
+    secrets.dropSecret,
+    secrets.dropMaster,
+    secrets.metaKey,
+    ...published.map((file) => secrets.fileKey(base64urlDecode(file.fileSalt))),
   ];
   const forbidden = [
     ...Object.entries(markers).map(([label, text]) => ({ label, forms: textForms(text) })),
@@ -96,7 +103,6 @@ test('no marker, password or key reaches the server’s disk or log', async ({ p
 
   // This drop's folder (found by its files' ids), the server's own files and its log. Other
   // tests share the server, so only their drops are left out.
-  const dataDir = dataDirPath('main');
   const all = await filesUnder(dataDir);
   const ids = new Set(published.map((file) => `${file.id}.json`));
   const dropDirs = new Set(

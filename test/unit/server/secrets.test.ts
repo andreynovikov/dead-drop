@@ -66,6 +66,22 @@ describe('ServerSecrets', () => {
     assert.notEqual(new ServerSecrets(randomBytes(32)).dropKeyFor(lookupId), dropKey);
   });
 
+  test('derives a stable drop secret per drop and instance (review L9)', () => {
+    const secret = randomBytes(32);
+    const a = new ServerSecrets(secret);
+    const lookupId = randomBytes(32);
+    const dropSecret = a.dropSecretFor(lookupId);
+    assert.equal(dropSecret.length, 32);
+    assert.deepEqual(new ServerSecrets(secret).dropSecretFor(lookupId), dropSecret);
+    assert.notDeepEqual(a.dropSecretFor(randomBytes(32)), dropSecret);
+    assert.notDeepEqual(new ServerSecrets(randomBytes(32)).dropSecretFor(lookupId), dropSecret);
+    // A subkey of its own: neither the folder name nor another purpose's output.
+    assert.notEqual(dropSecret.toString('hex'), a.dropKeyFor(lookupId));
+    for (const key of [a.powKey, a.ticketKey, secret]) {
+      assert.notDeepEqual(createHmac('sha256', key).update(lookupId).digest(), dropSecret);
+    }
+  });
+
   test('requires a 32-byte secret', () => {
     assert.throws(() => new ServerSecrets(randomBytes(16)), RangeError);
   });

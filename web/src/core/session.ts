@@ -1,7 +1,8 @@
 /**
  * An open drop: the keys derived from its password plus a session ticket. Opening runs the slow
- * key derivation and the proof of work in parallel. When the ticket expires, `withTicket` quietly
- * opens a new session (one new proof of work, no new key derivation) and retries once.
+ * key derivation and the proof of work in parallel; the drop's keys then mix in the drop secret
+ * the session brings. When the ticket expires, `withTicket` quietly opens a new session (one new
+ * proof of work, no new key derivation) and retries once.
  */
 
 import {
@@ -13,9 +14,15 @@ import {
   type PublicConfig,
   type SessionResponse,
 } from '../../../shared/contract.ts';
-import { base64urlDecode } from '../../../shared/encoding.ts';
+import { type Bytes, base64urlDecode } from '../../../shared/encoding.ts';
 import { type ApiClient, ApiClientError } from './api.ts';
-import { type DropKeys, deriveDropKeys } from './crypto.ts';
+import {
+  CryptoError,
+  type DropKeys,
+  deriveDropKeys,
+  derivePasswordKeys,
+  type PasswordKeys,
+} from './crypto.ts';
 import type { CanonicalPassword } from './password.ts';
 import { solvePow } from './pow.ts';
 import { type RetryPolicy, untilAborted, withRetries } from './retry.ts';
@@ -48,6 +55,17 @@ async function solveChallenge(
 ): Promise<PowSolution> {
   const { token, difficulty } = await api.pow(signal);
   return { token, nonce: await solve(token, difficulty, signal) };
+}
+
+/** The drop secret of a session reply; one from a server that sends none can't open the drop. */
+function dropSecretOf(response: SessionResponse): Bytes {
+  const text: unknown = response.dropSecret;
+  if (typeof text !== 'string') throw new CryptoError('BAD_PARAMS', 'no drop secret');
+  try {
+    return base64urlDecode(text);
+  } catch {
+    throw new CryptoError('BAD_PARAMS', 'the drop secret is not base64url');
+  }
 }
 
 /** A session renewal in progress, shared by everyone who needs a new ticket meanwhile. */
@@ -94,15 +112,16 @@ export class DropSession {
         options.onStep?.(step);
         return value;
       };
-    const [keys, pow] = await Promise.all([
-      deriveDropKeys(password, {
+    const [passwordKeys, pow] = await Promise.all([
+      derivePasswordKeys(password, {
         iterations: config.kdf.iterations,
         salt: base64urlDecode(config.kdf.salt),
-      }).then(done<DropKeys>('keys')),
+      }).then(done<PasswordKeys>('keys')),
       solveChallenge(api, solve, options.signal).then(done<PowSolution>('pow')),
     ]);
     options.signal?.throwIfAborted();
-    const response = await api.session({ lookupId: keys.lookupId, pow }, options.signal);
+    const response = await api.session({ lookupId: passwordKeys.lookupId, pow }, options.signal);
+    const keys = await deriveDropKeys(passwordKeys, dropSecretOf(response));
     return new DropSession(api, keys, response, solve);
   }
 

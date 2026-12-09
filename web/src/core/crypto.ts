@@ -1,18 +1,23 @@
 /**
  * End-to-end encryption, format v1 (implementation_plan.md §3). WebCrypto only.
  *
- *   master   = PBKDF2-SHA256(canonical password, deployment salt, iterations, 256 bit)
- *   lookupId = HKDF(master, salt ∅, "dead-drop/v1/lookup")        → sent to the server
- *   metaKey  = HKDF(master, salt ∅, "dead-drop/v1/meta")          → AES-256-GCM
- *   fileKey  = HKDF(master, salt fileSalt, "dead-drop/v1/file")   → AES-256-GCM, one per file
- *   chunk i  = AES-GCM(fileKey, iv = u96be(i), aad = "dd1" ‖ u8(isFinal))
- *   meta     = iv ‖ AES-GCM(metaKey, iv, aad = "dd1-meta" ‖ fileSalt, JSON)
+ *   master     = PBKDF2-SHA256(canonical password, deployment salt, iterations, 256 bit)
+ *   lookupId   = HKDF(master, salt ∅, "dead-drop/v1/lookup")          → sent to the server
+ *   dropSecret = HMAC(server's subkey, lookupId), 32 bytes             ← sent back with the session
+ *   dropMaster = HKDF(master, salt dropSecret, "dead-drop/v1/drop")
+ *   metaKey    = HKDF(dropMaster, salt ∅, "dead-drop/v1/meta")         → AES-256-GCM
+ *   fileKey    = HKDF(dropMaster, salt fileSalt, "dead-drop/v1/file")  → AES-256-GCM, one per file
+ *   chunk i    = AES-GCM(fileKey, iv = u96be(i), aad = "dd1" ‖ u8(isFinal))
+ *   meta       = iv ‖ AES-GCM(metaKey, iv, aad = "dd1-meta" ‖ fileSalt, JSON)
  *
- * All keys are non-extractable CryptoKeys; the raw master secret is wiped after import.
+ * The drop secret is the server's part (review L9): without the instance secret, a copy of the
+ * stored drops can't tell a right password guess from a wrong one. All keys are non-extractable
+ * CryptoKeys; the raw master secrets are wiped after import.
  */
 import {
   CHUNK_AAD_PREFIX,
   CHUNK_SIZE,
+  DROP_SECRET_BYTES,
   FILE_SALT_BYTES,
   HKDF_INFO,
   KDF_SALT_BYTES,
@@ -103,18 +108,18 @@ export interface KdfParams {
   readonly salt: Bytes;
 }
 
-export interface DropKeys {
+export interface PasswordKeys {
   /** base64url; the only value derived from the password that ever leaves the browser. */
   readonly lookupId: string;
-  readonly metaKey: WebCryptoKey;
-  /** HKDF base key (the master secret, non-extractable) for per-file keys. */
-  readonly hkdfBase: WebCryptoKey;
+  /** The PBKDF2 output as an HKDF key (non-extractable), for `deriveDropKeys`. */
+  readonly master: WebCryptoKey;
 }
 
-export async function deriveDropKeys(
+/** The slow half: PBKDF2, then the lookup ID that opens a session. */
+export async function derivePasswordKeys(
   password: CanonicalPassword,
   params: KdfParams,
-): Promise<DropKeys> {
+): Promise<PasswordKeys> {
   const { iterations, salt } = params;
   if (
     !Number.isInteger(iterations) ||
@@ -126,17 +131,41 @@ export async function deriveDropKeys(
   if (salt.length !== KDF_SALT_BYTES) {
     throw new CryptoError('BAD_PARAMS', `KDF salt must be ${KDF_SALT_BYTES} bytes`);
   }
-  const master = await pbkdf2Sha256(utf8Encode(password), salt, iterations, 32);
+  const bits = await pbkdf2Sha256(utf8Encode(password), salt, iterations, 32);
   try {
-    const hkdfBase = await subtle().importKey('raw', master, 'HKDF', false, [
+    const master = await subtle().importKey('raw', bits, 'HKDF', false, ['deriveBits']);
+    const lookup = await subtle().deriveBits(
+      hkdfParams(EMPTY, HKDF_INFO.lookup),
+      master,
+      LOOKUP_ID_BYTES * 8,
+    );
+    return { lookupId: base64urlEncode(new Uint8Array(lookup)), master };
+  } finally {
+    bits.fill(0);
+  }
+}
+
+export interface DropKeys {
+  /** base64url; the only value derived from the password that ever leaves the browser. */
+  readonly lookupId: string;
+  readonly metaKey: WebCryptoKey;
+  /** HKDF base key (the drop master, non-extractable) for per-file keys. */
+  readonly hkdfBase: WebCryptoKey;
+}
+
+/** The drop's keys, from the password's master and the drop secret the session brought. */
+export async function deriveDropKeys(password: PasswordKeys, dropSecret: Bytes): Promise<DropKeys> {
+  if (dropSecret.length !== DROP_SECRET_BYTES) {
+    throw new CryptoError('BAD_PARAMS', `drop secret must be ${DROP_SECRET_BYTES} bytes`);
+  }
+  const bits = new Uint8Array(
+    await subtle().deriveBits(hkdfParams(dropSecret, HKDF_INFO.drop), password.master, 256),
+  );
+  try {
+    const hkdfBase = await subtle().importKey('raw', bits, 'HKDF', false, [
       'deriveBits',
       'deriveKey',
     ]);
-    const lookup = await subtle().deriveBits(
-      hkdfParams(EMPTY, HKDF_INFO.lookup),
-      hkdfBase,
-      LOOKUP_ID_BYTES * 8,
-    );
     const metaKey = await subtle().deriveKey(
       hkdfParams(EMPTY, HKDF_INFO.meta),
       hkdfBase,
@@ -144,9 +173,9 @@ export async function deriveDropKeys(
       false,
       ['encrypt', 'decrypt'],
     );
-    return { lookupId: base64urlEncode(new Uint8Array(lookup)), metaKey, hkdfBase };
+    return { lookupId: password.lookupId, metaKey, hkdfBase };
   } finally {
-    master.fill(0);
+    bits.fill(0);
   }
 }
 

@@ -136,9 +136,10 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 
 ## Security & privacy conventions (non-negotiable)
 
-- **Never log or persist** IP addresses, lookup IDs, drop keys, session tickets, upload keys, passwords or
-  file names. Log events, byte counts and error codes (see `server/lib/logger.ts`). An error the process
-  dies of goes through `fatalText()`, which cuts every path under `drops/` (its folders are drop keys).
+- **Never log or persist** IP addresses, lookup IDs, drop keys, drop secrets, session tickets, upload keys,
+  passwords or file names. Log events, byte counts and error codes (see `server/lib/logger.ts`). An error the
+  process dies of goes through `fatalText()`, which cuts every path under `drops/` (its folders are drop
+  keys).
 - Secrets travel in **headers or bodies, never in URLs** (URLs end up in nginx logs and browser history).
 - **No root-absolute URLs in `web/`:** the app may be served under `DD_BASE_PATH` (`/tools/drop/`).
   `index.html` uses relative URLs; code builds every URL with `appUrl('x')` or `APP_ROOT` from
@@ -152,8 +153,10 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   atomic: temp file, fsync, rename.
 - **Crypto format v1 is frozen.** Constants in the "Crypto format v1" block of `shared/contract.ts`, the
   layout in `shared/layout.ts` and the derivations in `web/src/core/crypto.ts` are pinned by golden vectors
-  computed independently with node:crypto (`test/unit/web/crypto.test.ts`). Changing them strands every
-  existing drop. That would need a new `FORMAT_VERSION` and a migration plan.
+  computed independently with node:crypto (`test/unit/web/crypto.test.ts`). The drop secret the server sends
+  with each session (`dropSecretFor` in `server/domain/secrets.ts`) is part of the format too, pinned by
+  `test/integration/session.test.ts`. Changing any of them strands every existing drop. That would need a new
+  `FORMAT_VERSION` and a migration plan.
 - Decode base64url **only** with `base64urlDecode` from `shared/encoding.ts`, which is strict. Never use
   `Buffer.from(x, 'base64url')`: it silently skips invalid characters, so different strings can map to the
   same bytes.

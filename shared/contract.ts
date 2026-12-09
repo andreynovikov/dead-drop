@@ -26,12 +26,19 @@ export const DEFAULT_KDF_ITERATIONS = 600_000;
 export const MIN_KDF_ITERATIONS = 100_000;
 export const MAX_KDF_ITERATIONS = 10_000_000;
 export const LOOKUP_ID_BYTES = 32;
+/**
+ * The server's secret for one drop, HMAC(instance secret, lookupId), returned with every session.
+ * The meta and file keys depend on it, so a copy of drops/ without instance.json can't test a
+ * password guess (review L9).
+ */
+export const DROP_SECRET_BYTES = 32;
 export const FILE_SALT_BYTES = 16;
 export const META_IV_BYTES = 12;
 /** Upper bound for the base64url-encoded meta blob (iv ‖ ciphertext ‖ tag). */
 export const META_MAX_ENCODED_LENGTH = 4096;
 export const HKDF_INFO = {
   lookup: 'dead-drop/v1/lookup',
+  drop: 'dead-drop/v1/drop',
   meta: 'dead-drop/v1/meta',
   file: 'dead-drop/v1/file',
 } as const;
@@ -239,6 +246,11 @@ export interface SessionResponse {
   /** Opaque bearer token bound to this drop; send as `Authorization: Bearer <ticket>`. */
   readonly ticket: string;
   readonly expiresAt: number;
+  /**
+   * base64url, DROP_SECRET_BYTES: the server's secret for this drop, which the meta and file keys
+   * depend on (format v1). The same for every session of the drop; never stored or logged.
+   */
+  readonly dropSecret: string;
   readonly files: readonly FileInfo[];
   readonly usage: DropUsage;
 }

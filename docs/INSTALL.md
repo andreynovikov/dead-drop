@@ -634,19 +634,22 @@ dead-drop keys help
 | `key-usage.json` | server     | Per-key usage counters, written every minute and at shutdown.                                    |
 | `drops/<id>/`    | server     | One folder per drop: a `.json` record and a `.bin` ciphertext per file; `.part` while uploading. |
 
-Everything is created with owner-only permissions. Nothing in it is plaintext, but none of it is
-harmless either: `instance.json` holds the server's signing secret, and the file records in `drops/`
-(together with the public key-derivation salt) let anyone who copies them try passwords offline, at the
-speed of their hardware rather than the server's rate limits. Generated codes withstand that; custom
-passwords may not, even past the page's strength floor (12 characters, no repeats, sequences or common
-passwords). Treat the data directory and every backup or snapshot of it as secret.
+Everything is created with owner-only permissions. Nothing in it is plaintext, but none of it is harmless
+either. Every drop's keys depend on the password and on a secret the server derives from `instance.json`, so a
+copy of `drops/` alone gives nothing to test a password against. Together with `instance.json`, though, the
+file records (and the public key-derivation salt) let anyone who copies them try passwords offline, at the
+speed of their hardware rather than the server's rate limits. Generated codes withstand that; custom passwords
+may not, even past the page's strength floor (12 characters, no repeats, sequences or common passwords). Treat
+the data directory and every backup or snapshot of it as secret, and keep backups of `instance.json` apart
+from any of `drops/`.
 
 ### 10.2 Backups
 
-`instance.json` is the one file you can't lose: without it every existing drop becomes unreachable, and
-the server refuses to start on a data directory that has drops but no `instance.json`. It never changes,
-so one copy taken after the first start is enough. Back up `keys.json` after you change keys. Drops expire
-within days, so backing them up is optional; if you do, protect those backups as described above.
+`instance.json` is the one file you can't lose: without it every existing drop becomes unreachable, and the
+server refuses to start on a data directory that has drops but no `instance.json`. It never changes, so one
+copy taken after the first start is enough. Back up `keys.json` after you change keys. Drops expire within
+days, so backing them up is optional; if you do, keep those backups apart from `instance.json`'s, as described
+above.
 
 ```sh
 # Option A

@@ -3,7 +3,7 @@
  * derivation and solver (web/src/core) talking to a real server.
  */
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import { POW_TTL_MS } from '../../server/domain/pow.ts';
 import { ServerSecrets } from '../../server/domain/secrets.ts';
@@ -17,9 +17,11 @@ import type {
 } from '../../shared/contract.ts';
 import { ROUTES } from '../../shared/contract.ts';
 import { base64urlDecode, base64urlEncode } from '../../shared/encoding.ts';
-import { deriveDropKeys } from '../../web/src/core/crypto.ts';
-import { checkPassword } from '../../web/src/core/password.ts';
+import { ApiClient, type Fetch } from '../../web/src/core/api.ts';
+import { CryptoError, derivePasswordKeys } from '../../web/src/core/crypto.ts';
+import { checkPassword, generateCode } from '../../web/src/core/password.ts';
 import { solvePow, verifyPow } from '../../web/src/core/pow.ts';
+import { DropSession } from '../../web/src/core/session.ts';
 import { TestClock } from '../helpers/clock.ts';
 import { sampleRecord, writeDropFile, writeInstanceFile } from '../helpers/fixtures.ts';
 import { rawRequest, startTestServer, type TestServer } from '../helpers/server.ts';
@@ -56,6 +58,12 @@ function errorCode(reply: Reply): string | undefined {
   return (reply.body as ErrorBody | null)?.error?.code;
 }
 
+/** The drop secret of format v1, computed here from the instance secret alone (review L9). */
+function expectedDropSecret(serverSecret: Uint8Array, lookupId: string): string {
+  const subkey = createHmac('sha256', serverSecret).update('dead-drop/v1/drop-secret').digest();
+  return createHmac('sha256', subkey).update(base64urlDecode(lookupId)).digest('base64url');
+}
+
 async function challenge(server: TestServer, headers: Record<string, string> = {}) {
   const reply = await call<PowChallenge>(server, ROUTES.pow, postJson({}, headers));
   assert.equal(reply.status, 200);
@@ -70,7 +78,7 @@ async function solved(server: TestServer): Promise<PowSolution> {
 async function lookupIdFor(password: string, kdf: { salt: string; iterations: number }) {
   const check = checkPassword(password);
   assert.ok(check.ok);
-  const keys = await deriveDropKeys(check.password, {
+  const keys = await derivePasswordKeys(check.password, {
     iterations: kdf.iterations,
     salt: base64urlDecode(kdf.salt),
   });
@@ -132,7 +140,8 @@ describe('session flow', () => {
     const lookupId = await lookupIdFor(seededPassword, config.kdf);
     const session = await openSession(server, lookupId);
     assert.equal(session.status, 200);
-    sensitive.push(session.body.ticket);
+    sensitive.push(session.body.ticket, session.body.dropSecret);
+    assert.equal(session.body.dropSecret, expectedDropSecret(secret, lookupId));
     assert.deepEqual(session.body.files, [
       {
         id: seeded.id,
@@ -162,9 +171,51 @@ describe('session flow', () => {
     sensitive.push(lookupId);
     const session = await openSession(server, lookupId);
     assert.equal(session.status, 200);
-    sensitive.push(session.body.ticket);
+    sensitive.push(session.body.ticket, session.body.dropSecret);
+    assert.equal(session.body.dropSecret, expectedDropSecret(secret, lookupId));
     assert.deepEqual(session.body.files, []);
     assert.deepEqual(session.body.usage, { files: 0, bytes: 0 });
+  });
+
+  test('every session of a drop brings the same drop secret, and other drops another', async () => {
+    const lookupId = base64urlEncode(randomBytes(32));
+    const first = await openSession(server, lookupId);
+    const second = await openSession(server, lookupId);
+    const other = await openSession(server, base64urlEncode(randomBytes(32)));
+    sensitive.push(first.body.dropSecret, other.body.dropSecret);
+    assert.equal(base64urlDecode(first.body.dropSecret).length, 32);
+    assert.equal(second.body.dropSecret, first.body.dropSecret);
+    assert.notEqual(second.body.ticket, first.body.ticket);
+    assert.notEqual(other.body.dropSecret, first.body.dropSecret);
+    // Not the drop key (the folder name) in another encoding, nor any other subkey's output.
+    const dropKey = new ServerSecrets(secret).dropKeyFor(base64urlDecode(lookupId));
+    assert.notEqual(Buffer.from(base64urlDecode(first.body.dropSecret)).toString('hex'), dropKey);
+  });
+
+  test('a session reply without a usable drop secret opens nothing (an older server)', async () => {
+    const check = checkPassword(generateCode());
+    assert.ok(check.ok);
+    for (const dropSecret of [undefined, 42, 'not base64!', base64urlEncode(randomBytes(31))]) {
+      let replied = false;
+      const rewrite: Fetch = async (input, init) => {
+        const res = await fetch(input, init);
+        if (!String(input).endsWith(ROUTES.session)) return res;
+        const real = (await res.json()) as SessionResponse;
+        sensitive.push(real.ticket, real.dropSecret);
+        replied = true;
+        return new Response(JSON.stringify({ ...real, dropSecret }), {
+          status: res.status,
+          headers: { 'content-type': 'application/json' },
+        });
+      };
+      const api = new ApiClient({ baseUrl: server.appUrl, fetch: rewrite });
+      await assert.rejects(
+        DropSession.open(api, await api.config(), check.password),
+        (err: unknown) => err instanceof CryptoError && err.code === 'BAD_PARAMS',
+        String(dropSecret),
+      );
+      assert.ok(replied, 'the server did answer');
+    }
   });
 
   test('a solved challenge opens exactly one session', async () => {
@@ -280,7 +331,7 @@ describe('session flow', () => {
   test('logs never contain lookup IDs, drop keys or tickets', () => {
     const logs = server.logText();
     assert.match(logs, /session\.opened/, 'the privacy check must not be vacuous');
-    assert.ok(sensitive.length >= 6);
+    assert.ok(sensitive.length >= 10);
     for (const value of sensitive) assert.ok(!logs.includes(value), 'a secret value was logged');
   });
 });

@@ -114,9 +114,10 @@ that key are stopped.
 
 Everything is in the data directory (`/data` in Docker):
 
-- `instance.json` holds the key-derivation salt and the server's signing secret. **Without it, every
-  existing drop is unreachable**, and the server refuses to start on data that lacks it. Back it up once;
-  it never changes. Keep it private: it signs session tickets.
+- `instance.json` holds the key-derivation salt and the server's secret. **Without it, every existing drop is
+  unreachable**, and the server refuses to start on data that lacks it. Back it up once; it never changes.
+  Keep it private, and apart from any backup of `drops/`: it signs session tickets, and with a copy of
+  `drops/` it allows guessing passwords offline.
 - `keys.json` holds the upload keys (as hashes). Back it up after every `keys` change.
 - `drops/` holds ciphertext that expires within days (7 at most, by default). Backing it up is optional.
 - `key-usage.json` holds per-key usage counters, flushed every minute.

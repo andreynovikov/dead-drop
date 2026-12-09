@@ -3,19 +3,28 @@
  * the browser's own code, then scan every byte the server keeps (the data dir and its logs). If
  * any marker shows up, raw or encoded, the encryption path is broken: the failure this test
  * exists for is the silent kind, where everything "works" but nothing was encrypted. The same
- * scan looks for the password and for every key derived from it (derived here independently with
- * node:crypto).
+ * scan looks for the password, for the drop secret and for every key derived from them (derived
+ * here independently with node:crypto).
  */
 import assert from 'node:assert/strict';
-import { hkdfSync, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { hkdfSync, randomBytes } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import { parseFileRecord } from '../../server/domain/records.ts';
 import { CHUNK_SIZE, HKDF_INFO } from '../../shared/contract.ts';
 import { base64urlDecode } from '../../shared/encoding.ts';
 import { BlobSink, downloadFile } from '../../web/src/core/download.ts';
 import { generateCode } from '../../web/src/core/password.ts';
 import { uploadFile } from '../../web/src/core/upload.ts';
-import { byteForms, filesUnder, textForms } from '../helpers/canary.ts';
+import {
+  byteForms,
+  filesUnder,
+  nodeDropSecrets,
+  openMeta,
+  readServerSecret,
+  textForms,
+} from '../helpers/canary.ts';
 import { addKeyWithCli } from '../helpers/cli.ts';
 import { openDrop } from '../helpers/drops.ts';
 import { startTestServer } from '../helpers/server.ts';
@@ -74,6 +83,26 @@ describe('plaintext canary', () => {
           await uploadFile(drop.session, source, { key, ttlSeconds: 3600, burn: i === 2 }),
         );
       }
+      // Every secret, derived independently of web/src/core.
+      const config = await drop.api.config();
+      const secrets = nodeDropSecrets(password, config.kdf, await readServerSecret(server.dataDir));
+      const { lookupId } = secrets;
+      assert.equal(lookupId.toString('base64url'), drop.session.keys.lookupId, 'same derivation');
+
+      // They open every record on disk, so they are the keys in use. Without the drop secret, the
+      // password alone opens none: a copy of drops/ can't test a guess (review L9).
+      const passwordOnlyMetaKey = Buffer.from(
+        hkdfSync('sha256', secrets.master, new Uint8Array(0), Buffer.from(HKDF_INFO.meta), 32),
+      );
+      for (const [i, info] of infos.entries()) {
+        const path = join(server.dataDir, 'drops', drop.dropKey, `${info.id}.json`);
+        const record = parseFileRecord(JSON.parse(await readFile(path, 'utf8')), info.id);
+        assert.ok(record);
+        const json = openMeta(secrets.metaKey, record.fileSalt, record.meta);
+        assert.equal(JSON.parse(json ?? '{}').name, sources[i]?.name, 'the drop’s own meta key');
+        assert.equal(openMeta(passwordOnlyMetaKey, record.fileSalt, record.meta), null);
+      }
+
       // Positive control: the markers really are in what comes back out (and the burn file gets
       // claimed, so its record is rewritten too).
       for (const [i, info] of infos.entries()) {
@@ -84,24 +113,14 @@ describe('plaintext canary', () => {
         assert.ok(bytes.includes(Buffer.from(markers.contentUnicode)));
       }
 
-      // Every secret, derived independently of web/src/core.
-      const config = await drop.api.config();
-      const master = pbkdf2Sync(
-        Buffer.from(password, 'utf8'),
-        base64urlDecode(config.kdf.salt),
-        config.kdf.iterations,
-        32,
-        'sha256',
-      );
-      const hkdf = (salt: Uint8Array, info: string) =>
-        Buffer.from(hkdfSync('sha256', master, salt, Buffer.from(info), 32));
-      const lookupId = hkdf(new Uint8Array(0), HKDF_INFO.lookup);
-      assert.equal(lookupId.toString('base64url'), drop.session.keys.lookupId, 'same derivation');
       const keys = [
-        master,
+        secrets.master,
         lookupId,
-        hkdf(new Uint8Array(0), HKDF_INFO.meta),
-        ...infos.map((info) => hkdf(base64urlDecode(info.fileSalt), HKDF_INFO.file)),
+        secrets.dropSecret,
+        secrets.dropMaster,
+        secrets.metaKey,
+        passwordOnlyMetaKey,
+        ...infos.map((info) => secrets.fileKey(base64urlDecode(info.fileSalt))),
       ];
 
       await server.stop(); // flushes everything the server writes on shutdown

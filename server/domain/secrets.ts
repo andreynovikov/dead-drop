@@ -8,6 +8,7 @@ import { base64urlDecode, base64urlEncode, utf8Decode, utf8Encode } from '../../
 
 const LABELS = {
   dropKey: 'dead-drop/v1/drop-key',
+  dropSecret: 'dead-drop/v1/drop-secret',
   pow: 'dead-drop/v1/pow',
   ticket: 'dead-drop/v1/ticket',
 } as const;
@@ -25,10 +26,12 @@ export class ServerSecrets {
   readonly powKey: Buffer;
   readonly ticketKey: Buffer;
   private readonly dropKeyKey: Buffer;
+  private readonly dropSecretKey: Buffer;
 
   constructor(serverSecret: Uint8Array) {
     if (serverSecret.length !== 32) throw new RangeError('server secret must be 32 bytes');
     this.dropKeyKey = hmac(serverSecret, LABELS.dropKey);
+    this.dropSecretKey = hmac(serverSecret, LABELS.dropSecret);
     this.powKey = hmac(serverSecret, LABELS.pow);
     this.ticketKey = hmac(serverSecret, LABELS.ticket);
   }
@@ -36,6 +39,15 @@ export class ServerSecrets {
   /** Folder name for a drop. Without the instance secret it can't be linked to a password. */
   dropKeyFor(lookupId: Uint8Array): string {
     return hmac(this.dropKeyKey, lookupId).toString('hex');
+  }
+
+  /**
+   * The drop's secret (DROP_SECRET_BYTES), sent with every session: the browser mixes it into the
+   * drop's meta and file keys (format v1, review L9), so a copy of drops/ is no offline test of
+   * password guesses without the instance secret too. Never stored or logged.
+   */
+  dropSecretFor(lookupId: Uint8Array): Buffer {
+    return hmac(this.dropSecretKey, lookupId);
   }
 }
 

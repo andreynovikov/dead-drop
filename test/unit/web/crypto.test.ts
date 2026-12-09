@@ -31,6 +31,7 @@ import {
   decryptMeta,
   deriveDropKeys,
   deriveFileKey,
+  derivePasswordKeys,
   encryptBlobChunk,
   encryptChunk,
   encryptMeta,
@@ -40,6 +41,7 @@ import {
   MAX_NAME_LENGTH,
   META_PADDED_SIZES,
   newFileSalt,
+  type PasswordKeys,
   pbkdf2Sha256,
   type WebCryptoKey,
 } from '../../../web/src/core/crypto.ts';
@@ -59,14 +61,21 @@ const SALT = hexToBytes('000102030405060708090a0b0c0d0e0f');
 const FILE_SALT = hexToBytes('101112131415161718191a1b1c1d1e1f');
 const OTHER_FILE_SALT = hexToBytes('202122232425262728292a2b2c2d2e2f');
 const PARAMS = { iterations: DEFAULT_KDF_ITERATIONS, salt: SALT };
+const DROP_SECRET = hexToBytes('303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f');
+const OTHER_DROP_SECRET = hexToBytes(
+  '505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f',
+);
 
-/** Frozen format-v1 vectors, computed with node:crypto only (independently of web/src/core). */
+/**
+ * Frozen format-v1 vectors, computed with node:crypto only (independently of web/src/core). The
+ * drop secret joined v1 in place (review L9), while no deployment held drops worth keeping.
+ */
 const GOLDEN = {
   password: 'correct horse battery staple',
   lookupId: 'dTXXrJ6JqjgSAT2NnbrNEWvHonTnYo4IAjOngHOex6k',
-  chunk0FinalHello: '6bc6f08dd153b7fa2b5ea3c964677c5667222467baaaa7a09a31e1e7163ac7',
-  chunk1NotFinalAbc: '31d99cac5e416b07d376709dde90e2ea2d94b2',
-  meta: 'ICEiIyQlJicoKSorWL6gE3XjDLP3zLwlwnvhk2Z110RNJRQ7YhPP0YCbDfhjgtujd-YVWU1ErOzkdOtGQzU7oOq6Uvyet-X6Nf8OTZ5GZn2MuMoKieUcW-BN_3qh4GVHTuMVt-R7yDDwADTS1mFFLXb_pBnGOXU',
+  chunk0FinalHello: '74ae6f95de8fdb203cf9669943030c8df0600b4accd9efcadfde9734f782f1',
+  chunk1NotFinalAbc: '795bd3c0fe8a8ef4d30abf63e8541ec7f38c71',
+  meta: 'ICEiIyQlJicoKSor1Lz_xrvC8BFLih5LnQ1bQkcHvAbRJg2NLE_hTXDkUHYdS5Eudpis-_ePVZd2PMykYaJehShb5EdObf_CqI6GNpnJkJEN6PYI0zylaOXrJ7muD7fvK0KEpKn92MUnDrS88AueP4DVdPcFvns',
 };
 
 /**
@@ -107,7 +116,7 @@ interface NodeKeys {
   fileKey(fileSalt: Uint8Array): Buffer;
 }
 
-function nodeDeriveKeys(password: string, salt: Uint8Array): NodeKeys {
+function nodeDeriveKeys(password: string, salt: Uint8Array, dropSecret: Uint8Array): NodeKeys {
   const master = pbkdf2Sync(
     Buffer.from(password, 'utf8'),
     salt,
@@ -115,12 +124,13 @@ function nodeDeriveKeys(password: string, salt: Uint8Array): NodeKeys {
     32,
     'sha256',
   );
-  const hkdf = (s: Uint8Array, info: string) =>
-    Buffer.from(hkdfSync('sha256', master, s, Buffer.from(info), 32));
+  const hkdf = (key: Uint8Array, s: Uint8Array, info: string) =>
+    Buffer.from(hkdfSync('sha256', key, s, Buffer.from(info), 32));
+  const dropMaster = hkdf(master, dropSecret, 'dead-drop/v1/drop');
   return {
-    lookupId: hkdf(new Uint8Array(0), 'dead-drop/v1/lookup').toString('base64url'),
-    metaKey: hkdf(new Uint8Array(0), 'dead-drop/v1/meta'),
-    fileKey: (fileSalt) => hkdf(fileSalt, 'dead-drop/v1/file'),
+    lookupId: hkdf(master, new Uint8Array(0), 'dead-drop/v1/lookup').toString('base64url'),
+    metaKey: hkdf(dropMaster, new Uint8Array(0), 'dead-drop/v1/meta'),
+    fileKey: (fileSalt) => hkdf(dropMaster, fileSalt, 'dead-drop/v1/file'),
   };
 }
 
@@ -192,16 +202,19 @@ describe('RFC test vectors for the WebCrypto primitives', () => {
 });
 
 describe('format v1', () => {
+  let base: PasswordKeys;
   let keys: DropKeys;
   let fileKey: WebCryptoKey;
 
   before(async () => {
-    keys = await deriveDropKeys(GOLDEN_PASSWORD, PARAMS);
+    base = await derivePasswordKeys(GOLDEN_PASSWORD, PARAMS);
+    keys = await deriveDropKeys(base, DROP_SECRET);
     fileKey = await deriveFileKey(keys, FILE_SALT);
   });
 
   describe('golden vectors (any change here breaks every existing drop)', () => {
     test('lookupId', () => {
+      assert.equal(base.lookupId, GOLDEN.lookupId);
       assert.equal(keys.lookupId, GOLDEN.lookupId);
     });
 
@@ -224,6 +237,7 @@ describe('format v1', () => {
   });
 
   test('keys are non-extractable', () => {
+    assert.equal(base.master.extractable, false);
     assert.equal(keys.metaKey.extractable, false);
     assert.equal(keys.hkdfBase.extractable, false);
     assert.equal(fileKey.extractable, false);
@@ -324,8 +338,17 @@ describe('format v1', () => {
     });
 
     test('a wrong password', async () => {
-      const wrong = await deriveDropKeys(pw('a different passphrase'), PARAMS);
+      const other = await derivePasswordKeys(pw('a different passphrase'), PARAMS);
+      const wrong = await deriveDropKeys(other, DROP_SECRET);
       assert.notEqual(wrong.lookupId, keys.lookupId);
+      const wrongFileKey = await deriveFileKey(wrong, FILE_SALT);
+      await expectCryptoError(decryptFileChunk(wrongFileKey, size, 0, chunk(0)), 'DECRYPT_FAILED');
+      await expectCryptoError(decryptMeta(wrong, FILE_SALT, GOLDEN.meta), 'DECRYPT_FAILED');
+    });
+
+    test('the right password with a wrong drop secret (review L9)', async () => {
+      const wrong = await deriveDropKeys(base, OTHER_DROP_SECRET);
+      assert.equal(wrong.lookupId, keys.lookupId);
       const wrongFileKey = await deriveFileKey(wrong, FILE_SALT);
       await expectCryptoError(decryptFileChunk(wrongFileKey, size, 0, chunk(0)), 'DECRYPT_FAILED');
       await expectCryptoError(decryptMeta(wrong, FILE_SALT, GOLDEN.meta), 'DECRYPT_FAILED');
@@ -413,17 +436,26 @@ describe('format v1', () => {
     test('weak or malformed KDF parameters are refused', async () => {
       const password = GOLDEN_PASSWORD;
       await expectCryptoError(
-        deriveDropKeys(password, { iterations: 99_999, salt: SALT }),
+        derivePasswordKeys(password, { iterations: 99_999, salt: SALT }),
         'BAD_PARAMS',
       );
       await expectCryptoError(
-        deriveDropKeys(password, { iterations: 600_000.5, salt: SALT }),
+        derivePasswordKeys(password, { iterations: 600_000.5, salt: SALT }),
         'BAD_PARAMS',
       );
       await expectCryptoError(
-        deriveDropKeys(password, { iterations: 600_000, salt: SALT.subarray(1) }),
+        derivePasswordKeys(password, { iterations: 600_000, salt: SALT.subarray(1) }),
         'BAD_PARAMS',
       );
+    });
+
+    test('a drop secret of the wrong length is refused', async () => {
+      await expectCryptoError(deriveDropKeys(base, DROP_SECRET.subarray(1)), 'BAD_PARAMS');
+      await expectCryptoError(
+        deriveDropKeys(base, concatBytes(DROP_SECRET, new Uint8Array(1))),
+        'BAD_PARAMS',
+      );
+      await expectCryptoError(deriveDropKeys(base, new Uint8Array(0)), 'BAD_PARAMS');
     });
 
     test('bad file salts, chunk indexes and oversized chunks are refused', async () => {
@@ -455,12 +487,17 @@ describe('cross-check against an independent node:crypto implementation', () => 
   const password = 'Ünïcödé pässwörd 🔐 with spaces';
   const salt = random(16);
   const fileSalt = random(16);
+  const dropSecret = random(32);
   let ours: DropKeys;
   let theirs: NodeKeys;
 
   before(async () => {
-    ours = await deriveDropKeys(pw(password), { iterations: DEFAULT_KDF_ITERATIONS, salt });
-    theirs = nodeDeriveKeys(password.normalize('NFC'), salt);
+    const base = await derivePasswordKeys(pw(password), {
+      iterations: DEFAULT_KDF_ITERATIONS,
+      salt,
+    });
+    ours = await deriveDropKeys(base, dropSecret);
+    theirs = nodeDeriveKeys(password.normalize('NFC'), salt, dropSecret);
   });
 
   test('lookupId', () => {
