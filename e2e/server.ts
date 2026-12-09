@@ -6,7 +6,8 @@
  * It empties test-results/e2e-data-<name>, optionally adds an upload key with the real CLI and
  * writes it to test-results/e2e-key-<name>.txt, then runs `serve` (under DD_BASE_PATH if
  * `--base-path` is given) with test-friendly limits (low
- * proof-of-work difficulty, generous per-IP rates: every test shares 127.0.0.1). The server's
+ * proof-of-work difficulty, generous per-IP rates: every test shares 127.0.0.1; a free-space floor
+ * of 1 GiB). The server's
  * output goes to test-results/e2e-<name>.log, which specs scan for leaks.
  *
  * With E2E_DOCKER_IMAGE set (`npm run test:e2e:docker`), both the CLI and the server run in that
@@ -58,6 +59,10 @@ const settings: Record<string, string> = {
   DD_ACTIVE_UPLOADS_PER_IP: '1000',
   // Small, so a 5 MiB file on the Blob download path shows the large-file warning.
   DD_BLOB_FALLBACK_WARN_BYTES: '4MiB',
+  // A small free-space floor: the default (max(5 GiB, 10 %)) refuses every upload on a developer's
+  // nearly full disk, and no spec tests it (test/integration/quotas.test.ts does, on a stub).
+  DD_MIN_FREE_BYTES: '1GiB',
+  DD_MIN_FREE_PERCENT: '0',
   ...(basePath !== undefined && { DD_BASE_PATH: basePath }),
 };
 

@@ -21,6 +21,15 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
   covers that one commit only. The milestone becomes **one commit** named `M<n>: <summary>`.
 - Planning changes go into `implementation_plan.md` (decision table, or the milestone's bullets) in the same
   commit as the code that needs them.
+- **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `npm run check`,
+  and `npm run test:e2e`, `test:e2e:docker` and `test:e2e:nginx` in parallel jobs on ubuntu-24.04. GitHub
+  sets `CI=true`, so Playwright retries a failed test once and a `test.only` fails the run.
+- **Releases** are tags `v<major>.<minor>.<patch>[-<prerelease>]`. Make them with
+  `npm version <patch|minor|major> -m "Release v%s"`, which bumps `package.json` and `package-lock.json`,
+  commits and tags in one step, then `git push --follow-tags`. Never edit the version by hand.
+  `.github/workflows/release.yml` refuses a tag that doesn't match `package.json`, runs CI, pushes the image
+  (linux/amd64, linux/arm64) to Docker Hub as `andreygnovikov/dead-drop` and creates the GitHub release. The
+  release commit is a commit like any other: it needs the user's approval.
 
 ## Runtime & toolchain
 
@@ -32,6 +41,11 @@ file is the source of truth: if code and plan disagree, fix one of them delibera
   `@biomejs/biome` (lint + format), `@playwright/test`, `@types/node`.
 - Playwright is pinned to **1.64.1** because it matches the browsers cached in `~/.cache/ms-playwright`
   (chromium-1248, firefox-1555, webkit-2370). To upgrade, bump the version, then run `npx playwright install`.
+  CI installs the browsers of whatever version is pinned, so a Dependabot bump needs only the local install.
+- **Dependabot** (`.github/dependabot.yml`) proposes updates every Monday: npm (minor and patch grouped, a
+  week's cooldown, `@types/node` held at 24.x), the workflows' actions (pinned by commit SHA, with the
+  version in a comment), and the Dockerfile's base image, which both stages pin by digest. The nginx image
+  of `test:e2e:nginx` is pinned in `e2e/server.ts`, where Dependabot doesn't look: update it by hand.
 
 ## Scripts
 
@@ -87,6 +101,8 @@ deploy/            nginx/dead-drop.conf (a site of its own), nginx/dead-drop-pat
                    (under a path of an existing site), systemd/dead-drop.service, docker-compose.example.yml
 Dockerfile         Multi-stage: esbuild in the build stage; the runtime image has no node_modules.
 .dockerignore      An allowlist, so data/, .env and test output never enter the build context
+.github/           workflows/ci.yml (check + the 3 e2e modes, on main and pull requests), workflows/release.yml
+                   (on a v* tag: CI, the image to Docker Hub, a GitHub release), dependabot.yml
 ```
 
 ## Layering rules (enforced by `test/unit/boundaries.test.ts`)
@@ -182,7 +198,7 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   upload key (read it with `uploadKey()` from `e2e/env.ts`), `closed` on 4311 with none, and `sub` on 4312
   under the base path `/tools/dead-drop` with its own key (`uploadKey('sub')`; a spec switches to it with
   `test.use({ baseURL: SUB_URL })`). All use a low PoW difficulty and generous per-IP limits, because every
-  test shares 127.0.0.1.
+  test shares 127.0.0.1, and a free-space floor of only 1 GiB, so a nearly full disk doesn't refuse uploads.
 - Specs import `test`/`expect` from `e2e/fixtures.ts`. Its auto fixture `pageWatch` fails the test on any
   console error or page error. A test that expects an HTTP error declares it with `pageWatch.allowStatus()`,
   and a browser's own message for a failure the test causes with `pageWatch.allowConsole(/pattern/)`.

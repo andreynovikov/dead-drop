@@ -1,0 +1,50 @@
+# Dependabot version updates, every Monday: the dev dependencies (npm), the actions the workflows
+# use, and the Dockerfile's base image. Each pull request runs CI like any other.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # A release must be a week old before it is proposed: a hijacked package is usually found and
+    # pulled within days.
+    cooldown:
+      default-days: 7
+    groups:
+      # Minor and patch updates in one pull request; each major one in a pull request of its own.
+      dev-dependencies:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # The runtime is Node 24 (.nvmrc, engines, the Dockerfile), so its types stay on 24.x.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: Deps
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: CI
+
+  # node:24-alpine is pinned by digest: this proposes the tag's new digests (Node and Alpine fixes).
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # A new Node major is a decision of its own (.nvmrc, engines, @types/node), not an update.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: Docker

@@ -6,7 +6,9 @@
 #   docker run -d --name dead-drop --read-only -p 127.0.0.1:8080:8080 -v dead-drop-data:/data dead-drop
 #   docker exec dead-drop dead-drop keys add alice
 
-FROM node:24-alpine AS build
+# Both stages pin node:24-alpine by digest (the multi-platform index), so a build is repeatable
+# and a new base image arrives as a Dependabot pull request that CI tests. Change both together.
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 # No install scripts: nothing here needs them (esbuild finds its binary without its postinstall).
@@ -16,7 +18,7 @@ COPY shared shared/
 COPY web web/
 RUN node scripts/build-web.ts
 
-FROM node:24-alpine
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
 ENV NODE_ENV=production \
     DD_HOST=0.0.0.0 \
     DD_PORT=8080 \
