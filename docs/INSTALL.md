@@ -705,6 +705,14 @@ sudo systemctl restart dead-drop
 With option C, Node's own fixes come with your system's updates (NodeSource's packages through `apt`);
 restart the service after Node is upgraded.
 
+**From 0.1.x to 1.0.0:** 1.0.0 derives a drop's keys from the password and a secret the server keeps in
+`instance.json`, so files uploaded with 0.1.x can't be decrypted any more. Their drop still opens, but they
+show as "(name can't be decrypted)" and don't download; they expire as usual, within `DD_MAX_TTL` (7 days by
+default). A custom password that is too easy to guess no longer opens its drop either. Keys, `instance.json`
+and settings carry over. One setting is new (`DD_EMPTY_OPENS_PER_HOUR`, default 300), and
+`DD_MAX_DROP_BYTES`, `DD_KEY_DAILY_BYTES` and `DD_KEY_LIVE_BYTES` now need at least 8 KiB, since every file
+counts for at least that.
+
 The image's base, `node:24-alpine`, is pinned by digest in the Dockerfile (`NODE_IMAGE`), so a rebuild
 changes only what `git pull` brought. To take Node's and Alpine's security fixes before a release moves the
 pin, build on today's tag: `dd-compose build --build-arg NODE_IMAGE=node:24-alpine` (Option B: the same

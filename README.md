@@ -10,7 +10,8 @@ stores only ciphertext. Upload keys issued by the operator control who can uploa
 password can download from it.
 
 The page speaks English, Spanish, Chinese (Simplified), Arabic (laid out right to left) and Russian. It follows
-the browser's language settings; there is nothing to configure.
+the browser's language settings; there is nothing to configure. The translations are drafts until native
+speakers have reviewed them: corrections are welcome.
 
 **Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes files up to 1 MB and
 deletes them within an hour).
@@ -144,6 +145,14 @@ On `SIGTERM` the server stops accepting connections, gives requests in flight 8 
 its usage counters and exits. Uploads in progress at that moment fail and have to be started again (upload
 sessions live in memory). The data format is versioned (`formatVersion` in `instance.json`, `v` in each
 file record); an upgrade that changes it says so.
+
+**From 0.1.x to 1.0.0:** 1.0.0 derives a drop's keys from the password and a secret the server keeps in
+`instance.json`, so files uploaded with 0.1.x can't be decrypted any more. Their drop still opens, but they
+show as "(name can't be decrypted)" and don't download; they expire as usual, within `DD_MAX_TTL` (7 days by
+default). A custom password that is too easy to guess no longer opens its drop either. Keys, `instance.json`
+and settings carry over. One setting is new (`DD_EMPTY_OPENS_PER_HOUR`, default 300), and
+`DD_MAX_DROP_BYTES`, `DD_KEY_DAILY_BYTES` and `DD_KEY_LIVE_BYTES` now need at least 8 KiB, since every file
+counts for at least that.
 
 ### Logs and monitoring
 

@@ -158,8 +158,9 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - Every UI string lives in `web/src/ui/i18n/`: `en.ts` defines `Messages`, and `es.ts`, `zh-Hans.ts`,
   `ar.ts` and `ru.ts` each `satisfies` it. **A new string goes into all five languages in the same
   commit.** `test/unit/web/i18n.test.ts` fails on a text left in English, a string function without
-  samples, an argument the text doesn't show, or a missing plural form. Translations are drafts until a
-  native speaker has reviewed them (the plan's M11 lists which are).
+  samples, an argument the text doesn't show, or a missing plural form. Translations ship as drafts until a
+  native speaker has reviewed them, and the fixes come in patch releases (the plan's M11 records which
+  are reviewed).
 - Counts pick their words with `plural()` and a `PluralForms` table under `plurals` (Arabic has six forms,
   Russian four), never `n === 1 ? … : …`. Numbers, sizes and durations go through `web/src/core/format.ts`,
   whose functions take the locale and never fall back to the runtime's (in Node, the machine's language).
