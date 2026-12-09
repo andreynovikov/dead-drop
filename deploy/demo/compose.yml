@@ -1,0 +1,70 @@
+# The public demo at https://demo.dead-drop.space (deploy/demo/README.md): the published image with
+# limits low enough that it can't serve as a real exchange. Small files, gone within the hour.
+#
+#   sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml up -d
+#   sudo docker compose -f /opt/dead-drop/deploy/demo/compose.yml exec dead-drop dead-drop keys list
+#
+# Settings are DD_* variables (implementation_plan.md §6); unknown DD_* names stop the server.
+# The landing page (deploy/demo/site/index.html) quotes the file size and expiry: change it with them.
+name: dead-drop-demo
+
+services:
+  dead-drop:
+    # To upgrade, change the version and run `up -d` again.
+    image: andreygnovikov/dead-drop:0.1.1
+    restart: unless-stopped
+    # Only nginx on this host reaches the app. Keep the 127.0.0.1: a bare "8080:8080" publishes
+    # the port to the world, and IPv6 clients would then arrive from the gateway, trusted.
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [dead-drop]
+    volumes:
+      - data:/data
+    environment:
+      DD_LOG_LEVEL: info
+      # nginx's connections arrive from the network's gateway (below); trust nothing else.
+      DD_TRUSTED_PROXIES: 172.30.99.1/32
+      # Text files and web images, not photos or archives: up to 1 MiB each, 5 MiB and 10 files
+      # per drop.
+      DD_MAX_FILE_BYTES: 1MiB
+      DD_MAX_DROP_BYTES: 5MiB
+      DD_MAX_DROP_FILES: "10"
+      # Gone within the hour, and by default at the first download.
+      DD_TTL_CHOICES: 10m,30m,1h
+      DD_DEFAULT_TTL: 10m
+      DD_MAX_TTL: 1h
+      # Every visitor shares the public key, so its quotas are the demo's quotas. The key is
+      # replaced daily (rotate-demo-key.sh), and each new key starts with a fresh daily volume.
+      DD_KEY_DAILY_BYTES: 512MiB
+      DD_KEY_LIVE_BYTES: 256MiB
+      DD_KEY_LIVE_FILES: "1000"
+      DD_MAX_TOTAL_BYTES: 256MiB
+      DD_MAX_TOTAL_FILES: "1000"
+      # The disk is shared with other sites: refuse uploads while less than max(2 GiB, 10 %) is free.
+      DD_MIN_FREE_BYTES: 2GiB
+      # Per address: 20 files an hour (at most 20 MiB), 2 at a time. One address alone would
+      # need a day to spend the key's daily volume.
+      DD_UPLOADS_PER_IP_HOUR: "20"
+      DD_ACTIVE_UPLOADS_PER_IP: "2"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The server gives requests in flight 8 s after SIGTERM, then flushes and exits.
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  data:
+
+# A fixed subnet, so the trusted gateway is known. If it overlaps one of yours, `up` says so:
+# pick another and change DD_TRUSTED_PROXIES with it.
+networks:
+  dead-drop:
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
+          gateway: 172.30.99.1

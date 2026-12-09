@@ -1,0 +1,10 @@
+# Publishes a fresh demo upload key (deploy/demo/rotate-demo-key.sh). Started by the timer of the
+# same name; run it by hand to rotate at once: sudo systemctl start dead-drop-demo-key
+[Unit]
+Description=Publish a fresh Dead Drop demo upload key
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dead-drop/deploy/demo/rotate-demo-key.sh

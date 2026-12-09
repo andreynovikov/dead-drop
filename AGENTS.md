@@ -104,6 +104,8 @@ scripts/           build-web.ts, dev.ts, smoke-uploads.ts (20 parallel uploads a
                    e2e-nginx.ts (makes the test certificate, then runs Playwright for test:e2e:nginx)
 deploy/            nginx/dead-drop.conf (a site of its own), nginx/dead-drop-path.{http,locations}.conf
                    (under a path of an existing site), systemd/dead-drop.service, docker-compose.example.yml
+  demo/            The public demo at dead-drop.space (its README.md): Compose file with low limits, the
+                   landing page (site/), its nginx config, and the daily rotation of the public upload key
 Dockerfile         Multi-stage: esbuild in the build stage; the runtime image has no node_modules.
 .dockerignore      An allowlist, so data/, .env and test output never enter the build context
 .github/           workflows/ci.yml (check + the 3 e2e modes, on main and pull requests), workflows/release.yml

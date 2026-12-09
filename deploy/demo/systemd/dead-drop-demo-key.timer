@@ -1,0 +1,11 @@
+# Rotates the demo's public upload key once a day. Persistent: a run missed while the server was
+# off happens at the next boot.
+[Unit]
+Description=Rotate the Dead Drop demo upload key daily
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

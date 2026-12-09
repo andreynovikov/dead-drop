@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Dead Drop: hand over files with nothing but a password</title>
+    <meta
+      name="description"
+      content="End-to-end encrypted file drops. Files are encrypted in your browser, and the recipient needs only the password: no accounts, no links, no logs."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://dead-drop.space/" />
+    <meta property="og:title" content="Dead Drop" />
+    <meta
+      property="og:description"
+      content="Hand over files with nothing but a password. Encrypted in your browser; the server can’t read a thing."
+    />
+    <link rel="canonical" href="https://dead-drop.space/" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="landing.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <a class="brand" href="./">
+          <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <rect width="32" height="32" rx="7" />
+            <path d="M16 7v13m0 0-5-5m5 5 5-5M9 24h14" />
+          </svg>
+          Dead Drop
+        </a>
+        <nav class="nav" aria-label="Main">
+          <a class="nav-link" href="#features">Features</a>
+          <a class="nav-link" href="#self-host">Self-host</a>
+          <a class="nav-link" href="https://github.com/andreynovikov/dead-drop">GitHub</a>
+          <a class="btn btn-sm btn-primary" href="https://demo.dead-drop.space/">Try the demo</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow"><span class="pulse" aria-hidden="true"></span>End-to-end encrypted · no accounts · no links</p>
+            <h1>Drop files. Share a code. <span class="h1-quiet">Leave no trace.</span></h1>
+            <p class="lead">
+              Dead Drop encrypts files in your browser before they’re uploaded. Whoever has the code
+              opens the same drop and downloads them. No account, no link, and nothing the server can
+              read.
+            </p>
+            <div class="cta">
+              <a class="btn btn-lg btn-primary" href="https://demo.dead-drop.space/">
+                Try the demo
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+              </a>
+              <a class="btn btn-lg btn-outline" href="#self-host">Run your own</a>
+            </div>
+            <ul class="specs" aria-label="Under the hood">
+              <li>AES-256-GCM</li>
+              <li>PBKDF2 · 600k rounds</li>
+              <li>0 runtime dependencies</li>
+            </ul>
+          </div>
+
+          <div
+            class="hero-visual"
+            role="img"
+            aria-label="In the browser, a drop opened with a generated code lists three files by name. On the server, the same drop is only encrypted records under an unreadable name."
+          >
+            <div class="window">
+              <div class="window-bar">
+                <span class="lights"><i></i><i></i><i></i></span>
+                <span class="url">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" /></svg>
+                  demo.dead-drop.space
+                </span>
+              </div>
+              <div class="window-body">
+                <p class="mock-label">Password</p>
+                <p class="mock-code">7KQ2-M9XA-PLWN-R4TD-H3VE</p>
+                <ul class="mock-files">
+                  <li>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></svg>
+                    <span class="mock-name">meeting-notes.md</span>
+                    <span class="mock-size">4 KB</span>
+                    <span class="tag tag-burn">After download</span>
+                  </li>
+                  <li>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m20.5 15.5-4.5-4.5-8.5 8.5" /></svg>
+                    <span class="mock-name">site-plan.webp</span>
+                    <span class="mock-size">640 KB</span>
+                    <span class="tag">1 hour</span>
+                  </li>
+                  <li>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></svg>
+                    <span class="mock-name">wifi-password.txt</span>
+                    <span class="mock-size">64 B</span>
+                    <span class="tag tag-burn">After download</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="pipe">
+              <span class="pipe-label">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" /></svg>
+                encrypted before upload
+              </span>
+            </div>
+
+            <div class="vault">
+              <div class="vault-head">
+                <span>What the server stores</span>
+                <span class="vault-badge">ciphertext only</span>
+              </div>
+              <pre class="vault-body"><span class="v-dir">drops/q8Lw0vX2…T3kZ/</span>
+  <span class="v-file">Ue7r…pQ.json</span>  <span class="v-meta">meta "Vt0x9Qe_c1Ra…"</span>
+  <span class="v-file">Ue7r…pQ.bin </span>  <span class="v-noise">▒░▓▒▒░▓░▒▓▒░</span>
+  <span class="v-file">Hn4c…Lw.bin </span>  <span class="v-noise">░▓▒░▓▒▒░▓░▒▓</span>
+  <span class="v-file">s9Dk…0b.bin </span>  <span class="v-noise">▓▒░▒▓░▓▒░▒▓░</span></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="demo" class="section section-demo" aria-labelledby="demo-title">
+        <div class="wrap">
+          <div class="demo-card">
+            <div class="demo-intro">
+              <h2 id="demo-title">Try it in a minute</h2>
+              <p>
+                The demo is for trying Dead Drop out, not for real exchanges: it takes text files and
+                web images up to 1 MB, and deletes each one after its first download, or within an
+                hour at most.
+              </p>
+              <ol class="steps">
+                <li><span>Open the demo, press <b>Generate</b>, then <b>Open drop</b>.</span></li>
+                <li><span>Paste the upload key into the upload area and drop in a file.</span></li>
+                <li><span>Open the same code in another browser, or send it to a friend, and download it.</span></li>
+              </ol>
+            </div>
+            <div class="demo-key">
+              <p class="label">Demo upload key</p>
+              <div class="keybox">
+                <code id="demo-key" class="key" data-state="loading">Loading…</code>
+                <button class="btn btn-sm btn-outline copy" type="button" data-copy="demo-key" disabled>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" /></svg>
+                  <span class="copy-label">Copy</span>
+                </button>
+              </div>
+              <noscript><p class="hint">Turn on JavaScript to see the key. Dead Drop needs it anyway: it encrypts in your browser.</p></noscript>
+              <p class="hint">Public on purpose, and replaced every day. Downloading needs no key.</p>
+              <a class="btn btn-primary btn-block" href="https://demo.dead-drop.space/">
+                Open the demo
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section" aria-labelledby="features-title">
+        <div class="wrap">
+          <div class="section-head">
+            <h2 id="features-title">Built like a real dead drop</h2>
+            <p>
+              Most encrypted file-sharing tools hand out a link, and whoever holds the link holds the
+              files. Dead Drop has no links at all: a hidden place, a password to find it, and a
+              server that can’t look inside.
+            </p>
+          </div>
+
+          <div class="features">
+            <article class="feature">
+              <span class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4" /><path d="m10.9 12.1 8.6-8.6M16.5 6.5 19 9M14 9l2 2" /></svg>
+              </span>
+              <h3>The password is the address</h3>
+              <p>
+                A drop is found by a key derived from its password. There’s no link to leak through
+                chat previews, browser history or proxy logs.
+              </p>
+            </article>
+            <article class="feature">
+              <span class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" /></svg>
+              </span>
+              <h3>The server can’t read a thing</h3>
+              <p>
+                Contents, file names and types are encrypted in your browser with AES-256-GCM. The
+                server never sees the password, and can’t tell which drop belongs to which.
+              </p>
+            </article>
+            <article class="feature">
+              <span class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3c.8 3.4 5 5.6 5 10.2a5 5 0 0 1-10 0c0-2.3 1-3.8 2.3-5 .2 1.4.9 2.4 1.9 2.9C10.9 8.5 11.2 5.6 12 3z" /></svg>
+              </span>
+              <h3>Burn after download</h3>
+              <p>
+                On by default: a file is deleted once the recipient’s browser confirms it decrypted in
+                full. Whatever nobody downloads expires on its own.
+              </p>
+            </article>
+            <article class="feature">
+              <span class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4m0 0-4 4m4-4 4 4" /><path d="M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" /></svg>
+              </span>
+              <h3>Upload keys, not accounts</h3>
+              <p>
+                The operator hands out upload keys with expiry dates and quotas, and revokes one, files
+                and all, with a single command. Downloading needs only the password.
+              </p>
+            </article>
+            <article class="feature">
+              <span class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m3 3 18 18" /><path d="M10.6 5.1Q11.3 5 12 5c5 0 8.5 4.5 9.5 7-.4 1-1.2 2.3-2.4 3.5M6.6 6.6C4.5 8 3 10.1 2.5 12c1 2.5 4.5 7 9.5 7 1.9 0 3.5-.6 4.9-1.5" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
+              </span>
+              <h3>No trace of visitors</h3>
+              <p>
+                No IP addresses, drop IDs, keys or file names in any log or file on the server. The
+                bundled nginx config keeps no access log either.
+              </p>
+            </article>
+            <article class="feature">
+              <span class="feature-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 5 6v5.5c0 4.4 3 8 7 9.5 4-1.5 7-5.1 7-9.5V6z" /><path d="m9 12 2 2 4-4" /></svg>
+              </span>
+              <h3>Hard to guess, harder to abuse</h3>
+              <p>
+                Opening a drop costs a proof-of-work and is rate-limited. Generated codes carry 100
+                bits; custom passwords must pass a strength check.
+              </p>
+            </article>
+          </div>
+
+          <p class="fineprint">
+            <b>Honest limits.</b> Like every web app that encrypts in the browser, Dead Drop relies on
+            the server to deliver unaltered code. If that matters to you, run your own: it takes a few
+            minutes.
+          </p>
+        </div>
+      </section>
+
+      <section id="self-host" class="section" aria-labelledby="self-host-title">
+        <div class="wrap selfhost-grid">
+          <div class="selfhost-copy">
+            <h2 id="self-host-title">Run your own</h2>
+            <p>
+              One Node.js process and one data folder. No database, no runtime dependencies, nobody
+              to sign up with.
+            </p>
+            <ul class="checks">
+              <li>Docker image for amd64 and arm64, unprivileged and read-only</li>
+              <li>nginx, systemd and Compose configs included</li>
+              <li>Large files streamed in chunks, resumed after a dropped connection</li>
+              <li>Upload keys managed from the command line, applied without a restart</li>
+            </ul>
+            <a class="link-arrow" href="https://github.com/andreynovikov/dead-drop/blob/main/docs/INSTALL.md">
+              Installation guide
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+            </a>
+          </div>
+          <div class="terminal">
+            <div class="terminal-bar">
+              <span class="lights"><i></i><i></i><i></i></span>
+              <span class="terminal-title">shell</span>
+              <button class="btn btn-sm btn-ghost copy" type="button" data-copy="install-cmd">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" /></svg>
+                <span class="copy-label">Copy</span>
+              </button>
+            </div>
+            <pre class="terminal-body"><code id="install-cmd"><span class="cmd">docker run -d --name dead-drop --restart unless-stopped \
+  --read-only --cap-drop ALL -p 127.0.0.1:8080:8080 \
+  -v dead-drop-data:/data andreygnovikov/dead-drop</span>
+<span class="cmd">docker exec dead-drop dead-drop keys add alice</span></code></pre>
+            <p class="terminal-note">Then put it behind HTTPS (the nginx config is included) and hand Alice her key.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap footer-inner">
+        <p>
+          <b>Source-available, not open source.</b> Use it under the PolyForm Noncommercial or the
+          PolyForm Internal Use license, as you choose: for any noncommercial purpose, or to run your
+          organization’s own file exchange, customers and partners included. Selling it, or offering
+          it to others as a commercial service, isn’t allowed.
+          <a href="https://github.com/andreynovikov/dead-drop/blob/main/LICENSE.md">License</a>
+        </p>
+        <p class="footer-links">
+          <a href="https://github.com/andreynovikov/dead-drop">Source on GitHub</a>
+          <a href="https://demo.dead-drop.space/">Demo</a>
+        </p>
+      </div>
+    </footer>
+    <p class="sr-only" id="announce" aria-live="polite"></p>
+  </body>
+</html>
