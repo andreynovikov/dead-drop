@@ -171,6 +171,11 @@ export function toast(message: string, kind: 'info' | 'success' | 'error' = 'inf
   toaster.append(el);
 }
 
+/** Removes every toast: once a drop is locked, none may still name one of its files. */
+export function clearToasts(): void {
+  toaster?.replaceChildren();
+}
+
 // ─── Confirm dialog ───────────────────────────────────────────────────────────
 
 export interface ConfirmOptions {
@@ -215,6 +220,13 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
     dialog.showModal();
     (options.destructive ? cancel : confirm).focus();
   });
+}
+
+/** Dismisses every open dialog, as Cancel would: once a drop is locked, none may act on it. */
+export function closeDialogs(): void {
+  for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) {
+    dialog.close();
+  }
 }
 
 /** Replaces `el`'s content with a spinner and `label` while `busy`; restores it after. */

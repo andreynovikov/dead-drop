@@ -1,11 +1,12 @@
 /**
  * The open drop (decision 17): its file list and the upload area in one view. The list refreshes
  * every 20 s while the page is visible, after each upload and on demand. "Lock" drops the session
- * and its derived keys and returns to the unlock view.
+ * and its derived keys and returns to the unlock view, as does leaving the page for the
+ * back/forward cache.
  */
 import type { PublicConfig } from '../../../shared/contract.ts';
 import type { DropSession } from '../core/session.ts';
-import { alert, button, confirmDialog, icons } from './components.ts';
+import { alert, button, clearToasts, closeDialogs, confirmDialog, icons } from './components.ts';
 import { h } from './dom.ts';
 import { isAbort } from './errors.ts';
 import { fileListView } from './file-list.ts';
@@ -24,7 +25,7 @@ export interface DropViewOptions {
 
 export interface DropView {
   readonly el: HTMLElement;
-  /** Stops timers, uploads and downloads, and removes page-wide listeners. */
+  /** Stops timers, uploads and downloads, removes page-wide listeners, dialogs and toasts. */
   destroy(): void;
 }
 
@@ -115,7 +116,12 @@ export function dropView(options: DropViewOptions): DropView {
   // An upload that stopped keeps its reservation until the server hears so: releases that didn't
   // get through go again once the browser is back online, and when the page goes away.
   const onOnline = (): void => void session.retryReleases();
-  const onPageHide = (): void => session.releaseOnExit();
+  // A page the browser keeps in its back/forward cache comes back whole on Back, keys and names
+  // included, for whoever uses the device next. So such a page locks on its way out (review L8).
+  const onPageHide = (event: PageTransitionEvent): void => {
+    session.releaseOnExit();
+    if (event.persisted) lockNow();
+  };
   window.addEventListener('online', onOnline);
   window.addEventListener('pagehide', onPageHide);
 
@@ -128,6 +134,13 @@ export function dropView(options: DropViewOptions): DropView {
     window.removeEventListener('pagehide', onPageHide);
     uploads?.destroy();
     files.destroy();
+    // A confirmation still open (Delete names its file) or a toast would outlive the view.
+    closeDialogs();
+    clearToasts();
+  };
+  const lockNow = (): void => {
+    destroy();
+    options.onLock();
   };
 
   // ── Lock ──
@@ -143,8 +156,7 @@ export function dropView(options: DropViewOptions): DropView {
         });
         if (!confirmed) return;
       }
-      destroy();
-      options.onLock();
+      lockNow();
     },
   });
 

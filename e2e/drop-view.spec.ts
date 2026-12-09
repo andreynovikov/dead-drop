@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs';
 import type { Route } from '@playwright/test';
-import { serverLogPath, uploadKey } from './env.ts';
+import { CLOSED_URL, NGINX, serverLogPath, uploadKey } from './env.ts';
 import { expect, test } from './fixtures.ts';
 import {
   bytes,
   chooseFiles,
   enterKey,
   fileList,
+  fileRow,
   openDrop,
   openNewDrop,
   passwordInput,
+  uploadFromNode,
   uploadItems,
 } from './helpers.ts';
 
@@ -148,4 +150,94 @@ test('Cancel while opening a drop returns to the password field', async ({ page 
   await expect(page.getByText('Opening the drop')).toBeHidden();
   await expect(passwordInput(page)).toHaveValue('violet kettle fjord 42');
   await expect(page.getByRole('heading', { name: 'Your drop' })).toBeHidden();
+});
+
+test('a page leaving for the back/forward cache locks first, leaving no dialog or toast of the drop', async ({
+  page,
+}) => {
+  const password = await uploadFromNode(
+    [
+      { name: 'gone-soon.txt', buffer: bytes(100, 7) },
+      { name: 'still-here.txt', buffer: bytes(100, 8) },
+    ],
+    { burn: false },
+  );
+  await page.clock.install();
+  await openDrop(page, password);
+  await enterKey(page, uploadKey());
+  // A toast that names a file, and a question that names another and could still delete it.
+  await fileRow(page, 'gone-soon.txt')
+    .getByRole('button', { name: 'Delete gone-soon.txt' })
+    .click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('Deleted “gone-soon.txt”')).toBeVisible();
+  // Toasts go after 5 s: the clock stops, so this one is still up when the page leaves.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+  await fileRow(page, 'still-here.txt')
+    .getByRole('button', { name: 'Delete still-here.txt' })
+    .click();
+  await expect(page.getByRole('dialog', { name: 'Delete “still-here.txt”?' })).toBeVisible();
+
+  // What a browser dispatches as it puts the page in its back/forward cache. (Playwright's
+  // browsers keep no page there; the next test makes Chromium do it.)
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })),
+  );
+  await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
+  await expect(page.getByText('Drop locked. Its keys were cleared from this page.')).toBeVisible();
+  await expect(page.locator('dialog')).toHaveCount(0);
+  expect(await page.content()).not.toMatch(/gone-soon|still-here/);
+
+  // The question was dismissed, not answered.
+  await page.clock.resume();
+  await openDrop(page, password);
+  await expect(fileRow(page, 'still-here.txt')).toBeVisible();
+});
+
+test('Back to a drop left open brings it back locked, in Chromium with its back/forward cache on', async ({
+  browserName,
+  playwright,
+  isMobile,
+  launchOptions,
+  baseURL,
+  pageWatch,
+}) => {
+  test.skip(
+    browserName !== 'chromium' || isMobile,
+    'Playwright’s Firefox and WebKit keep no page in the back/forward cache; one Chromium is enough',
+  );
+  const password = await uploadFromNode([{ name: 'cached-name.txt', buffer: bytes(100, 9) }], {
+    burn: false,
+  });
+  // Playwright turns the cache off, and its headless shell has none: a full Chromium, cache on.
+  const browser = await playwright.chromium.launch({
+    ...launchOptions,
+    channel: 'chromium',
+    ignoreDefaultArgs: ['--disable-back-forward-cache'],
+  });
+  try {
+    const context = await browser.newContext({ baseURL, ignoreHTTPSErrors: NGINX });
+    const page = await context.newPage();
+    pageWatch.watch(page);
+    await openDrop(page, password);
+    await expect(fileRow(page, 'cached-name.txt')).toBeVisible();
+    await page.evaluate(() => {
+      document.documentElement.dataset.left = 'yes';
+    });
+
+    // Off to another page (the server without keys: its page names its favicon, so none 404s).
+    await page.goto(CLOSED_URL);
+    // A page restored from the cache fires no load event.
+    await page.goBack({ waitUntil: 'commit' });
+    // The same document, so it came from the cache rather than the server.
+    await expect(page.locator('html[data-left="yes"]')).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: 'Open a drop' })).toBeVisible();
+    await expect(
+      page.getByText('Drop locked. Its keys were cleared from this page.'),
+    ).toBeVisible();
+    expect(await page.content()).not.toContain('cached-name');
+    await pageWatch.closeContext(context);
+  } finally {
+    await browser.close();
+  }
 });

@@ -261,6 +261,10 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   Docker network does it, and so does each new container, whose veth gets an IPv6 address about 1.6 s after
   it starts. So the nginx e2e mode creates no networks, and with Docker `e2e/global-setup.ts` (which runs
   after the servers start, before any browser) waits until no host address is tentative.
+- **Playwright's browsers keep no page in the back/forward cache:** Chromium gets
+  `--disable-back-forward-cache` and its headless shell has no such cache, and Firefox and WebKit reload on
+  Back. `e2e/drop-view.spec.ts` launches a full Chromium (`channel: 'chromium'`) without that switch, and goes
+  Back with `waitUntil: 'commit'`, because a page restored from the cache fires no `load` event.
 - **Chromium registers no service worker from an origin whose certificate it only ignores**
   (`ignoreHTTPSErrors`), so the Chromium projects get the test certificate's key in
   `--ignore-certificate-errors-spki-list`. Firefox registers it anyway.
