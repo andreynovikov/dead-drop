@@ -91,16 +91,29 @@ export function fileListView(options: FileListOptions): FileListView {
 
   // ── Names ──
 
+  // By ID, salt and meta: a server that put another file's salt and meta behind an ID would
+  // otherwise leave the old name on a row whose download saves the other file (review I2).
+  const metaKey = (file: FileInfo): string => `${file.id} ${file.fileSalt} ${file.meta}`;
+
   const metaOf = (file: FileInfo): Promise<FileMeta | null> => {
-    let pending = metas.get(file.id);
+    const key = metaKey(file);
+    let pending = metas.get(key);
     if (!pending) {
       pending = decryptMeta(session.keys, base64urlDecode(file.fileSalt), file.meta).then(
         (meta) => meta,
         () => null,
       );
-      metas.set(file.id, pending);
+      metas.set(key, pending);
     }
     return pending;
+  };
+
+  /** Names the row after its file, unless its salt or meta changed again in the meantime. */
+  const label = (row: Row): void => {
+    const key = metaKey(row.file);
+    void metaOf(row.file).then((meta) => {
+      if (metaKey(row.file) === key) setLabel(row, meta);
+    });
   };
 
   const setLabel = (row: Row, meta: FileMeta | null): void => {
@@ -198,7 +211,7 @@ export function fileListView(options: FileListOptions): FileListView {
       update();
     });
     setState(row, 'idle');
-    void metaOf(file).then((meta) => setLabel(row, meta));
+    label(row);
     return row;
   };
 
@@ -375,7 +388,7 @@ export function fileListView(options: FileListOptions): FileListView {
 
   const forget = (row: Row): void => {
     rows.delete(row.file.id);
-    metas.delete(row.file.id);
+    metas.delete(metaKey(row.file));
     row.el.remove();
   };
 
@@ -394,7 +407,10 @@ export function fileListView(options: FileListOptions): FileListView {
         row = createRow(file);
         rows.set(file.id, row);
       }
+      const changed = metaKey(row.file) !== metaKey(file);
+      if (changed) metas.delete(metaKey(row.file));
       row.file = file;
+      if (changed) label(row);
       renderDetails(row);
       return row.el;
     });

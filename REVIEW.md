@@ -50,7 +50,7 @@ File references are `path:line` at `c139b29`.
 | L16 | Low      | Performance         | Purged keys are rescanned against every file, every minute, forever                        | Fixed                                               |
 | L17 | Low      | Robustness          | Chunk writes ignore short writes                                                           | Fixed                                               |
 | I1  | Info     | Metadata            | Encrypted metadata reveals the name length and carries an unused modification time         | Fixed                                               |
-| I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Open                                                |
+| I2  | Info     | Malicious server    | The file-name cache is keyed by file ID only                                               | Fixed                                               |
 | I3  | Info     | Various             | Smaller items: purge vs complete, unsynced deletes, version disclosure, health check cost  | Open                                                |
 | D   | —        | Docs                | Documentation drift                                                                        | Fixed                                               |
 | T   | —        | Tests               | Test gaps and one timing-sensitive test                                                    | Fixed                                               |
@@ -816,6 +816,16 @@ password holder but is never shown. Both can change without a format change: pad
 spaces to fixed sizes (512 B, 1 KiB; `JSON.parse` ignores them) and send `lastModified: 0`.
 
 ### I2. The file-name cache is keyed by file ID only
+
+**Status:** Fixed. The name cache in `web/src/ui/file-list.ts` is keyed by ID, salt and meta. When a list
+refresh brings a known ID with another salt or meta, the row's old entry is dropped and the row is named again
+from the new ones, so it shows what a download, which always decrypts the current meta, would save. A decrypt
+that finishes after the row changed again doesn't name it; no test drives that race, which needs a decrypt
+held from inside the page. Test: `e2e/download.spec.ts`, in all four projects, routes the list and chunk
+requests as a server that turns would: after one list, the first file's ID carries the second's salt, meta and
+size, and serves its chunks. After a refresh, the row reads `replacement.txt`, and downloading it saves
+`replacement.txt` with the replacement's bytes. On the old code the test fails: the row keeps `original.txt`
+beside the replacement's size.
 
 **Confirmed** (code). `web/src/ui/file-list.ts:77-87`. A malicious server can swap the salt and meta behind
 an existing ID for another file in the same drop: the row keeps the old name while the download delivers

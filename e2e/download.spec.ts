@@ -1,4 +1,5 @@
 import type { Download, Page, Route } from '@playwright/test';
+import type { FileInfo } from '../shared/contract.ts';
 import { BLOB_FOLD_BYTES } from '../web/src/core/download.ts';
 import { uploadKey } from './env.ts';
 import { expect, test } from './fixtures.ts';
@@ -240,6 +241,59 @@ test('a name with a lone surrogate saves under a well-formed name, and only then
     page.getByText(`Downloaded “${shown}”. It was deleted from the drop.`),
   ).toBeVisible();
   await dismissBurned(page, shown);
+});
+
+test('a row whose ID gets another file’s salt and meta shows what it would now save (review I2)', async ({
+  page,
+}) => {
+  const original = Buffer.from('the file first listed');
+  const replacement = Buffer.from('what the server serves in its place');
+  const password = await uploadFromNode(
+    [
+      { name: 'original.txt', buffer: original },
+      { name: 'replacement.txt', buffer: replacement },
+    ],
+    { burn: false },
+  );
+  // A server that turns: from the next list on, the first file's ID carries the second's salt,
+  // meta and size, and its chunks are the second's. (The sizes tell the two apart.)
+  let turned = false;
+  const ids = new Map<number, string>();
+  await page.route(/\/api\/v1\/(session|files)$/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { files: FileInfo[] };
+    for (const file of body.files) ids.set(file.size, file.id);
+    const other = body.files.find((f) => f.size === replacement.length);
+    if (!turned || !other) return route.fulfill({ response });
+    const files = body.files.map((f) =>
+      f.size === original.length ? { ...other, id: f.id, createdAt: f.createdAt } : f,
+    );
+    await route.fulfill({ response, json: { ...body, files } });
+  });
+  await page.route(/\/api\/v1\/files\/[^/]+\/chunks\/\d+$/, (route) => {
+    const [from, to] = [ids.get(original.length), ids.get(replacement.length)];
+    const url = route.request().url();
+    return route.continue(
+      turned && from && to ? { url: url.replace(`/files/${from}/`, `/files/${to}/`) } : {},
+    );
+  });
+
+  await openDrop(page, password);
+  const rows = fileList(page).locator('.file-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('replacement.txt'); // newest first
+  await expect(rows.nth(1)).toContainText('original.txt');
+
+  turned = true;
+  await page.getByRole('button', { name: 'Refresh the file list' }).click();
+  await expect(rows.nth(1)).toContainText('replacement.txt');
+  await expect(fileList(page).getByText('original.txt')).toHaveCount(0);
+
+  const saved = page.waitForEvent('download');
+  await rows.nth(1).getByRole('button', { name: 'Download replacement.txt' }).click();
+  const { name, bytes: contents } = await readDownload(await saved);
+  expect(name).toBe('replacement.txt');
+  expect(contents.equals(replacement)).toBe(true);
 });
 
 test('padding can’t hide a name’s real extension, and a long name keeps its own in view', async ({
