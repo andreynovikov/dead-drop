@@ -356,6 +356,10 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   hang. Compare megabytes with `Buffer#equals` (or hashes) instead.
 - Never assert inside an `after` hook ahead of `server.close()`. If the assertion fails, the server stays up and
   `node --test` hangs instead of failing. Close in `after`, and put log checks in a final `test()` of the suite.
+- **Linux WebKit formats numbers with the system's ICU**, where Chromium, Firefox and Node bring their own.
+  On Ubuntu 24.04 (the CI runner) Arabic gets Arabic-Indic digits (`٣`, `٦٫٢`), and Debian 13 gives Latin ones,
+  as Node does. So a spec that matches Arabic text holding a number goes through `expectReading()` in
+  `e2e/i18n.spec.ts`, which compares it in Latin digits.
 - **The single file has no source tree beside it.** Code that reads a file of the checkout at runtime
   (`new URL('../x', import.meta.url)`, a path from `import.meta.dirname`) works from source and breaks in
   `dist/dead-drop.mjs`, where every module shares the file's own `import.meta`. Import what the server needs

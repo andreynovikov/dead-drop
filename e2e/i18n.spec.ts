@@ -73,6 +73,32 @@ async function pageIn(browser: Browser, pageWatch: PageWatch, locale: string): P
   return page;
 }
 
+const ARABIC_DECIMAL_SEPARATOR = String.fromCodePoint(0x66b);
+const ARABIC_GROUP_SEPARATOR = String.fromCodePoint(0x66c);
+
+/**
+ * Text as `toHaveText` compares it (whitespace collapsed), with Latin digits. A browser writes
+ * numbers in the digits its own locale data gives the language: Playwright's WebKit on Linux uses
+ * the system's ICU, and Ubuntu 24.04's (ICU 74, the CI runner) still gives `ar` Arabic-Indic digits
+ * ("٣ ملفات · ٦٫٢ كيلوبايت"), where Node, Chromium, Firefox and newer systems give Latin ones. The
+ * page is right either way (the plan: "in whatever digits it uses for the language").
+ */
+function withLatinDigits(text: string): string {
+  return text
+    .replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => String((digit.codePointAt(0) ?? 0) & 0xf))
+    .replaceAll(ARABIC_DECIMAL_SEPARATOR, '.')
+    .replaceAll(ARABIC_GROUP_SEPARATOR, ',')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Waits until `el` reads `expected`, in whichever digits the browser writes numbers. */
+async function expectReading(el: Locator, expected: string): Promise<void> {
+  await expect
+    .poll(async () => withLatinDigits((await el.textContent()) ?? ''))
+    .toBe(withLatinDigits(expected));
+}
+
 /** How far the page scrolls sideways: 0 when nothing sticks out. */
 async function sidewaysOverflow(page: Page): Promise<number> {
   return page.evaluate(
@@ -163,7 +189,7 @@ test('an Arabic drop, end to end, laid out as the mirror of English', async ({
     await expect(item).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
   }
   for (const file of files) await expect(fileRowIn(arabic, file.name)).toBeVisible();
-  await expect(arabic.locator('[data-usage]')).toHaveText(ar.dropUsage(3, 6300, 50));
+  await expectReading(arabic.locator('[data-usage]'), ar.dropUsage(3, 6300, 50));
 
   // ── The same drop in English, for the mirror ──
   await openDrop(page, code);
@@ -278,7 +304,7 @@ for (const language of LANGUAGES) {
       timeout: 30_000,
     });
     await expect(fileRowIn(page, LONG_NAME)).toBeVisible();
-    await expect(page.locator('[data-usage]')).toHaveText(m.dropUsage(3, 75_300, 50));
+    await expectReading(page.locator('[data-usage]'), m.dropUsage(3, 75_300, 50));
     expect(await sidewaysOverflow(page), 'drop view').toBeLessThanOrEqual(0);
     await pageWatch.screenshot(page, `${language.lang}-drop`);
     await page.emulateMedia({ colorScheme: 'dark' });
