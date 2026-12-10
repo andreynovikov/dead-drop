@@ -93,7 +93,7 @@ Within about 30 seconds the status should read `healthy` (the image checks `GET 
 `DD_BASE_PATH` if you set one).
 
 ```sh
-curl -s http://127.0.0.1:8080/healthz    # {"ok":true,"version":"0.1.0"}
+curl -s http://127.0.0.1:8080/healthz    # {"ok":true,"version":"1.0.0"}
 sudo docker compose -f deploy/docker-compose.example.yml logs --tail 20
 ```
 

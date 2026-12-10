@@ -29,7 +29,9 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
 - **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `npm run check`,
   and `npm run test:e2e`, `test:e2e:bundle`, `test:e2e:docker` and `test:e2e:nginx` in parallel jobs on
   ubuntu-24.04. GitHub
-  sets `CI=true`, so Playwright retries a failed test once and a `test.only` fails the run.
+  sets `CI=true`, so Playwright retries a failed test once and a `test.only` fails the run. A failed e2e
+  job keeps its report, traces and server logs as the artifact `e2e-<mode>` for 14 days. Job logs and
+  artifacts need a signed-in GitHub account, so ask the user for the artifact.
 - **Releases** are tags `v<major>.<minor>.<patch>[-<prerelease>]`. Make them with
   `npm version <patch|minor|major> -m "Release v%s"`, which bumps `package.json` and `package-lock.json`,
   commits and tags in one step, then `git push --follow-tags`. Never edit the version by hand.
@@ -38,6 +40,9 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
   with the single file and its SHA-256 attached (built in a job without write access).
   It also publishes `docs/DOCKERHUB.md` as the Docker Hub overview (not for a prerelease), so edit the
   overview there, never on Docker Hub. The release commit is a commit like any other: it needs the user's approval.
+  If the release run fails before it publishes anything, fix it on `main` and move the tag onto the fix
+  (`git tag -f -a v1.2.3 -m "Release v1.2.3"`; the user deletes the remote tag and pushes it again)
+  rather than bumping the patch: the release notes list the commits since the previous tag.
 
 ## Runtime & toolchain
 
