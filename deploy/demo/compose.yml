@@ -11,7 +11,7 @@ name: dead-drop-demo
 services:
   dead-drop:
     # To upgrade, change the version and run `up -d` again.
-    image: andreygnovikov/dead-drop:0.1.2
+    image: andreygnovikov/dead-drop:1.0.0
     restart: unless-stopped
     # Only nginx on this host reaches the app. Keep the 127.0.0.1: a bare "8080:8080" publishes
     # the port to the world, and IPv6 clients would then arrive from the gateway, trusted.
