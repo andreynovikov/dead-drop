@@ -112,7 +112,8 @@ web/
 test/
   unit/            node:test unit tests, mirroring source folders
   integration/     Real server on an ephemeral port + temp data dir; from M4 driven by web/src/core in Node
-  helpers/         Test utilities (test server, raw HTTP, drop/upload driver, instrumented fetch, boundaries)
+  helpers/         Test utilities (test server, raw HTTP, drop/upload driver, instrumented fetch, boundaries,
+                   the stylesheets' check for right to left)
 e2e/               Playwright specs, plus server.ts (starts a test server), env.ts (ports, key and log paths),
                    fixtures.ts (the `test` with `pageWatch`), helpers.ts (open a drop, enter the key, …),
                    global-setup.ts (with Docker, waits for the host's network to settle) and
@@ -160,6 +161,8 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - The page speaks English, Spanish, Chinese (Simplified), Arabic (right to left) and Russian, picked in the
   page from `navigator.languages` by `pickLocale()` (`web/src/core/locale.ts`), English when none matches.
   The server never learns the language. The server's messages, the CLI and the docs stay English.
+- The demo's landing page (`deploy/demo/site/`) speaks the same five, picked by the same rules: English in
+  `index.html`, the others in `landing.js`, checked by `test/unit/deploy/landing.test.ts`.
 - Every UI string lives in `web/src/ui/i18n/`: `en.ts` defines `Messages`, and `es.ts`, `zh-Hans.ts`,
   `ar.ts` and `ru.ts` each `satisfies` it. **A new string goes into all five languages in the same
   commit.** `test/unit/web/i18n.test.ts` fails on a text left in English, a string function without

@@ -5,7 +5,8 @@
 #   sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml exec dead-drop dead-drop keys list
 #
 # Settings are DD_* variables (docs/PLAN.md §6); unknown DD_* names stop the server.
-# The landing page (deploy/demo/site/index.html) quotes the file size and expiry: change it with them.
+# The landing page quotes the file size and expiry, in index.html and in each translation in
+# landing.js (deploy/demo/site/): change them with these.
 name: dead-drop-demo
 
 services:

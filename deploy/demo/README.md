@@ -35,7 +35,21 @@ demo's own nginx site is the shipped `deploy/nginx/dead-drop.conf` with its name
 | Free-space floor       | max(2 GiB, 10 %)              | max(5 GiB, 10 %)        |
 
 1 MiB fits text files and web images, but not phone photos, video or archives. The landing page quotes
-the file size and the expiry: change its text along with `compose.yml`.
+the file size and the expiry: change its text, in all five languages, along with `compose.yml`.
+
+## The landing page's languages
+
+The landing page speaks the app's five languages, picked from the browser's language list by the
+app's rules (English when none matches), so a visitor reads it in the language the demo will show.
+English is the text of `index.html`, which visitors without JavaScript and search engines get; the
+others are in `landing.js`, keyed by the `data-t` attributes of the elements they replace. The script
+runs in `<head>` and keeps the page hidden until it has replaced the text, so no English shows first.
+The translations are drafts, like the app's, and use the app's words (the buttons the steps name
+among them).
+
+A change of text goes into all five languages in the same commit: `test/unit/deploy/landing.test.ts`
+fails on a key some language lacks, a text left in English, or a `[[…]]` (an inline element such as
+`<b>` or a link) that doesn't match the page.
 
 ## The demo upload key
 
