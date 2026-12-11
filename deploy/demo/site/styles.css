@@ -1053,6 +1053,17 @@ h2 {
   text-decoration-color: currentColor;
 }
 
+.selfhost-copy > .hosted {
+  margin-top: 1.5rem;
+  font-size: 0.9375rem;
+}
+
+.hosted a {
+  color: var(--foreground);
+  text-underline-offset: 0.2em;
+  white-space: nowrap;
+}
+
 .terminal {
   min-width: 0;
   overflow: hidden;

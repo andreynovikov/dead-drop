@@ -96,6 +96,8 @@ const TEXT = {
     check3: 'Archivos grandes enviados por partes, que se reanudan si se corta la conexión',
     check4: 'Claves de subida gestionadas desde la línea de comandos, aplicadas sin reiniciar',
     installGuide: 'Guía de instalación',
+    hosted:
+      '¿Prefieres no ocuparte de un servidor? El desarrollador de Dead Drop gestiona instancias privadas para empresas, cada una en el dominio de la propia empresa: [[dead-drop.cloud]] (en inglés)',
     terminalNote:
       'Después ponlo detrás de HTTPS (la configuración de nginx está incluida) y dale a Alice su clave.',
     license:
@@ -176,6 +178,8 @@ const TEXT = {
     check3: '大文件分块传输，连接中断后可续传',
     check4: '通过命令行管理上传密钥，无需重启即可生效',
     installGuide: '安装指南',
+    hosted:
+      '不想自己维护服务器？Dead Drop 的开发者为企业运营私有实例，每个实例都使用企业自己的域名：[[dead-drop.cloud]]（英文页面）',
     terminalNote: '然后为它配置 HTTPS（已附带 nginx 配置），再把密钥交给 Alice。',
     license:
       '[[源码可见，但不是开源软件。]]你可以按 PolyForm Noncommercial 或 PolyForm Internal Use 许可使用它，任选其一：用于任何非商业目的，或用于运行你所在组织自己的文件交换服务（包括面向客户和合作伙伴）。不允许出售它，也不允许将它作为商业服务提供给他人。[[许可证]]',
@@ -256,6 +260,8 @@ const TEXT = {
     check3: 'تُرسل الملفات الكبيرة على أجزاء، ويُستأنف الإرسال بعد انقطاع الاتصال',
     check4: 'إدارة مفاتيح الرفع من سطر الأوامر، وتطبيقها دون إعادة تشغيل',
     installGuide: 'دليل التثبيت',
+    hosted:
+      'بدلًا من تشغيل خادم خاص، يمكن الاستعانة بمطوّر Dead Drop، فهو يدير نسخًا خاصة للشركات، كلٌّ منها على نطاق الشركة نفسها: [[dead-drop.cloud]] (بالإنجليزية)',
     terminalNote: 'بعد ذلك، يكفي وضعه خلف HTTPS (إعداد nginx مرفق) وتسليم Alice مفتاحها.',
     license:
       '[[الشيفرة المصدرية متاحة، لكنه ليس مفتوح المصدر.]] يمكنك استخدامه بموجب ترخيص PolyForm Noncommercial أو PolyForm Internal Use، حسب اختيارك: لأي غرض غير تجاري، أو لتشغيل خدمة تبادل الملفات الخاصة بمؤسستك، بما في ذلك العملاء والشركاء. لا يُسمح ببيعه، ولا بتقديمه للآخرين كخدمة تجارية. [[الترخيص]]',
@@ -335,6 +341,8 @@ const TEXT = {
     check3: 'Большие файлы передаются частями и докачиваются после обрыва связи',
     check4: 'Ключи загрузки управляются из командной строки и применяются без перезапуска',
     installGuide: 'Руководство по установке',
+    hosted:
+      'Не хотите заниматься сервером? Разработчик Dead Drop ведёт отдельные экземпляры для компаний, каждый на домене самой компании: [[dead-drop.cloud]] (на английском)',
     terminalNote:
       'Затем поставьте его за HTTPS (конфиг nginx прилагается) и выдайте Алисе её ключ.',
     license:

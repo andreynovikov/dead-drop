@@ -6,6 +6,9 @@ a drop's password can download.
 
 **Website and live demo:** https://dead-drop.space · **Source:** https://github.com/andreynovikov/dead-drop
 
+Rather not run a server? The developer of Dead Drop runs private instances for firms, each on the firm's
+own domain: https://dead-drop.cloud
+
 ## Run it
 
 ```sh
