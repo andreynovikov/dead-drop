@@ -2,7 +2,8 @@
  * The upload area: upload key (remembered on this device, checked when it changes), expiry and
  * burn options for the next batch, a drop zone with a file picker, and a queue that uploads one
  * file at a time with per-file progress and cancel. An upload that loses the network pauses and
- * carries on where it stopped once the browser is back online, or on Retry (review H1).
+ * carries on where it stopped once the browser is back online, or on Retry (review H1). The key
+ * field also takes a key picture (M12), chosen or dropped on it, as it takes a typed key.
  */
 import type { PublicConfig } from '../../../shared/contract.ts';
 import { ApiClientError } from '../core/api.ts';
@@ -14,6 +15,12 @@ import { button, field, icons, progressBar, showFileName, toast } from './compon
 import { h, uid } from './dom.ts';
 import { codeOf, keyFormatProblem, messageFor } from './errors.ts';
 import { strings } from './i18n/index.ts';
+import {
+  acceptDroppedFile,
+  pictureFileInput,
+  pictureFileProblem,
+  readPictureFile,
+} from './picture-input.ts';
 import { forgetUploadKey, loadUploadKey, saveUploadKey } from './settings.ts';
 import { holdWakeLock } from './wake-lock.ts';
 
@@ -80,9 +87,14 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     placeholder: strings.keyPlaceholder,
   });
   const forget = button(strings.forgetKey, { variant: 'ghost', size: 'sm' });
+  const usePicture = button(icons.image(), {
+    variant: 'ghost',
+    size: 'icon',
+    attrs: { 'aria-label': strings.usePicture, title: strings.usePicture },
+  });
   const keyField = field(strings.keyLabel, keyInput, {
     hint: strings.keyHint,
-    addon: h('div', { class: 'input-addons' }, forget),
+    addon: h('div', { class: 'input-addons' }, usePicture, forget),
   });
 
   let checkSeq = 0;
@@ -128,6 +140,32 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
   };
 
   keyInput.addEventListener('change', checkKey);
+
+  /** A key picture fills the field and is checked as a typed key; nothing else is sent. */
+  const useKeyPicture = (file: File): void => {
+    const seq = ++checkSeq;
+    keyField.setMessage(strings.pictureReading, 'info');
+    readPictureFile(file).then(
+      (result) => {
+        if (seq !== checkSeq) return;
+        const problem = pictureFileProblem(result);
+        if (problem !== null) keyField.setMessage(problem);
+        else if (result.kind === 'drop') keyField.setMessage(strings.pictureIsDrop);
+        else if (result.kind !== 'key') keyField.setMessage(strings.pictureNoKey);
+        else {
+          keyInput.value = result.key;
+          checkKey();
+        }
+      },
+      () => {
+        if (seq === checkSeq) keyField.setMessage(strings.pictureUnreadable);
+      },
+    );
+  };
+  const keyPicker = pictureFileInput(useKeyPicture);
+  keyField.el.append(keyPicker);
+  usePicture.addEventListener('click', () => keyPicker.click());
+  acceptDroppedFile(keyField.el, useKeyPicture);
   forget.addEventListener('click', () => {
     forgetUploadKey();
     checkSeq++;

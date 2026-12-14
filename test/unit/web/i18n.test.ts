@@ -47,6 +47,7 @@ type FunctionKey = {
 const SAMPLES: Readonly<Record<FunctionKey, readonly Sample[]>> = {
   dropUsage: [{ count: 7 }, { bytes: 1.5 * MiB }, { count: 50 }],
   lockedIdle: [{ minutes: 15 }],
+  pictureSavedAs: [{ name: 'IMG_20261214_153012.png' }],
   fileSize: [{ bytes: 2.1 * MiB }],
   expiresIn: [{ ms: 5 * 3_600_000 + 3 * 60_000 }],
   downloadFile: [{ label: NAME }],

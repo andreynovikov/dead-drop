@@ -65,6 +65,7 @@ export const icons = {
     ),
   copy: () => icon('M9 9h11v11H9z', 'M5 15H4V4h11v1'),
   refresh: () => icon('M20 12a8 8 0 1 1-2.34-5.66', 'M20 4v5h-5'),
+  image: () => icon('M4 5h16v14H4z', 'M4 16l5-5 4 4 2-2 5 5', 'M15 9h.01'),
 } as const;
 
 export function spinner(): HTMLElement {

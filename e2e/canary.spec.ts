@@ -3,7 +3,9 @@
  * going through a real browser this time (its file picker, its WebCrypto, the pages as built).
  * Names, types and contents carry unique markers; none of them, nor the password, the upload key,
  * the drop secret or any key derived from them, may appear in this drop's folder, in the server's
- * own files or in the server's log. Keys are derived here independently, with node:crypto.
+ * own files or in the server's log. Keys are derived here independently, with node:crypto. The drop
+ * is made with the Picture button and the key read from a key picture (M12), so the code and the
+ * key that came out of pictures are covered too, and so is the picture's name.
  */
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -23,9 +25,9 @@ import {
   readServerSecret,
   textForms,
 } from '../test/helpers/canary.ts';
-import { dataDirPath, serverLogPath, uploadKey } from './env.ts';
+import { dataDirPath, serverLogPath, uploadKeyPicture } from './env.ts';
 import { expect, test } from './fixtures.ts';
-import { download, enterKey, openNewDrop, upload } from './helpers.ts';
+import { choosePicture, download, keyInput, openPictureDrop, upload } from './helpers.ts';
 
 test('no marker, password or key reaches the server’s disk or log', async ({ page }) => {
   const tag = randomBytes(9).toString('base64url');
@@ -51,9 +53,15 @@ test('no marker, password or key reaches the server’s disk or log', async ({ p
       published.push(((await response.json()) as CompleteUploadResponse).file);
     }
   });
-  const password = await openNewDrop(page);
-  const key = uploadKey();
-  await enterKey(page, key);
+  const { password, picture } = await openPictureDrop(page);
+  const { path: keyPicture, key } = uploadKeyPicture();
+  await choosePicture(page, page.getByRole('button', { name: 'Use a picture' }), {
+    name: 'key.png',
+    mimeType: 'image/png',
+    buffer: await readFile(keyPicture),
+  });
+  await expect(keyInput(page)).toHaveValue(key);
+  await expect(page.getByText(/^Key accepted/)).toBeVisible();
   await upload(
     page,
     [
@@ -97,6 +105,7 @@ test('no marker, password or key reaches the server’s disk or log', async ({ p
   const forbidden = [
     ...Object.entries(markers).map(([label, text]) => ({ label, forms: textForms(text) })),
     { label: 'password', forms: textForms(password) },
+    { label: 'picture name', forms: textForms(picture.name) },
     { label: 'upload key', forms: textForms(key) },
     ...keys.map((k, i) => ({ label: `derived key ${i}`, forms: byteForms(k) })),
   ];

@@ -11,15 +11,17 @@
  *    It needs 12 characters and must pass the strength floor in `weak-passwords.ts`. That applies
  *    to opening a drop too, since nothing tells opening from creating (review L9).
  */
+import { CODE_ALPHABET, CODE_GROUP_LENGTH, CODE_LENGTH } from '../../../shared/contract.ts';
 import type { Bytes } from '../../../shared/encoding.ts';
 import { isWeakPassword } from './weak-passwords.ts';
 
-/** Crockford base32: no I, L, O, U. 32 symbols, so `byte & 31` is unbiased. */
-export const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-export const CODE_GROUPS = 5;
-export const CODE_GROUP_LENGTH = 4;
-/** 20 symbols × 5 bits = 100 bits of entropy. */
-export const CODE_LENGTH = CODE_GROUPS * CODE_GROUP_LENGTH;
+// The code's alphabet and shape live in shared/contract.ts, since drop pictures carry codes too.
+export {
+  CODE_ALPHABET,
+  CODE_GROUP_LENGTH,
+  CODE_GROUPS,
+  CODE_LENGTH,
+} from '../../../shared/contract.ts';
 export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 256;
 

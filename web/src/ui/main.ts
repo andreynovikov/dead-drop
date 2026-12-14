@@ -12,7 +12,7 @@ import { type DropView, dropView, IDLE_LOCK_MS } from './drop-view.ts';
 import { applyLocale, strings } from './i18n/index.ts';
 import { Saver } from './saver.ts';
 import { StreamDownloads } from './stream-download.ts';
-import { unlockView } from './unlock-view.ts';
+import { type NewPicture, unlockView } from './unlock-view.ts';
 
 function header(): HTMLElement {
   return h(
@@ -61,15 +61,19 @@ function start(root: HTMLElement): void {
   const showUnlock = (config: PublicConfig): void => {
     current?.destroy();
     current = undefined;
-    setChildren(view, unlockView({ api, config, onOpen: (s) => showDrop(config, s) }));
+    setChildren(
+      view,
+      unlockView({ api, config, onOpen: (s, picture) => showDrop(config, s, picture) }),
+    );
   };
 
-  const showDrop = (config: PublicConfig, session: DropSession): void => {
+  const showDrop = (config: PublicConfig, session: DropSession, picture?: NewPicture): void => {
     saver ??= new Saver(streaming, config.limits.blobFallbackWarnBytes, setMode);
     current = dropView({
       session,
       config,
       saver,
+      ...(picture && { picture }),
       onLock: (reason) => {
         showUnlock(config);
         if (reason === 'idle') whenVisible(() => toast(strings.lockedIdle(IDLE_LOCK_MS / 60_000)));

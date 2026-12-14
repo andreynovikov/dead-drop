@@ -3,6 +3,8 @@
  * avoided. A drop is a `投递箱`. Drafted in M11; a native speaker reviews it before a release
  * ships it.
  */
+
+import { MAX_PICTURE_BYTES } from '../../../../shared/picture.ts';
 import { formatBytes, formatDuration, formatNumber, formatPeriod } from '../../core/format.ts';
 import type { Locale } from '../../core/locale.ts';
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../../core/password.ts';
@@ -41,7 +43,8 @@ export const zhHans = {
   unlockTitle: '打开投递箱',
   unlockIntro: '投递箱是一个只凭密码识别的私密空间。任何知道密码的人都能下载其中的内容。',
   passwordLabel: '密码',
-  passwordHint: '生成一个代码来创建新的投递箱，或输入别人给你的密码。',
+  passwordHint:
+    '要创建新的投递箱，请生成一个代码或一张图片。要打开投递箱，请输入它的密码或使用它的图片。',
   passwordPlaceholder: '例如 7KQ2-M9XA-PLWN-R4TD-H3VE',
   generate: '生成代码',
   generated: '已生成新代码。只把它告诉应当收到文件的人。',
@@ -60,6 +63,28 @@ export const zhHans = {
   stepKeys: '正在从密码派生密钥',
   stepPow: '正在完成防滥用验证',
   stepSession: '正在打开投递箱',
+
+  // ── Pictures (M12) ──
+  makePicture: '图片',
+  usePicture: '使用图片',
+  pictureReading: '正在读取图片…',
+  pictureIsKey:
+    '这张图片是上传密钥：密钥图片是竖长的灰色图片。请先打开一个投递箱，再把它用作上传密钥。',
+  pictureNoDrop:
+    '这张图片打不开任何投递箱。投递箱图片是方形的彩色图片，裁剪或编辑过的副本无法读取。',
+  pictureIsDrop:
+    '这张图片用于打开投递箱：投递箱图片是方形的彩色图片。它不是上传密钥，没有发送任何内容。',
+  pictureNoKey: '这张图片不是上传密钥。密钥图片是竖长的灰色图片，裁剪或编辑过的副本无法读取。',
+  pictureNotImage: '这个文件不是图片。',
+  pictureTooLarge: `这张图片太大了（最大 ${size(MAX_PICTURE_BYTES)}）。`,
+  pictureUnreadable: '这个浏览器打不开这张图片。请试试 PNG 或 JPEG 格式的副本。',
+  pictureMakeFailed: '这个浏览器无法生成图片。请改为生成代码。',
+  pictureSavedTitle: '投递箱图片已保存',
+  pictureSavedAs: (name: string) =>
+    `已保存为“${isolate(name)}”。可以作为照片或文件发送，但不要裁剪。`,
+  pictureIsSecret:
+    '图片就是密码：任何拿到它并且知道这个网站的人都能打开投递箱，即使图片是通过群聊或照片备份到了他手里。',
+  pictureCode: '投递箱的代码，以备图片无法使用',
 
   // ── Drop view ──
   dropTitle: '你的投递箱',

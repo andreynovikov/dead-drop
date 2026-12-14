@@ -4,6 +4,7 @@
  * five languages in the same commit.
  */
 import type { ErrorCode } from '../../../../shared/contract.ts';
+import { MAX_PICTURE_BYTES } from '../../../../shared/picture.ts';
 import type { CryptoErrorCode } from '../../core/crypto.ts';
 import { formatBytes, formatDuration, formatNumber, formatPeriod } from '../../core/format.ts';
 import type { Locale } from '../../core/locale.ts';
@@ -49,7 +50,8 @@ export const en = {
   unlockIntro:
     'A drop is a private space identified only by its password. Anyone with the password can download what’s in it.',
   passwordLabel: 'Password',
-  passwordHint: 'Generate a code to start a new drop, or enter the password you were given.',
+  passwordHint:
+    'To start a new drop, generate a code or a picture. To open one, enter its password or use its picture.',
   passwordPlaceholder: 'e.g. 7KQ2-M9XA-PLWN-R4TD-H3VE',
   generate: 'Generate',
   generated: 'New code generated. Share it only with the people who should get the files.',
@@ -68,6 +70,29 @@ export const en = {
   stepKeys: 'Deriving keys from the password',
   stepPow: 'Solving the anti-abuse puzzle',
   stepSession: 'Opening the drop',
+
+  // ── Pictures (M12) ──
+  makePicture: 'Picture',
+  usePicture: 'Use a picture',
+  pictureReading: 'Reading the picture…',
+  pictureIsKey:
+    'This picture is an upload key: key pictures are tall and grey. Open a drop first, then use it as the upload key.',
+  pictureNoDrop:
+    'This picture doesn’t open a drop. Drop pictures are square and coloured, and a cropped or edited copy can’t be read.',
+  pictureIsDrop:
+    'That picture opens a drop: drop pictures are square and coloured. It isn’t an upload key, and nothing was sent.',
+  pictureNoKey:
+    'This picture isn’t an upload key. Key pictures are tall and grey, and a cropped or edited copy can’t be read.',
+  pictureNotImage: 'That file isn’t a picture.',
+  pictureTooLarge: `That picture is too large (at most ${size(MAX_PICTURE_BYTES)}).`,
+  pictureUnreadable: 'This browser can’t open that picture. Try a PNG or JPEG copy.',
+  pictureMakeFailed: 'This browser couldn’t make the picture. Generate a code instead.',
+  pictureSavedTitle: 'Drop picture saved',
+  pictureSavedAs: (name: string) =>
+    `Saved as “${isolate(name)}”. Send it as a photo or as a file, but don’t crop it.`,
+  pictureIsSecret:
+    'The picture is the password: anyone who has it and knows this site can open the drop, also when it reaches them through a group chat or a photo backup.',
+  pictureCode: 'Its code, if the picture can’t be used',
 
   // ── Drop view ──
   dropTitle: 'Your drop',

@@ -5,7 +5,7 @@
  * Everything here is pure: the CLI and the server do their own I/O.
  */
 import { createHash, randomBytes as nodeRandomBytes } from 'node:crypto';
-import { UPLOAD_KEY_PATTERN, UPLOAD_KEY_PREFIX } from '../../shared/contract.ts';
+import { UPLOAD_KEY_BYTES, UPLOAD_KEY_PATTERN, UPLOAD_KEY_PREFIX } from '../../shared/contract.ts';
 import { base64urlEncode } from '../../shared/encoding.ts';
 import { parseDuration } from '../lib/units.ts';
 import { KEY_ID_PATTERN } from './records.ts';
@@ -15,7 +15,6 @@ export { UPLOAD_KEY_PATTERN, UPLOAD_KEY_PREFIX };
 /** Starts with a letter or digit; then letters, digits, spaces and `. _ @ + -`; 1–64 chars. */
 export const KEY_LABEL_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._@+-]{0,63}$/u;
 
-const KEY_SECRET_BYTES = 32;
 const KEY_ID_BYTES = 6;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const DAY_MS = 86_400_000;
@@ -270,7 +269,7 @@ export function addKey(
     }
   }
 
-  const key = `${UPLOAD_KEY_PREFIX}${base64urlEncode(random(KEY_SECRET_BYTES))}`;
+  const key = `${UPLOAD_KEY_PREFIX}${base64urlEncode(random(UPLOAD_KEY_BYTES))}`;
   let id: string;
   // An ID is typed on the command line (`keys revoke <id>`), where a leading "-" reads as an option.
   do id = base64urlEncode(random(KEY_ID_BYTES));

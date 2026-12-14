@@ -24,6 +24,8 @@ repository has an nginx config, a Compose file and the full guide:
 
 - Runs as the unprivileged `node` user on a read-only root filesystem; all state lives in `/data`.
 - Configured with `DD_*` environment variables: size limits, quotas, expiry, rate limits.
+- A drop's password or an upload key can travel as a picture that survives messengers' recompression
+  (`keys add alice --picture > alice.png` draws a key's; use `docker exec` without `-t`).
 - The page speaks English, Spanish, Chinese (Simplified), Arabic and Russian, following each visitor's
   browser settings (the translations are drafts, awaiting review by native speakers).
 - Tags: each release's version (such as `1.0.0`), its `major.minor` (`1.0`) and `major` (`1`), and

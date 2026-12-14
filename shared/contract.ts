@@ -80,6 +80,19 @@ export const UPLOAD_KEY_HEADER = 'x-upload-key';
  */
 export const UPLOAD_KEY_PREFIX = 'ddk_';
 export const UPLOAD_KEY_PATTERN = /^ddk_[A-Za-z0-9_-]{43}$/;
+/** The random bytes of an upload key, after its prefix. */
+export const UPLOAD_KEY_BYTES = 32;
+
+// ─── Generated drop codes ────────────────────────────────────────────────────
+// A code's canonical form is what key derivation reads (web/src/core/password.ts), and a drop
+// picture carries its symbols (shared/picture.ts), so both are frozen.
+
+/** Crockford base32: no I, L, O, U. 32 symbols, so `byte & 31` is unbiased. */
+export const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const CODE_GROUPS = 5;
+export const CODE_GROUP_LENGTH = 4;
+/** 20 symbols × 5 bits = 100 bits of entropy. */
+export const CODE_LENGTH = CODE_GROUPS * CODE_GROUP_LENGTH;
 
 export const ROUTES = {
   config: `${API_PREFIX}/config`,

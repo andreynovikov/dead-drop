@@ -13,6 +13,11 @@ The page speaks English, Spanish, Chinese (Simplified), Arabic (laid out right t
 the browser's language settings; there is nothing to configure. The translations are drafts until native
 speakers have reviewed them: corrections are welcome.
 
+A drop's password, or an upload key, can also travel as a picture: a grid of large tiles that the page (or,
+for a key, the CLI) draws and reads back, and that survives what messengers and phone galleries do to photos
+(recompression, scaling, HEIC). Not a QR code: nothing but this page reads it. Drop pictures are square and
+coloured, key pictures tall and grey.
+
 **Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes files up to 1 MB and
 deletes them within an hour).
 
@@ -105,11 +110,14 @@ Nobody can upload until you add a key. Downloading needs only a drop's password.
 ```sh
 dead-drop keys add alice                    # prints the key once: send it to Alice
 dead-drop keys add "sales team" --expires 30d --live 2GiB --daily 5GiB
+dead-drop keys add carol --picture > carol.png   # the key drawn as a picture (Compose: exec -T)
 dead-drop keys list                         # status, expiry, quotas and usage of every key
 ```
 
 The key is the only thing printed on stdout, so `KEY=$(dead-drop keys add alice)` captures it. Only its
-SHA-256 is stored: a lost key can't be shown again, so revoke it and add a new one.
+SHA-256 is stored: a lost key can't be shown again, so revoke it and add a new one. With `--picture`, the
+key's picture goes to stdout and its text to stderr; the picture is the key, so hand it over as you would
+the text, uncropped.
 
 ### Revoking a key
 

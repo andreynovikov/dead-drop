@@ -417,6 +417,13 @@ body {
     box-shadow 0.15s;
 }
 
+/* A picture dragged over the unlock view or the upload key's field (M12). */
+.is-dragging .input-group {
+  border-color: var(--ring);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
+}
+
 .input-group:focus-within {
   border-color: var(--ring);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
@@ -705,6 +712,29 @@ body {
 
 .alert-warning .alert-title {
   color: var(--warning-foreground);
+}
+
+/* ── A new drop picture (M12) ──────────────────────────────────────────────── */
+
+.picture-note p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.picture-note > .btn {
+  align-self: flex-start;
+}
+
+.picture-code-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.picture-code {
+  font-family: var(--font-mono);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
 }
 
 /* ── Unlock steps ──────────────────────────────────────────────────────────── */

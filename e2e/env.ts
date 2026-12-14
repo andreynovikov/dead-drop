@@ -36,6 +36,20 @@ export function uploadKey(name: ServerName = 'main'): string {
   return readFileSync(resolve(results, `e2e-key-${name}.txt`), 'utf8').trim();
 }
 
+/**
+ * The second key e2e/server.ts added for a server started `--with-key`, drawn as a picture by
+ * `keys add --picture` (M12): the PNG's path, and the key it holds.
+ */
+export function uploadKeyPicture(name: ServerName = 'main'): {
+  readonly path: string;
+  readonly key: string;
+} {
+  return {
+    path: resolve(results, `e2e-key-${name}.png`),
+    key: readFileSync(resolve(results, `e2e-key-${name}-picture.txt`), 'utf8').trim(),
+  };
+}
+
 export function serverLogPath(name: ServerName): string {
   return resolve(results, `e2e-${name}.log`);
 }

@@ -630,6 +630,7 @@ install option provides:
 ```sh
 dead-drop keys add alice                                 # prints the key once
 dead-drop keys add "partner team" --expires 2026-12-31 --live 2GiB --daily 5GiB --files 500
+dead-drop keys add bob --picture > bob.png               # the key drawn as a picture
 dead-drop keys list                                      # status, expiry, quotas, usage
 dead-drop keys revoke alice                              # stop accepting it
 dead-drop keys revoke alice --purge                      # …and delete everything uploaded with it
@@ -640,6 +641,15 @@ dead-drop keys help
   `KEY=$(dead-drop keys add alice)` captures just the key. With Compose, use `exec -T` when capturing
   output, so no terminal merges the two streams. Only its SHA-256 hash is stored; a lost key
   can't be recovered, so revoke it and add a new one.
+- `--picture` writes the key drawn as a picture (a 1024 × 1280 PNG) to stdout, and its text to stderr
+  with the rest. It refuses to write to a terminal, so redirect it to a file; with Compose that means
+  `exec -T` (`… exec -T dead-drop dead-drop keys add bob --picture > bob.png`). On the page, the upload
+  area's key field takes the picture ("Use a picture", or drop it on the field) as it takes typed text.
+  Key pictures are tall and grey; the pictures the page makes for drops are square and coloured.
+- A key picture is the key: anyone who has it can upload until the key is revoked or expires, so hand it
+  over as you would the text. It may travel as a photo or as a file (messengers' recompression, scaling and
+  HEIC conversion are fine), but uncropped: a cropped copy or a screenshot of it doesn't read. The picture
+  is written in the browser or the CLI; the server never receives one.
 - `--expires` takes `YYYY-MM-DD` (valid through that day, UTC), an ISO timestamp with a time zone, or a
   duration such as `30d`.
 - `--daily` and `--live` take sizes (`500MiB`, `2GB`); `--files` takes a count. Each overrides the

@@ -55,6 +55,45 @@ export async function openNewDrop(page: Page): Promise<string> {
   return password;
 }
 
+/**
+ * Makes a drop with the unlock view's Picture button (M12), which saves the drop's picture and
+ * opens the drop. Returns the code the page shows beside it and the picture the browser saved.
+ */
+export async function openPictureDrop(
+  page: Page,
+): Promise<{ readonly password: string; readonly picture: Saved }> {
+  await page.goto('./');
+  const saved = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Picture', exact: true }).click();
+  const picture = await readDownload(await saved);
+  await expect(page.getByRole('heading', { name: 'Your drop' })).toBeVisible({ timeout: 30_000 });
+  const password = (await page.locator('.picture-code').textContent()) ?? '';
+  expect(password).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){4}$/);
+  return { password, picture };
+}
+
+const interceptingChoosers = new WeakSet<Page>();
+
+/** Clicks a "Use a picture" button and chooses `file` in the file chooser it opens. */
+export async function choosePicture(
+  page: Page,
+  button: Locator,
+  file: UploadPayload,
+): Promise<void> {
+  // Playwright intercepts file choosers only while a `filechooser` listener exists, and turns that
+  // on and off without waiting for the browser. A `waitForEvent` per call toggles it, and a click
+  // that overtakes the toggle opens a chooser nobody sees (about 1 in 40 in Firefox). So a listener
+  // stays for the page's life, and a round trip lets the first switch-on land before any click.
+  if (!interceptingChoosers.has(page)) {
+    interceptingChoosers.add(page);
+    page.on('filechooser', () => undefined);
+    await page.evaluate(() => undefined);
+  }
+  const chooser = page.waitForEvent('filechooser');
+  await button.click();
+  await (await chooser).setFiles(file);
+}
+
 /** Opens an existing drop by typing its password. */
 export async function openDrop(page: Page, password: string): Promise<void> {
   await page.goto('./');
@@ -74,8 +113,9 @@ export async function enterKey(page: Page, key: string): Promise<void> {
   await expect(page.getByText(/^Key accepted/)).toBeVisible();
 }
 
+/** Chooses files in the upload area's drop zone (the key field has a picture input of its own). */
 export async function chooseFiles(page: Page, files: readonly UploadPayload[]): Promise<void> {
-  await page.locator('input[type="file"]').setInputFiles([...files]);
+  await page.locator('.dropzone input[type="file"]').setInputFiles([...files]);
 }
 
 export function fileList(page: Page): Locator {

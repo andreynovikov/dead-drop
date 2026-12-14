@@ -1,21 +1,41 @@
 /**
  * The unlock view: enter or generate a password, then "Open drop" derives the keys and solves the
  * proof of work in parallel (the PoW in a worker), with each step shown as it finishes.
+ *
+ * Pictures (M12): "Picture" generates a code as Generate does, saves it drawn as a picture, and
+ * opens the drop; "Use a picture", or a picture dropped on the view, opens the drop a picture holds
+ * as its typed code would. A picture that isn't a drop's is read in the page and sends nothing.
  */
 import type { PublicConfig } from '../../../shared/contract.ts';
+import { writePicture } from '../../../shared/picture.ts';
 import type { ApiClient } from '../core/api.ts';
 import { checkPassword, generateCode } from '../core/password.ts';
+import { pictureFileName } from '../core/picture.ts';
 import { DropSession, type OpenStep } from '../core/session.ts';
 import { button, field, icons, setBusy, spinner, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { messageFor } from './errors.ts';
 import { strings } from './i18n/index.ts';
+import {
+  acceptDroppedFile,
+  pictureFileInput,
+  pictureFileProblem,
+  readPictureFile,
+} from './picture-input.ts';
 import { solvePowInWorker } from './pow-client.ts';
+import { saveBlob } from './saver.ts';
+
+/** A drop picture made on this page, which the drop view it opens shows with its code. */
+export interface NewPicture {
+  readonly code: string;
+  readonly name: string;
+  readonly blob: Blob;
+}
 
 export interface UnlockViewOptions {
   readonly api: ApiClient;
   readonly config: PublicConfig;
-  readonly onOpen: (session: DropSession) => void;
+  readonly onOpen: (session: DropSession, picture?: NewPicture) => void;
 }
 
 type StepName = OpenStep | 'session';
@@ -62,6 +82,8 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
   });
 
   const generate = button(strings.generate, { variant: 'secondary' });
+  const makePicture = button(strings.makePicture, { variant: 'secondary' });
+  const usePicture = button([icons.image(), strings.usePicture], { variant: 'outline' });
   const open = button(strings.openDrop, { type: 'submit' });
   const cancel = button(strings.cancel, { variant: 'outline', attrs: { hidden: '' } });
   const steps = h('ol', { class: 'steps', 'aria-live': 'polite', hidden: '' });
@@ -71,7 +93,7 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
     'form',
     { class: 'stack', novalidate: '' },
     password.el,
-    h('div', { class: 'actions' }, generate, open, cancel),
+    h('div', { class: 'actions' }, generate, makePicture, usePicture, open, cancel),
     steps,
     failure,
   );
@@ -84,12 +106,69 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
 
   toggle.addEventListener('click', () => setVisible(input.type === 'password'));
 
+  /** The picture made for the code in the field, until the field changes. */
+  let made: NewPicture | undefined;
+
   generate.addEventListener('click', () => {
+    made = undefined;
     input.value = generateCode();
     setVisible(true);
     failure.textContent = '';
     password.setMessage(strings.generated, 'info');
   });
+
+  makePicture.addEventListener('click', () => {
+    if (controller || makePicture.disabled) return;
+    made = undefined;
+    const code = generateCode();
+    input.value = code;
+    setVisible(true);
+    failure.textContent = '';
+    password.setMessage('');
+    makePicture.disabled = true;
+    writePicture({ kind: 'drop', code })
+      .then(
+        (png) => {
+          if (input.value !== code) return; // the field changed meanwhile
+          made = {
+            code,
+            name: pictureFileName(new Date()),
+            blob: new Blob([png], { type: 'image/png' }),
+          };
+          saveBlob(made.blob, made.name);
+          form.requestSubmit();
+        },
+        () => password.setMessage(strings.pictureMakeFailed),
+      )
+      .finally(() => {
+        makePicture.disabled = controller !== undefined;
+      });
+  });
+
+  /** Opens the drop a picture holds; anything else stays in the page, with a word on why. */
+  const usePictureFile = (file: File): void => {
+    if (controller) return;
+    failure.textContent = '';
+    password.setMessage(strings.pictureReading, 'info');
+    readPictureFile(file).then(
+      (result) => {
+        if (controller) return; // a drop is opening already
+        const problem = pictureFileProblem(result);
+        if (problem !== null) password.setMessage(problem);
+        else if (result.kind === 'key') password.setMessage(strings.pictureIsKey);
+        else if (result.kind !== 'drop') password.setMessage(strings.pictureNoDrop);
+        else {
+          made = undefined;
+          input.value = result.password;
+          password.setMessage('');
+          form.requestSubmit();
+        }
+      },
+      () => password.setMessage(strings.pictureUnreadable),
+    );
+  };
+  const picker = pictureFileInput(usePictureFile);
+  usePicture.addEventListener('click', () => picker.click());
 
   copy.addEventListener('click', () => {
     const text = input.value.trim();
@@ -101,6 +180,7 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
   });
 
   input.addEventListener('input', () => {
+    made = undefined;
     password.setMessage('');
     failure.textContent = '';
   });
@@ -127,6 +207,8 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
   const setOpening = (opening: boolean): void => {
     setBusy(open, opening, strings.opening);
     generate.disabled = opening;
+    makePicture.disabled = opening;
+    usePicture.disabled = opening;
     input.readOnly = opening;
     cancel.hidden = !opening;
     steps.hidden = !opening;
@@ -156,6 +238,7 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
     };
     renderSteps(states);
     setOpening(true);
+    const picture = made?.code === check.password ? made : undefined;
     const current = new AbortController();
     controller = current;
     DropSession.open(options.api, options.config, check.password, {
@@ -170,7 +253,7 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
       (session) => {
         if (current.signal.aborted) return; // cancelled: the UI was already reset
         controller = undefined;
-        options.onOpen(session);
+        options.onOpen(session, picture);
       },
       (err: unknown) => {
         if (current.signal.aborted) return;
@@ -188,7 +271,7 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
     input.focus();
   });
 
-  return h(
+  const view = h(
     'section',
     { class: 'card stack', 'aria-labelledby': 'unlock-title', 'data-view': 'unlock' },
     h(
@@ -198,5 +281,8 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
       h('p', { class: 'muted' }, strings.unlockIntro),
     ),
     form,
+    picker,
   );
+  acceptDroppedFile(view, usePictureFile);
+  return view;
 }

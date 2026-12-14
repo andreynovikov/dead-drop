@@ -3,12 +3,15 @@
  * landing.js holds the others. Each language translates every text the page marks (data-t,
  * data-t-label) and every string of the script, and nothing else; a text fills the same inline
  * elements ([[…]]) as the page; the script picks the language as the app does, early enough that
- * no English shows first; and the stylesheet mirrors for Arabic.
+ * no English shows first; and the stylesheet mirrors for Arabic. Beside its title the page shows
+ * the latest release, which scripts/stamp-landing.ts writes in each release commit.
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'node:test';
 import { createContext, Script } from 'node:vm';
+import packageJson from '../../../package.json' with { type: 'json' };
+import { isRelease, landingVersion, stampLanding } from '../../../scripts/stamp-landing.ts';
 import { LOCALES, type Locale, pickLocale } from '../../../web/src/core/locale.ts';
 import { physical } from '../../helpers/css.ts';
 
@@ -155,5 +158,31 @@ describe('landing page: language and direction', () => {
       assert.ok(tags.length > 0, element);
       for (const [tag] of tags) assert.match(tag, /\sdir="ltr"/, tag);
     }
+  });
+});
+
+describe('the release beside the title', () => {
+  test('is package.json’s version, unless that is a prerelease', () => {
+    const shown = landingVersion(HTML);
+    assert.ok(shown !== null && isRelease(shown), `the page shows ${shown}`);
+    if (isRelease(packageJson.version)) assert.equal(shown, packageJson.version);
+    assert.match(HTML, new RegExp(`releases/tag/v${shown?.replaceAll('.', '\\.')}"`));
+  });
+
+  test('stampLanding writes a release into the one version link, and nothing else', () => {
+    const stamped = stampLanding(HTML, '12.3.45');
+    assert.equal(landingVersion(stamped), '12.3.45');
+    assert.match(stamped, /releases\/tag\/v12\.3\.45" dir="ltr">v12\.3\.45<\/a>/);
+    const at = HTML.indexOf('<a class="brand-version"');
+    assert.equal(stamped.slice(0, at), HTML.slice(0, at));
+    assert.equal(stampLanding(stamped, '12.3.45'), stamped);
+    assert.equal(stampLanding(stamped, landingVersion(HTML) ?? ''), HTML);
+  });
+
+  test('stampLanding refuses a prerelease, and a page without exactly one version link', () => {
+    assert.throws(() => stampLanding(HTML, '1.2.0-rc.1'), /not a release version/);
+    assert.throws(() => stampLanding('<p>no link</p>', '1.2.0'), /found 0/);
+    const link = /<a class="brand-version"[^>]*>[^<]*<\/a>/.exec(HTML)?.[0] ?? '';
+    assert.throws(() => stampLanding(`${HTML}${link}`, '1.2.0'), /found 2/);
   });
 });

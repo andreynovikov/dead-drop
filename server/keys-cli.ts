@@ -6,6 +6,7 @@
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { writePicture } from '../shared/picture.ts';
 import { type Config, ConfigError, type Env, loadConfig } from './config.ts';
 import { KEYS_POLL_MS } from './domain/key-store.ts';
 import { readKeyUsageStats } from './domain/key-usage.ts';
@@ -31,23 +32,28 @@ import { formatBytes, parseBytes } from './lib/units.ts';
 
 export interface CliIo {
   readonly env: Env;
-  readonly stdout: (text: string) => void;
+  /** Text, or the bytes of a key picture (`add --picture`). */
+  readonly stdout: (data: string | Uint8Array) => void;
   readonly stderr: (text: string) => void;
   readonly now: () => number;
   /** The user the CLI runs as; `process.getuid()` unless a test says otherwise. */
   readonly uid?: () => number | undefined;
+  /** stdout is a terminal (`process.stdout.isTTY`), which a picture must not be written to. */
+  readonly stdoutIsTerminal?: boolean;
 }
 
 export const KEYS_USAGE = `Usage: dead-drop keys <command>
 
 Commands:
-  add <label> [--expires WHEN] [--daily SIZE] [--live SIZE] [--files N]
+  add <label> [--expires WHEN] [--daily SIZE] [--live SIZE] [--files N] [--picture]
       Create an upload key and print it (once). Quote labels that contain spaces.
       WHEN: YYYY-MM-DD (valid through that day, UTC), an ISO timestamp with a
             time zone, or a duration from now such as 30d.
       SIZE: e.g. 500MiB or 2GB. --daily caps bytes per rolling 24 h, --live caps
             bytes stored at once (defaults: DD_KEY_DAILY_BYTES, DD_KEY_LIVE_BYTES).
       N:    --files caps files stored at once (default: DD_KEY_LIVE_FILES).
+      --picture writes the key drawn as a picture (PNG) to stdout instead, and
+            its text to stderr: dead-drop keys add alice --picture > alice.png
   list
       Show every key with its status and usage.
   revoke <label|id> [--purge]
@@ -204,12 +210,17 @@ async function add(args: readonly string[], io: CliIo): Promise<number> {
       daily: { type: 'string' },
       live: { type: 'string' },
       files: { type: 'string' },
+      picture: { type: 'boolean', default: false },
     },
     allowPositionals: true,
   });
   const [label] = positionals;
   if (label === undefined || positionals.length !== 1) {
     throw new UsageError('add needs exactly one <label> (quote labels that contain spaces)');
+  }
+  // Checked before the key exists: a key whose picture went nowhere would be lost.
+  if (values.picture && io.stdoutIsTerminal) {
+    throw new UsageError('--picture writes a PNG to stdout: redirect it to a file (> key.png)');
   }
   const now = io.now();
   const expiresAt = option('expires', values.expires, (t) => parseExpiry(t, now));
@@ -234,12 +245,22 @@ async function add(args: readonly string[], io: CliIo): Promise<number> {
         'so the largest files cannot be uploaded with this key',
     );
   }
+  lines.push(`It is shown only this once. A running server accepts it within ${POLL_SECONDS} s.`);
+  if (!values.picture) {
+    io.stderr(`${lines.join('\n')}\n`);
+    io.stdout(`${key}\n`);
+    return 0;
+  }
+  // The text first, so the key isn't lost if drawing it failed.
   lines.push(
-    `It is shown only this once. A running server accepts it within ${POLL_SECONDS} s.`,
+    'The picture is the key: anyone who has it can upload until the key is revoked or expires.',
+    'It may travel as a photo or as a file, but uncropped. Key pictures are tall and grey;',
+    'drop pictures are square and coloured.',
+    key,
     '',
   );
   io.stderr(lines.join('\n'));
-  io.stdout(`${key}\n`);
+  io.stdout(await writePicture({ kind: 'key', key }));
   return 0;
 }
 

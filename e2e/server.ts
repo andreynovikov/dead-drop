@@ -4,7 +4,9 @@
  *   node e2e/server.ts <name> <port> [--with-key] [--base-path=/some/path]
  *
  * It empties test-results/e2e-data-<name>, optionally adds an upload key with the real CLI and
- * writes it to test-results/e2e-key-<name>.txt, then runs `serve` (under DD_BASE_PATH if
+ * writes it to test-results/e2e-key-<name>.txt (and a second, drawn as a picture by
+ * `keys add --picture`, to e2e-key-<name>.png and its text to e2e-key-<name>-picture.txt),
+ * then runs `serve` (under DD_BASE_PATH if
  * `--base-path` is given) with test-friendly limits (low
  * proof-of-work difficulty, generous per-IP rates: every test shares 127.0.0.1; a free-space floor
  * of 1 GiB). The server's
@@ -110,7 +112,9 @@ const env: NodeJS.ProcessEnv = {
 };
 
 const keyFile = resolve(results, `e2e-key-${name}.txt`);
-rmSync(keyFile, { force: true });
+const pictureFile = resolve(results, `e2e-key-${name}.png`);
+const pictureKeyFile = resolve(results, `e2e-key-${name}-picture.txt`);
+for (const file of [keyFile, pictureFile, pictureKeyFile]) rmSync(file, { force: true });
 if (flags.includes('--with-key')) {
   const [command, args] = deadDrop(['keys', 'add', 'e2e']);
   const added = spawnSync(command, args, { cwd: root, env, encoding: 'utf8' });
@@ -120,6 +124,17 @@ if (flags.includes('--with-key')) {
     process.exit(1);
   }
   writeFileSync(keyFile, key);
+
+  // A second key, drawn as a picture (M12): the PNG from stdout, the key's text from stderr.
+  const [pictureCommand, pictureArgs] = deadDrop(['keys', 'add', 'e2e-picture', '--picture']);
+  const drawn = spawnSync(pictureCommand, pictureArgs, { cwd: root, env });
+  const pictureKey = drawn.stderr.toString('utf8').trimEnd().split('\n').at(-1) ?? '';
+  if (drawn.status !== 0 || !pictureKey.startsWith('ddk_')) {
+    console.error(`could not add an upload key picture:\n${drawn.stderr.toString('utf8')}`);
+    process.exit(1);
+  }
+  writeFileSync(pictureFile, drawn.stdout);
+  writeFileSync(pictureKeyFile, pictureKey);
 }
 
 const container = `dead-drop-e2e-${name}`;
