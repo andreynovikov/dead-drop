@@ -34,7 +34,9 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
   artifacts need a signed-in GitHub account, so ask the user for the artifact.
 - **Releases** are tags `v<major>.<minor>.<patch>[-<prerelease>]`. Make them with
   `npm version <patch|minor|major> -m "Release v%s"`, which bumps `package.json` and `package-lock.json`,
-  commits and tags in one step, then `git push --follow-tags`. Never edit the version by hand.
+  commits and tags in one step, then `git push --follow-tags`. Never edit the version by hand. Its `version`
+  hook (`scripts/stamp-landing.ts`) writes the release beside the title of the demo's landing page and stages
+  it, so the release commit carries it too; a prerelease leaves the page alone.
   `.github/workflows/release.yml` refuses a tag that doesn't match `package.json`, runs CI, pushes the image
   (linux/amd64, linux/arm64) to Docker Hub as `andreygnovikov/dead-drop` and creates the GitHub release,
   with the single file and its SHA-256 attached (built in a job without write access).
@@ -125,7 +127,8 @@ e2e/               Playwright specs, plus server.ts (starts a test server), env.
                    nginx-config.ts (the configs for test:e2e:nginx, made from deploy/nginx/)
 scripts/           build-web.ts, dev.ts, smoke-uploads.ts (20 parallel uploads against any server),
                    e2e-nginx.ts (makes the test certificate, then runs Playwright for test:e2e:nginx),
-                   build-bundle.ts and smoke-bundle.ts (the single file, and a run of it outside the checkout)
+                   build-bundle.ts and smoke-bundle.ts (the single file, and a run of it outside the checkout),
+                   stamp-landing.ts (npm version's hook: the release onto the demo's landing page)
 dist/              The single file and its checksum (git-ignored)
 docs/              PLAN.md (the design, decisions and milestones), INSTALL.md (the operator guide),
                    DOCKERHUB.md (the Docker Hub overview, published by release.yml), prompt.txt (the

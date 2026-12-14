@@ -37,6 +37,14 @@ demo's own nginx site is the shipped `deploy/nginx/dead-drop.conf` with its name
 1 MiB fits text files and web images, but not phone photos, video or archives. The landing page quotes
 the file size and the expiry: change its text, in all five languages, along with `compose.yml`.
 
+## The release on the landing page
+
+Beside its title the landing page shows the latest release (such as `v1.1.0`, small and grey), linked to
+the release's notes on GitHub. `npm version` writes it there in the release commit (its `version` hook,
+`scripts/stamp-landing.ts`), so the page shows it once the checkout here is pulled; a prerelease leaves
+it as it is. It names the latest release, not what the demo runs: the demo moves to a release when
+`compose.yml`'s image tag does.
+
 ## The landing page's languages
 
 The landing page speaks the app's five languages, picked from the browser's language list by the

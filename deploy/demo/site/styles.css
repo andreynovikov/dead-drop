@@ -276,6 +276,29 @@ p {
   text-decoration: none;
 }
 
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+/* The latest release, small and grey beside the name; it links to the release's notes. */
+.brand-version {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  /* Centred on the logo, smaller text sits above the name's baseline: this brings it level. */
+  margin-block-start: 0.15rem;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.brand-version:hover {
+  color: var(--foreground);
+}
+
 .logo {
   width: 1.75rem;
   height: 1.75rem;
