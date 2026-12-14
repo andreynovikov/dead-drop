@@ -104,7 +104,7 @@ Nobody can upload until you add a key. Downloading needs only a drop's password.
 
 ```sh
 dead-drop keys add alice                    # prints the key once: send it to Alice
-dead-drop keys add "bob's team" --expires 30d --live 2GiB --daily 5GiB
+dead-drop keys add "sales team" --expires 30d --live 2GiB --daily 5GiB
 dead-drop keys list                         # status, expiry, quotas and usage of every key
 ```
 

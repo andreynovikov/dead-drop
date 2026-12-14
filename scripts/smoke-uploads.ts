@@ -54,20 +54,25 @@ export interface SmokeReport {
 export async function smokeUploads(options: SmokeOptions): Promise<SmokeReport> {
   const started = Date.now();
   const baseFetch: Fetch = options.fetch ?? ((input, init) => fetch(input, init));
-  const config = await new ApiClient({ baseUrl: options.baseUrl, fetch: baseFetch }).config();
+  // Documentation addresses (TEST-NET-2), one per client. Every request names its client, the
+  // first one too: behind a proxy, a request without the header makes the server warn that the
+  // proxy sends none, which it says only once per process.
+  const address = (i: number): string => `198.51.100.${(i % 254) + 1}`;
+  const fromIp =
+    (ip: string): Fetch =>
+    (input, init) => {
+      const headers = new Headers(init.headers);
+      headers.set('x-real-ip', ip);
+      return baseFetch(input, { ...init, headers });
+    };
+  const configApi = new ApiClient({ baseUrl: options.baseUrl, fetch: fromIp(address(0)) });
+  const config = await configApi.config();
   const check = checkPassword(generateCode());
   if (!check.ok) throw new Error('generated code was refused');
 
-  // Documentation addresses (TEST-NET-2), one per client.
   const sessions = await Promise.all(
     Array.from({ length: options.uploads }, (_, i) => {
-      const ip = `198.51.100.${(i % 254) + 1}`;
-      const fromIp: Fetch = (input, init) => {
-        const headers = new Headers(init.headers);
-        headers.set('x-real-ip', ip);
-        return baseFetch(input, { ...init, headers });
-      };
-      const api = new ApiClient({ baseUrl: options.baseUrl, fetch: fromIp });
+      const api = new ApiClient({ baseUrl: options.baseUrl, fetch: fromIp(address(i)) });
       return DropSession.open(api, config, check.password);
     }),
   );
