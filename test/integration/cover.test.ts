@@ -58,6 +58,7 @@ describe('cover mode', () => {
   before(async () => {
     server = await startTestServer({ clock, env: { DD_COVER: 'on' }, setup: seedPage });
     key = (await addKeyWithCli(server.dataDir, 'cover')).key;
+    await server.services.keys.reload(); // not the 50 ms poll: CI's runners outpace it
     const drop = await openDrop(server);
     await publish(drop, key, 1000);
     withFiles = drop.password;
@@ -161,8 +162,7 @@ describe('cover mode', () => {
     const { key: revoked } = await addKeyWithCli(server.dataDir, 'revoked');
     assert.equal((await runKeys(server.dataDir, ['revoke', 'revoked'])).code, 0);
     sent.push(revoked);
-    // The test server polls keys.json every 50 ms.
-    await new Promise((done) => setTimeout(done, 300));
+    await server.services.keys.reload();
     for (const refused of [revoked, `ddk_${'A'.repeat(43)}`]) {
       const response = await keyCheck(server, refused);
       assert.equal(response.status, 403, refused);
@@ -206,6 +206,7 @@ describe('the cover page’s requests (web/src/cover/open.ts)', () => {
   before(async () => {
     server = await startTestServer({ env: { DD_COVER: 'on' }, setup: seedPage });
     key = (await addKeyWithCli(server.dataDir, 'cover')).key;
+    await server.services.keys.reload(); // not the 50 ms poll: CI's runners outpace it
     sent.push(key);
   });
   after(() => server.close());
@@ -267,7 +268,7 @@ describe('the cover page’s requests (web/src/cover/open.ts)', () => {
     const { key: revoked } = await addKeyWithCli(server.dataDir, 'revoked');
     assert.equal((await runKeys(server.dataDir, ['revoke', 'revoked'])).code, 0);
     sent.push(revoked);
-    await new Promise((done) => setTimeout(done, 300)); // keys.json is polled every 50 ms
+    await server.services.keys.reload();
     assert.equal(await openPicture(keyBits(revoked), options()), null);
     assert.equal(await openPicture({ kind: 'key', key: randomBytes(32) }, options()), null);
   });
@@ -318,6 +319,7 @@ describe('without cover mode', () => {
 
   test('no cookie, the app at the root, the version in config, and no cover files', async () => {
     const { key } = await addKeyWithCli(server.dataDir, 'open');
+    await server.services.keys.reload();
     const drop = await openDrop(server);
     await publish(drop, key, 1000);
     assert.equal((await rawSession(server, drop.password)).headers['set-cookie'], undefined);

@@ -97,6 +97,7 @@ describe('cover mode’s API (M14)', () => {
   before(async () => {
     server = await startTestServer({ env: { DD_COVER: 'on' }, setup: seedPage });
     key = (await addKeyWithCli(server.dataDir, 'cover')).key;
+    await server.services.keys.reload(); // not the 50 ms poll: CI's runners outpace it
     sent.push(key);
   });
   after(() => server.close());
