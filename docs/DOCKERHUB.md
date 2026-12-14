@@ -28,6 +28,10 @@ repository has an nginx config, a Compose file and the full guide:
   (`keys add alice --picture > alice.png` draws a key's; use `docker exec` without `-t`).
 - The page speaks English, Spanish, Chinese (Simplified), Arabic and Russian, following each visitor's
   browser settings (the translations are drafts, awaiting review by native speakers).
+- Cover mode (`DD_COVER=on`, on a domain of its own): the site shows a working image compressor, its
+  requests look like one's, files travel as PNG images, and only those pictures lead to the drops. What it
+  hides, and what it doesn't:
+  [docs/INSTALL.md §8.8](https://github.com/andreynovikov/dead-drop/blob/main/docs/INSTALL.md#88-cover-mode).
 - Tags: each release's version (such as `1.0.0`), its `major.minor` (`1.0`) and `major` (`1`), and
   `latest`. Images for linux/amd64 and linux/arm64.
 - Without Docker: each GitHub release also carries `dead-drop.mjs`, the server and the page in one file

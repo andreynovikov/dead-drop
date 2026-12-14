@@ -94,6 +94,21 @@ export const CODE_GROUP_LENGTH = 4;
 /** 20 symbols × 5 bits = 100 bits of entropy. */
 export const CODE_LENGTH = CODE_GROUPS * CODE_GROUP_LENGTH;
 
+/** The API's paths. `index` may be a `:index` placeholder when the server registers a route. */
+export interface ApiRoutes {
+  readonly pow: string;
+  readonly session: string;
+  readonly files: string;
+  readonly keyCheck: string;
+  readonly uploads: string;
+  upload(uploadId: string): string;
+  uploadChunk(uploadId: string, index: number | string): string;
+  uploadComplete(uploadId: string): string;
+  file(fileId: string): string;
+  fileChunk(fileId: string, index: number | string): string;
+  fileClaim(fileId: string): string;
+}
+
 export const ROUTES = {
   config: `${API_PREFIX}/config`,
   pow: `${API_PREFIX}/pow`,
@@ -110,7 +125,66 @@ export const ROUTES = {
   fileChunk: (fileId: string, index: number | string) =>
     `${API_PREFIX}/files/${fileId}/chunks/${index}`,
   fileClaim: (fileId: string) => `${API_PREFIX}/files/${fileId}/claim`,
-} as const;
+} as const satisfies ApiRoutes & { readonly config: string };
+
+/**
+ * Cover mode's paths (DD_COVER, M14): what an image compressor's API might have, at the site's
+ * root. The plain paths are 404s in cover mode, and these without it. No config route: the cover's
+ * page carries the config (COVER_SETTINGS_META).
+ */
+export const COVER_ROUTES = {
+  pow: '/queue',
+  session: '/jobs',
+  keyCheck: '/account',
+  files: '/results',
+  uploads: '/images',
+  upload: (uploadId: string) => `/images/${uploadId}`,
+  uploadChunk: (uploadId: string, index: number | string) => `/images/${uploadId}/${index}`,
+  uploadComplete: (uploadId: string) => `/images/${uploadId}/compress`,
+  file: (fileId: string) => `/results/${fileId}`,
+  fileChunk: (fileId: string, index: number | string) => `/results/${fileId}/${index}.png`,
+  fileClaim: (fileId: string) => `/results/${fileId}/seen`,
+} as const satisfies ApiRoutes;
+
+/** How the API speaks: its paths, its key header and the chunks' form. */
+export interface ApiDialect {
+  readonly routes: ApiRoutes;
+  /** `GET` for the public config; null in cover mode, whose page carries it. */
+  readonly config: string | null;
+  /** The upload key's header. */
+  readonly keyHeader: string;
+  /** Chunks travel both ways as PNG files (`image/png`, shared/png-chunk.ts), not raw. */
+  readonly pngChunks: boolean;
+}
+
+export const PLAIN_API: ApiDialect = {
+  routes: ROUTES,
+  config: ROUTES.config,
+  keyHeader: UPLOAD_KEY_HEADER,
+  pngChunks: false,
+};
+
+export const COVER_API: ApiDialect = {
+  routes: COVER_ROUTES,
+  config: null,
+  keyHeader: 'x-api-key',
+  pngChunks: true,
+};
+
+// Cover mode's names for the app's own files (M14), relative to the site's root: the server serves
+// app.js, styles.css and sw.js under them, to a browser with the cover cookie, and nothing else of
+// the app. A compressor often loads a large codec once the first image arrives.
+export const COVER_APP_SCRIPT = 'assets/codec.js';
+export const COVER_APP_STYLES = 'assets/editor.css';
+export const COVER_DOWNLOAD_WORKER = 'save.js';
+/** The download worker's scope in cover mode, in place of `_download/`. */
+export const COVER_DOWNLOAD_SCOPE = 'save/';
+/**
+ * The `<meta name>` of the cover's page that carries the public config (PublicConfig, as JSON,
+ * base64url-encoded), so no config route is left to find. The page's file holds the element with an
+ * empty `content`, which the server fills.
+ */
+export const COVER_SETTINGS_META = 'settings';
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 

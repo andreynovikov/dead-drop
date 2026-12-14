@@ -620,6 +620,11 @@ limits mainly help desktop users.
 
 ### 8.8 Cover mode
 
+Cover mode is for keeping your files, and the fact that you exchange them, out of logs read by people who
+have no business reading them: a proxy's, a DNS resolver's, a browser's history. Whether to use it on a
+given network is each user's own decision and responsibility: a network's rules may forbid disguised tools,
+and this is one.
+
 With `DD_COVER=on`, the domain shows an image compressor, which works: anyone can compress a photo with it,
 in their browser, and nothing about that photo is sent. The way in is a picture: a key picture
 (`keys add … --picture`, [§9](#9-upload-keys)) or a drop picture made on the page. Chosen on the
@@ -629,21 +634,29 @@ drop. Any other picture, and a picture of an empty or expired drop or of a revok
 any photo. Lock, or 15 minutes without use, returns to the compressor. In this mode the page remembers
 nothing in the browser (not even the upload key), and there is no way in by typing a code.
 
-What it hides, and from whom: someone who finds the domain in a log (a proxy's, a DNS resolver's, a
-browser's history) and opens it to see what it is finds an image compressor. Nothing else answers without a
-picture: the page, its scripts and its download worker are served only to a browser that a picture let in
-(a cookie, for 6 hours), `/api/v1/config` shows no version, and `/healthz` answers only the machine itself
-(the image's health check still works).
+What it hides, and from whom:
+
+- **Someone who finds the domain in a log** and opens it to see what it is finds an image compressor.
+  Nothing else answers without a picture: the page, its scripts and its download worker are served only to
+  a browser that a picture let in (a cookie, for 6 hours), there is no version and no settings to fetch,
+  and `/healthz` answers only the machine itself (the image's health check still works).
+- **A proxy that decrypts TLS and logs each request's URL, type and size**, as company proxies often do,
+  sees a compressor's traffic: `POST /queue` and `POST /jobs`, images sent to `/images/…` and results
+  fetched from `/results/….png`. Every chunk of a file travels as a PNG image both ways: a valid one, which
+  shows noise. A URL from such a log, asked again without the session or the cookie, finds the compressor
+  or "Not found".
 
 What it doesn't hide:
 
-- Until a later release, a proxy that decrypts TLS and logs whole URLs sees API paths such as
-  `/api/v1/session` and the chunk transfers.
-- Anyone watching the browser's network panel while a picture of ours is read sees a compressor that
-  solves a proof of work and opens a session.
-- Anyone who knows this project: its source is public, so one request to the API recognises a covered
+- A proxy that keeps whole requests and replies: their bodies hold the API's field names (`lookupId`,
+  `dropSecret`), its error codes and the page's script, which some proxies also send to a sandbox. A log
+  that keeps headers holds the cookie and the session's ticket, good for 6 hours.
+- Anyone watching the browser's network panel while a picture of ours is read sees a compressor that solves
+  a proof of work and opens a session, then uploads "images" it never compressed.
+- Anyone who knows this project: its source is public, so its paths and its page recognise a covered
   instance. Being found using a disguised tool may look worse than using an open one.
-- The device: its history, the files it downloaded, and the cookie while it lasts.
+- The device: its history, the files it downloaded, and the cookie while it lasts; on a managed computer,
+  the software that watches its screen.
 - The neighbours: give the domain an address of its own, since reverse-IP lookups list every name on an
   address. URL filters often block new or uncategorised domains, so a domain with some age and a category
   fares better.
@@ -651,17 +664,18 @@ What it doesn't hide:
 Before you turn it on:
 
 - **No public upload key.** A key anyone can get, as on a public demo, lets anyone past the compressor.
-- **Its own domain**, at the root: cover mode refuses `DD_BASE_PATH`. The shipped site config
-  ([§6.3](#63-install-the-site)) serves it unchanged.
+- **Its own domain**, at the root: cover mode refuses `DD_BASE_PATH`.
+- **The current site config** ([§6.3](#63-install-the-site)), which serves cover mode unchanged and limits
+  the compressor's requests as it does the normal ones. A copy installed before cover mode existed doesn't
+  know the compressor's paths and passes them on without limits: install it again.
 - **Tell your users** that a picture which only gets compressed means its drop is empty, expired or gone,
   or that the picture was cropped or edited; the page itself says nothing more, by design.
-- Whether using a disguised tool on a given network is wise, or allowed, is for each user to decide.
 
 To check it: `/healthz` answers only where `/status` does ([§11](#11-troubleshooting)), so with Docker run
 it inside the container (`… exec dead-drop wget -qO- http://127.0.0.1:8080/healthz`), and with systemd
-`curl -s http://127.0.0.1:8080/healthz`. `https://YOUR.DOMAIN/healthz` is a 404, and
-`https://YOUR.DOMAIN/` is the compressor. Then choose a key picture on the page, make a drop picture,
-upload a file, and open the picture in another browser.
+`curl -s http://127.0.0.1:8080/healthz`. `https://YOUR.DOMAIN/healthz` and
+`https://YOUR.DOMAIN/api/v1/config` are 404s, and `https://YOUR.DOMAIN/` is the compressor. Then choose a key
+picture on the page, make a drop picture, upload a file, and open the picture in another browser.
 
 ## 9. Upload keys
 

@@ -190,13 +190,17 @@ class BodyCut extends Error {
   override readonly name = 'BodyCut';
 }
 
-/** `body`, except that a failure to read it surfaces as BodyCut; a failed write stays itself. */
+/**
+ * `body`, except that a failure to read it surfaces as BodyCut; a failed write stays itself, and so
+ * does an ApiError from the body (a malformed PNG, which the HTTP layer unwraps in cover mode).
+ */
 async function* fromClient(body: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
   try {
     for await (const piece of body) yield piece;
-  } catch {
+  } catch (err) {
     // Only the body's own failures land here: one thrown by the consumer (say, a failed write)
     // closes this generator through return(), which skips catch blocks.
+    if (err instanceof ApiError) throw err;
     throw new BodyCut();
   }
 }
@@ -301,6 +305,15 @@ export class UploadService {
    * `body` yields exactly that many bytes (Node enforces Content-Length). Re-sending a chunk
    * overwrites it with the same ciphertext (encryption is deterministic per index).
    */
+  /** The length chunk `index` of an upload in progress must have; throws as `writeChunk` would. */
+  chunkLength(dropKey: string, uploadId: string, index: number): number {
+    const upload = this.find(dropKey, uploadId);
+    if (!Number.isInteger(index) || index < 0 || index >= upload.chunkCount) {
+      throw new ApiError('BAD_CHUNK', `Chunk index out of range (0–${upload.chunkCount - 1})`);
+    }
+    return cipherChunkSize(upload.request.size, index);
+  }
+
   async writeChunk(
     dropKey: string,
     uploadId: string,
@@ -308,11 +321,8 @@ export class UploadService {
     length: number,
     body: AsyncIterable<Uint8Array>,
   ): Promise<void> {
+    const expected = this.chunkLength(dropKey, uploadId, index);
     const upload = this.find(dropKey, uploadId);
-    if (!Number.isInteger(index) || index < 0 || index >= upload.chunkCount) {
-      throw new ApiError('BAD_CHUNK', `Chunk index out of range (0–${upload.chunkCount - 1})`);
-    }
-    const expected = cipherChunkSize(upload.request.size, index);
     if (length !== expected) {
       throw new ApiError('BAD_CHUNK', `Chunk ${index} must be exactly ${expected} bytes`);
     }

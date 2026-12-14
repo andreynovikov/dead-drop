@@ -2,7 +2,7 @@
  * For the picture tests (M12): a PNG reader built on Node's zlib, independent of shared/png.ts, and
  * the kinds of damage a picture meets in messengers and galleries, simulated on pixel arrays.
  */
-import { inflateSync } from 'node:zlib';
+import { crc32, inflateSync } from 'node:zlib';
 import {
   type Palette,
   PICTURE_LAYOUTS,
@@ -11,7 +11,7 @@ import {
   pictureReadSize,
   pictureTiles,
 } from '../../shared/picture.ts';
-import { crc32, type Rgb } from '../../shared/png.ts';
+import type { Rgb } from '../../shared/png.ts';
 
 export interface Rgba {
   readonly width: number;

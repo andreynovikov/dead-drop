@@ -86,17 +86,20 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
 ## Folder structure
 
 ```
-shared/            Contract shared by server and browser: types, routes, error codes, format constants,
-                   the chunk layout and the PoW bit count. Platform-neutral: no node:* imports, no DOM.
+shared/            Contract shared by server and browser: types, both route tables (normal and cover, M14),
+                   error codes, format constants, the chunk layout and the PoW bit count. Platform-neutral:
+                   no node:* imports, no DOM.
                    picture.ts draws and reads the pictures that carry a code or a key (M12), with png.ts
-                   (the PNG writer) and reed-solomon.ts; the page and the CLI both use them
+                   (the PNG writer) and reed-solomon.ts; the page and the CLI both use them.
+                   png-chunk.ts writes and reads a chunk as a PNG (cover mode, M14), with checksums.ts
 server/
   cli.ts           Entry point: `serve`, `keys …`. Its first import is require-node.ts (the Node check)
   keys-cli.ts      The `keys` commands: the only writer of keys.json (under keys.json.lock)
   config.ts        DD_* env parsing and validation (fail fast)
   domain/          Business logic (storage, index, quotas, keys, PoW, tickets, uploads, sweeper). No HTTP types.
   http/            Router, handlers, middleware (security headers, static files, rate limits, errors).
-                   base-path.ts places a request relative to DD_BASE_PATH before anything routes it
+                   base-path.ts places a request relative to DD_BASE_PATH before anything routes it;
+                   cover.ts serves the cover's page; png-chunks.ts wraps and unwraps chunks as PNGs (M14)
   lib/             Small infrastructure helpers (logger, atomic fs, lock file, clock, units, ip, version).
                    runtime.ts says where the server runs from (the project, or the single file's folder);
                    embedded-web.ts is the page built into the single file (null here; the build fills it)
@@ -112,24 +115,28 @@ web/
                    shared widgets.
                    stream-download.ts is the page side of the download worker; saver.ts picks stream or Blob.
                    picture-input.ts reads a chosen or dropped picture (createImageBitmap, then a canvas)
-                   base.ts gives the app's root URL (DD_BASE_PATH aware) and `appUrl()`.
+                   base.ts gives the app's root URL (DD_BASE_PATH aware) and `appUrl()`, and `COVERED`:
+                   whether the app was loaded under its cover name (M14).
                    Cover mode (M13): sender-view.ts (what a key picture opens), new-picture.ts,
                    idle.ts (the idle lock's clock), worker-solver.ts (a PoW solver for any worker URL);
                    main.ts exports `startCovered`, which the cover page calls
   src/cover/       The cover page (M13, built to cover/compress.js): an image compressor that reads each
                    picture first. Its own requests (open.ts), lookup derivation (lookup.ts), words in the
                    five languages (strings.ts), and the two format names it needs, encoded (hidden.ts).
-                   handoff.ts holds what it hands the app; open.ts has no DOM, so Node tests drive it
+                   handoff.ts holds what it hands the app; open.ts has no DOM, so Node tests drive it.
+                   settings.ts reads the config the page carries in a <meta> (M14)
   src/workers/     Web workers: pow.ts (built to pow-worker.js, and to cover/worker.js for the cover);
                    pow-protocol.ts holds its message types
-  src/sw.ts        Service worker (built to sw.js, scope <root>/_download/): turns a stream from the page into
-                   a browser download. It never sees keys. sw-protocol.ts holds its message types
+  src/sw.ts        Service worker (built to sw.js, scope <root>/_download/; in cover mode served as save.js,
+                   scope save/): turns a stream from the page into a browser download. It never sees keys.
+                   sw-protocol.ts holds its message types
   dist/            Build output (git-ignored)
 test/
   unit/            node:test unit tests, mirroring source folders
   integration/     Real server on an ephemeral port + temp data dir; from M4 driven by web/src/core in Node
   helpers/         Test utilities (test server, raw HTTP, drop/upload driver, instrumented fetch, boundaries,
-                   the stylesheets' check for right to left, pictures.ts for the picture tests)
+                   the stylesheets' check for right to left, pictures.ts for the picture tests, cover.ts
+                   for cover mode's page, files and raw requests)
   fixtures/pictures/  Golden pictures that pin the picture format (never regenerated; see its README)
 e2e/               Playwright specs, plus server.ts (starts a test server), env.ts (ports, key and log paths),
                    fixtures.ts (the `test` with `pageWatch`), helpers.ts (open a drop, enter the key, …),
@@ -253,6 +260,14 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   (`hidden.ts`). A new endpoint or page must stay as quiet: no version, no name. The app's files answer
   only to the cookie (`no-store`), which a session sets only for a drop with an unclaimed file and a key
   check only for a valid key.
+- **Cover traffic (M14):** the API speaks two dialects (`PLAIN_API`, `COVER_API` in `shared/contract.ts`):
+  routes, key header (`X-Api-Key` in cover mode), and chunks raw or as PNGs. A new route goes into both
+  tables (`ApiRoutes` insists), under a cover name that names nothing; if it moves chunks, into nginx's chunk
+  location too (`test/unit/deploy/nginx.test.ts` checks both tables). In cover mode the normal names are
+  404s, and so is a route that needs a ticket or a key asked without that header, or asked cross-site
+  (`UnknownPath`): a logged URL replayed must find nothing. The config travels in the cover page's
+  settings `<meta>`, never from a route. The PNG reader accepts only the exact PNG its writer makes; keep
+  it byte-strict.
 
 ## Testing conventions
 
@@ -271,7 +286,9 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - To test under a base path, pass `env: { DD_BASE_PATH: '/x' }`. `server.url` stays the bare origin
   (for `rawRequest()`); `server.appUrl` is the origin plus the base path and a slash.
 - `test/helpers/drops.ts` drives the server as the browser does. `openDrop()` derives keys and opens a session
-  through `web/src/core` (at `server.appUrl`). `begin`/`sendChunks`/`complete`/`publish` upload random bytes of the right length
+  through `web/src/core` (at `server.appUrl`), in the server's dialect: `clientFor(server)` gives an API
+  client that speaks it, and `configOf(server)` the config from the route or the cover's page.
+  `begin`/`sendChunks`/`complete`/`publish` upload random bytes of the right length
   (fast, and the server can't tell). `rejectsWith(call, code)` checks the code and its contract status, and
   `assertLogsFree()` is the standard logs check.
 - `test/helpers/wire.ts` is an instrumented `fetch` for web/src/core: it records requests and can `hold` one
@@ -301,7 +318,10 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   under the base path `/tools/dead-drop` with its own key (`uploadKey('sub')`; a spec switches to it with
   `test.use({ baseURL: SUB_URL })`), and `cover` on 4315 in cover mode (`--cover`, `DD_COVER=on`) with a key
   (`COVER_URL`, `e2e/cover.spec.ts`; Playwright waits for its root, since its `/healthz` answers only the
-  machine itself). Each server with a key also has a second one, made with
+  machine itself). That spec sorts each path the browser asks for with `coverName()` (a route of the cover
+  table, a page file, a download, or nothing), and scans replies for markers through `readable()`, which
+  masks what is random by nature (ETags, tokens, the settings' encoding): `dd1` turns up in hex by chance.
+  Each server with a key also has a second one, made with
   `keys add --picture`: `uploadKeyPicture()` gives its PNG's path and its key. All use a low PoW difficulty and generous per-IP limits, because every
   test shares 127.0.0.1, and a free-space floor of only 1 GiB, so a nearly full disk doesn't refuse uploads.
 - Specs import `test`/`expect` from `e2e/fixtures.ts`. Its auto fixture `pageWatch` fails the test on any

@@ -9,13 +9,23 @@ import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { build } from 'esbuild';
 import { COVER_MARKERS, coverMarkers } from '../../../scripts/cover-check.ts';
-import { HKDF_INFO, KDF_SALT_BYTES, UPLOAD_KEY_PREFIX } from '../../../shared/contract.ts';
+import { renderCoverPage } from '../../../server/http/cover.ts';
+import {
+  COVER_APP_SCRIPT,
+  COVER_SETTINGS_META,
+  HKDF_INFO,
+  KDF_SALT_BYTES,
+  type PublicConfig,
+  UPLOAD_KEY_PREFIX,
+} from '../../../shared/contract.ts';
+import { base64urlEncode } from '../../../shared/encoding.ts';
 import { derivePasswordKeys, type WebCryptoKey } from '../../../web/src/core/crypto.ts';
 import { formatPercent } from '../../../web/src/core/format.ts';
 import { LOCALES } from '../../../web/src/core/locale.ts';
 import { checkPassword, codePassword, generateCode } from '../../../web/src/core/password.ts';
 import { keyPrefix, lookupLabel } from '../../../web/src/cover/hidden.ts';
 import { lookupKeys } from '../../../web/src/cover/lookup.ts';
+import { readSettings } from '../../../web/src/cover/settings.ts';
 import { COVER_STRINGS, type CoverStrings } from '../../../web/src/cover/strings.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
@@ -149,7 +159,64 @@ describe('cover: nothing it serves names the project', () => {
     for (const [name, text] of files) assert.deepEqual(coverMarkers(text), [], name);
     // The app is loaded at run time, never bundled in: its strings name the project.
     const script = files.get('/out/compress.js') ?? '';
-    assert.ok(script.includes('app.js'));
+    assert.ok(script.includes(COVER_APP_SCRIPT));
+    assert.ok(!script.includes('app.js'));
     assert.ok(script.length < 40_000, `the cover's script grew to ${script.length} bytes`);
+  });
+});
+
+describe('cover: the settings its page carries (M14)', () => {
+  const config: PublicConfig = {
+    formatVersion: 1,
+    kdf: { name: 'PBKDF2-SHA256', iterations: 600_000, salt: base64urlEncode(new Uint8Array(16)) },
+    limits: {
+      maxFileBytes: 1 << 30,
+      maxDropBytes: 2 ** 31,
+      maxDropFiles: 100,
+      ttlChoicesSeconds: [3600, 86_400],
+      defaultTtlSeconds: 86_400,
+      blobFallbackWarnBytes: 1 << 29,
+    },
+    pow: { difficulty: 18 },
+    uploadsEnabled: true,
+  };
+  const content = (page: string) =>
+    new RegExp(`<meta name="${COVER_SETTINGS_META}" content="([^"]*)" />`).exec(page)?.[1];
+
+  test('the page has one empty settings element; the server fills it with the config', async () => {
+    const html = await readFile(resolve(root, 'web/cover/index.html'), 'utf8');
+    assert.equal(html.split(`<meta name="${COVER_SETTINGS_META}" content="" />`).length, 2);
+    const page = renderCoverPage(html, config);
+    assert.deepEqual(readSettings(content(page)), config);
+    const filled = `<meta name="${COVER_SETTINGS_META}" content="${content(page)}" />`;
+    assert.equal(page.replace(filled, `<meta name="${COVER_SETTINGS_META}" content="" />`), html);
+    assert.throws(() => renderCoverPage('<title>no settings</title>', config));
+  });
+
+  test('the reader takes only base64url JSON with a key derivation’s settings', () => {
+    const encode = (value: unknown) =>
+      base64urlEncode(new TextEncoder().encode(JSON.stringify(value)));
+    assert.deepEqual(readSettings(encode(config)), config);
+    const { kdf, ...noKdf } = config;
+    const { limits, ...noLimits } = config;
+    for (const bad of [
+      null,
+      undefined,
+      '',
+      'not base64!',
+      `${encode(config)}=`,
+      base64urlEncode(new TextEncoder().encode('{"kdf":')),
+      base64urlEncode(new Uint8Array([0x7b, 0xff, 0x7d])), // not UTF-8
+      encode(null),
+      encode([config]),
+      encode(noKdf),
+      encode(noLimits),
+      encode({ ...config, kdf: null }),
+      encode({ ...config, kdf: { ...kdf, iterations: '600000' } }),
+      encode({ ...config, kdf: { ...kdf, salt: 16 } }),
+    ]) {
+      assert.equal(readSettings(bad), null, String(bad));
+    }
+    assert.ok(limits);
   });
 });

@@ -5,7 +5,7 @@
  * In cover mode (M13) the page at the root is the cover's, which has no `#app`: it loads this
  * module once a picture of ours has let the browser in, and calls `startCovered`.
  */
-import type { PublicConfig } from '../../../shared/contract.ts';
+import { COVER_API, COVER_APP_STYLES, type PublicConfig } from '../../../shared/contract.ts';
 import { ApiClient } from '../core/api.ts';
 import { type CanonicalPassword, generateCode } from '../core/password.ts';
 import { DropSession } from '../core/session.ts';
@@ -166,12 +166,12 @@ function within(promise: Promise<unknown>, ms: number): Promise<void> {
  */
 export const startCovered: StartCovered = async (root, entry, options) => {
   const { config } = entry;
-  const api = new ApiClient({ baseUrl: APP_ROOT });
+  const api = new ApiClient({ baseUrl: APP_ROOT, dialect: COVER_API });
   const opened =
     entry.kind === 'drop'
       ? await DropSession.fromOpened(api, entry.keys, entry.session, options.solvePow)
       : undefined;
-  const stylesheet = await loadStylesheet(appUrl('styles.css'));
+  const stylesheet = await loadStylesheet(appUrl(COVER_APP_STYLES));
 
   rememberNothing();
   if (entry.kind === 'key') saveUploadKey(entry.key);

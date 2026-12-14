@@ -1,8 +1,11 @@
 /**
  * Typed client for API v1 (shared/contract.ts). It needs nothing but `fetch`, so the same code
- * runs in the browser and drives the real server from Node tests.
+ * runs in the browser and drives the real server from Node tests. It speaks either dialect: the
+ * plain one, or cover mode's (M14), whose paths and key header differ and whose chunks travel as
+ * PNG files.
  */
 import {
+  type ApiDialect,
   type ClaimResponse,
   type CompleteUploadResponse,
   type CreateUploadRequest,
@@ -13,15 +16,15 @@ import {
   type ErrorCode,
   type FilesResponse,
   type KeyCheckResponse,
+  PLAIN_API,
   type PowChallenge,
   type PublicConfig,
-  ROUTES,
   type SessionRequest,
   type SessionResponse,
-  UPLOAD_KEY_HEADER,
   UPLOAD_KEY_PATTERN,
 } from '../../../shared/contract.ts';
 import type { Bytes } from '../../../shared/encoding.ts';
+import { decodePngChunk, encodePngChunk, PngChunkError } from '../../../shared/png-chunk.ts';
 
 /** Server error codes, plus NETWORK (no response) and UNEXPECTED (a response we can't read). */
 export type ClientErrorCode = ErrorCode | 'NETWORK' | 'UNEXPECTED';
@@ -56,6 +59,8 @@ export interface ApiClientOptions {
    */
   readonly baseUrl?: string;
   readonly fetch?: Fetch;
+  /** PLAIN_API unless given; COVER_API in cover mode. */
+  readonly dialect?: ApiDialect;
 }
 
 interface RequestOptions {
@@ -63,6 +68,8 @@ interface RequestOptions {
   readonly key?: string;
   readonly json?: unknown;
   readonly bytes?: Bytes;
+  /** The type `bytes` are sent as. */
+  readonly bytesType?: string;
   readonly signal?: AbortSignal | undefined;
   /** Resolve to the raw response body instead of parsed JSON. */
   readonly binary?: boolean;
@@ -75,31 +82,39 @@ const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
 export class ApiClient {
   private readonly baseUrl: string;
   private readonly fetchFn: Fetch;
+  readonly dialect: ApiDialect;
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
     this.fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
+    this.dialect = options.dialect ?? PLAIN_API;
   }
 
+  private get routes() {
+    return this.dialect.routes;
+  }
+
+  /** The public config; in cover mode the cover's page carries it instead, and this throws. */
   config(signal?: AbortSignal): Promise<PublicConfig> {
-    return this.request('GET', ROUTES.config, { signal });
+    if (this.dialect.config === null) throw new Error('this dialect has no config route');
+    return this.request('GET', this.dialect.config, { signal });
   }
 
   pow(signal?: AbortSignal): Promise<PowChallenge> {
     // An empty JSON body: the server wants the JSON type, which no cross-site page can send.
-    return this.request('POST', ROUTES.pow, { json: {}, signal });
+    return this.request('POST', this.routes.pow, { json: {}, signal });
   }
 
   session(body: SessionRequest, signal?: AbortSignal): Promise<SessionResponse> {
-    return this.request('POST', ROUTES.session, { json: body, signal });
+    return this.request('POST', this.routes.session, { json: body, signal });
   }
 
   files(ticket: string, signal?: AbortSignal): Promise<FilesResponse> {
-    return this.request('GET', ROUTES.files, { ticket, signal });
+    return this.request('GET', this.routes.files, { ticket, signal });
   }
 
   checkKey(key: string, signal?: AbortSignal): Promise<KeyCheckResponse> {
-    return this.request('POST', ROUTES.keyCheck, { key, signal });
+    return this.request('POST', this.routes.keyCheck, { key, signal });
   }
 
   createUpload(
@@ -108,7 +123,7 @@ export class ApiClient {
     body: CreateUploadRequest,
     signal?: AbortSignal,
   ): Promise<CreateUploadResponse> {
-    return this.request('POST', ROUTES.uploads, { ticket, key, json: body, signal });
+    return this.request('POST', this.routes.uploads, { ticket, key, json: body, signal });
   }
 
   putChunk(
@@ -118,9 +133,11 @@ export class ApiClient {
     data: Bytes,
     signal?: AbortSignal,
   ): Promise<void> {
-    return this.request('PUT', ROUTES.uploadChunk(uploadId, index), {
+    const png = this.dialect.pngChunks;
+    return this.request('PUT', this.routes.uploadChunk(uploadId, index), {
       ticket,
-      bytes: data,
+      bytes: png ? encodePngChunk(data) : data,
+      bytesType: png ? 'image/png' : 'application/octet-stream',
       signal,
     });
   }
@@ -131,7 +148,7 @@ export class ApiClient {
     uploadId: string,
     signal?: AbortSignal,
   ): Promise<CompleteUploadResponse> {
-    return this.request('POST', ROUTES.uploadComplete(uploadId), { ticket, key, signal });
+    return this.request('POST', this.routes.uploadComplete(uploadId), { ticket, key, signal });
   }
 
   cancelUpload(
@@ -139,24 +156,46 @@ export class ApiClient {
     uploadId: string,
     options: { readonly signal?: AbortSignal; readonly keepalive?: boolean } = {},
   ): Promise<void> {
-    return this.request('DELETE', ROUTES.upload(uploadId), { ticket, ...options });
+    return this.request('DELETE', this.routes.upload(uploadId), { ticket, ...options });
   }
 
-  /** One ciphertext chunk of a published file. */
-  getChunk(ticket: string, fileId: string, index: number, signal?: AbortSignal): Promise<Bytes> {
-    return this.request('GET', ROUTES.fileChunk(fileId, index), { ticket, signal, binary: true });
+  /**
+   * One ciphertext chunk of a published file. `length`, the chunk's (shared/layout.ts), is needed
+   * to read it out of its PNG in cover mode; a PNG that isn't exactly the one for that length is
+   * UNEXPECTED, as any reply the page can't read.
+   */
+  async getChunk(
+    ticket: string,
+    fileId: string,
+    index: number,
+    signal?: AbortSignal,
+    length?: number,
+  ): Promise<Bytes> {
+    const raw: Bytes = await this.request('GET', this.routes.fileChunk(fileId, index), {
+      ticket,
+      signal,
+      binary: true,
+    });
+    if (!this.dialect.pngChunks) return raw;
+    if (length === undefined) throw new RangeError('a chunk in a PNG needs its length');
+    try {
+      return decodePngChunk(raw, length);
+    } catch (err) {
+      if (!(err instanceof PngChunkError)) throw err;
+      throw new ApiClientError('UNEXPECTED', 200, 'The server sent an unreadable chunk');
+    }
   }
 
   claim(ticket: string, fileId: string, signal?: AbortSignal): Promise<ClaimResponse> {
-    return this.request('POST', ROUTES.fileClaim(fileId), { ticket, signal });
+    return this.request('POST', this.routes.fileClaim(fileId), { ticket, signal });
   }
 
   deleteFile(ticket: string, key: string, fileId: string, signal?: AbortSignal): Promise<void> {
-    return this.request('DELETE', ROUTES.file(fileId), { ticket, key, signal });
+    return this.request('DELETE', this.routes.file(fileId), { ticket, key, signal });
   }
 
   deleteAll(ticket: string, key: string, signal?: AbortSignal): Promise<DeleteAllResponse> {
-    return this.request('DELETE', ROUTES.files, { ticket, key, signal });
+    return this.request('DELETE', this.routes.files, { ticket, key, signal });
   }
 
   private async request<T>(method: string, path: string, options: RequestOptions): Promise<T> {
@@ -167,12 +206,12 @@ export class ApiClient {
     const headers: Record<string, string> = {};
     let body: string | Bytes | undefined;
     if (options.ticket !== undefined) headers.authorization = `Bearer ${options.ticket}`;
-    if (options.key !== undefined) headers[UPLOAD_KEY_HEADER] = options.key;
+    if (options.key !== undefined) headers[this.dialect.keyHeader] = options.key;
     if (options.json !== undefined) {
       headers['content-type'] = 'application/json';
       body = JSON.stringify(options.json);
     } else if (options.bytes !== undefined) {
-      headers['content-type'] = 'application/octet-stream';
+      headers['content-type'] = options.bytesType ?? 'application/octet-stream';
       body = options.bytes;
     }
 

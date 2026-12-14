@@ -2,95 +2,52 @@
  * Cover mode (DD_COVER=on, M13): the root serves the cover's files; the app's own files answer only
  * a browser holding the cover cookie, which a session sets for a drop with files and a key check
  * for a valid key; everything else is the API or a 404. Without cover mode nothing of this shows.
+ * The API's cover dialect and its PNG chunks (M14) are in cover-traffic.test.ts.
  */
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { COVER_PASS_PREFIX } from '../../server/domain/cover-pass.ts';
 import { signToken } from '../../server/domain/secrets.ts';
-import type { PublicConfig } from '../../shared/contract.ts';
+import {
+  COVER_API,
+  COVER_APP_SCRIPT,
+  COVER_APP_STYLES,
+  COVER_DOWNLOAD_WORKER,
+  PLAIN_API,
+  type PublicConfig,
+} from '../../shared/contract.ts';
 import { base64urlDecode } from '../../shared/encoding.ts';
-import { ApiClient } from '../../web/src/core/api.ts';
-import { derivePasswordKeys, randomBytes } from '../../web/src/core/crypto.ts';
+import { randomBytes } from '../../web/src/core/crypto.ts';
 import { BlobSink, downloadFile } from '../../web/src/core/download.ts';
-import { checkPassword, generateCode } from '../../web/src/core/password.ts';
-import { solvePow, solvePowInline } from '../../web/src/core/pow.ts';
+import { generateCode } from '../../web/src/core/password.ts';
+import { solvePowInline } from '../../web/src/core/pow.ts';
 import { DropSession } from '../../web/src/core/session.ts';
 import { uploadFile } from '../../web/src/core/upload.ts';
 import { CoverRequestFailed, type Fetch, openPicture } from '../../web/src/cover/open.ts';
 import { addKeyWithCli, runKeys } from '../helpers/cli.ts';
 import { TestClock } from '../helpers/clock.ts';
 import {
+  APP_FILES,
+  COVERED_FILES,
+  cookieOf,
+  get,
+  keyCheck,
+  rawSession,
+  seedPage,
+} from '../helpers/cover.ts';
+import {
   assertLogsFree,
   begin,
+  clientFor,
   complete,
+  configOf,
   openDrop,
   publish,
   sendChunks,
 } from '../helpers/drops.ts';
-import {
-  type RawResponse,
-  rawRequest,
-  startTestServer,
-  type TestServer,
-} from '../helpers/server.ts';
+import { rawRequest, startTestServer, type TestServer } from '../helpers/server.ts';
 
 const SIX_HOURS = 6 * 3_600_000;
-
-/** Stand-ins for web/dist: the app's files, and the cover's in cover/. */
-async function seedPage(dataDir: string): Promise<void> {
-  const web = join(dataDir, 'web');
-  await mkdir(join(web, 'cover'), { recursive: true });
-  const files: Record<string, string> = {
-    'index.html': '<title>APP PAGE</title>',
-    'app.js': 'export const app = "APP SCRIPT";',
-    'styles.css': '/* APP STYLES */',
-    'pow-worker.js': '/* APP WORKER */',
-    'sw.js': '/* APP DOWNLOAD WORKER */',
-    'favicon.svg': '<svg><!-- APP LOGO --></svg>',
-    'cover/index.html': '<title>COVER PAGE</title>',
-    'cover/compress.js': '/* COVER SCRIPT */',
-  };
-  for (const [name, text] of Object.entries(files)) await writeFile(join(web, name), text);
-}
-
-const APP_FILES = ['/app.js', '/styles.css', '/pow-worker.js', '/sw.js', '/favicon.svg'];
-
-/** Opens a session as the browser does, with the given headers; returns the raw reply. */
-async function rawSession(
-  server: TestServer,
-  password: string,
-  headers: Record<string, string> = {},
-): Promise<RawResponse> {
-  const check = checkPassword(password);
-  assert.ok(check.ok);
-  const config = JSON.parse((await rawRequest(server.url, 'GET', '/api/v1/config')).body);
-  const { lookupId } = await derivePasswordKeys(check.password, {
-    iterations: config.kdf.iterations,
-    salt: base64urlDecode(config.kdf.salt),
-  });
-  const json = { 'Content-Type': 'application/json', ...headers };
-  const challenge = JSON.parse((await rawRequest(server.url, 'POST', '/api/v1/pow', json)).body);
-  const nonce = await solvePow(challenge.token, challenge.difficulty);
-  const body = JSON.stringify({ lookupId, pow: { token: challenge.token, nonce } });
-  return rawRequest(server.url, 'POST', '/api/v1/session', json, body);
-}
-
-function keyCheck(server: TestServer, key: string, headers: Record<string, string> = {}) {
-  return rawRequest(server.url, 'POST', '/api/v1/keys/check', { 'x-upload-key': key, ...headers });
-}
-
-/** The `name=value` part of the reply's cookie, or undefined if it sets none. */
-function cookieOf(response: RawResponse): string | undefined {
-  const set = response.headers['set-cookie'];
-  if (set === undefined) return undefined;
-  assert.equal(set.length, 1);
-  return set[0]?.split(';')[0];
-}
-
-const get = (server: TestServer, path: string, cookie?: string) =>
-  rawRequest(server.url, 'GET', path, cookie ? { cookie } : {});
 
 describe('cover mode', () => {
   const clock = new TestClock();
@@ -114,16 +71,17 @@ describe('cover mode', () => {
     for (const path of ['/', '/index.html']) {
       const page = await get(server, path);
       assert.equal(page.status, 200, path);
-      assert.equal(page.body, '<title>COVER PAGE</title>', path);
+      assert.ok(page.body.startsWith('<title>COVER PAGE</title><meta name="settings"'), path);
     }
     assert.equal((await get(server, '/compress.js')).body, '/* COVER SCRIPT */');
-    for (const path of [...APP_FILES, '/cover/index.html', '/cover/compress.js']) {
+    const paths = [...APP_FILES, ...COVERED_FILES, '/cover/index.html', '/cover/compress.js'];
+    for (const path of paths) {
       const response = await get(server, path);
       assert.equal(response.status, 404, path);
       assert.equal(response.body, unknown.body, path);
       assert.equal(response.headers['content-type'], unknown.headers['content-type'], path);
     }
-    const config = JSON.parse((await get(server, '/api/v1/config')).body) as PublicConfig;
+    const config: PublicConfig = await configOf(server);
     assert.equal(config.version, undefined);
     assert.ok(!JSON.stringify(config).includes('0.0.0-test'));
   });
@@ -148,15 +106,25 @@ describe('cover mode', () => {
       /^__Host-sid=c1\.[\w-]+\.[\w-]+; Path=\/; Max-Age=21600; HttpOnly; SameSite=Strict; Secure$/,
     );
     const cookie = cookieOf(opened) ?? '';
-    for (const path of APP_FILES) {
+    for (const path of COVERED_FILES) {
       const file = await get(server, path, cookie);
       assert.equal(file.status, 200, path);
       assert.equal(file.headers['cache-control'], 'no-store', path);
       assert.equal(file.headers.etag, undefined, path);
     }
-    assert.equal((await get(server, '/app.js', cookie)).body, 'export const app = "APP SCRIPT";');
-    // The app's page is never served: the cover's is the only one.
-    assert.equal((await get(server, '/index.html', cookie)).body, '<title>COVER PAGE</title>');
+    assert.equal(
+      (await get(server, `/${COVER_APP_SCRIPT}`, cookie)).body,
+      'export const app = "APP SCRIPT";',
+    );
+    assert.equal((await get(server, `/${COVER_APP_STYLES}`, cookie)).body, '/* APP STYLES */');
+    assert.equal(
+      (await get(server, `/${COVER_DOWNLOAD_WORKER}`, cookie)).body,
+      '/* APP DOWNLOAD WORKER */',
+    );
+    // Nothing answers to the app's own names, and its page is never served: the cover's is the
+    // only one.
+    for (const path of APP_FILES) assert.equal((await get(server, path, cookie)).status, 404, path);
+    assert.ok((await get(server, '/index.html', cookie)).body.startsWith('<title>COVER PAGE'));
     assert.equal((await get(server, '/cover/index.html', cookie)).status, 404);
     sent.push(cookie.slice(cookie.indexOf('=') + 1));
   });
@@ -180,15 +148,15 @@ describe('cover mode', () => {
       /^sid=c1\.[\w-]+\.[\w-]+; Path=\/; Max-Age=21600; HttpOnly; SameSite=Strict$/,
     );
     const cookie = set?.split(';')[0] ?? '';
-    assert.equal((await get(server, '/app.js', cookie)).status, 200);
+    assert.equal((await get(server, `/${COVER_APP_SCRIPT}`, cookie)).status, 200);
     // Other cookies around it don't matter.
-    assert.equal((await get(server, '/app.js', `a=1; ${cookie}; b=2`)).status, 200);
+    assert.equal((await get(server, `/${COVER_APP_SCRIPT}`, `a=1; ${cookie}; b=2`)).status, 200);
   });
 
   test('a key check sets the cookie for a valid key only', async () => {
     const valid = await keyCheck(server, key);
     assert.equal(valid.status, 200);
-    assert.equal((await get(server, '/app.js', cookieOf(valid))).status, 200);
+    assert.equal((await get(server, `/${COVER_APP_SCRIPT}`, cookieOf(valid))).status, 200);
 
     const { key: revoked } = await addKeyWithCli(server.dataDir, 'revoked');
     assert.equal((await runKeys(server.dataDir, ['revoke', 'revoked'])).code, 0);
@@ -197,7 +165,7 @@ describe('cover mode', () => {
     await new Promise((done) => setTimeout(done, 300));
     for (const refused of [revoked, `ddk_${'A'.repeat(43)}`]) {
       const response = await keyCheck(server, refused);
-      assert.equal(response.status, 403);
+      assert.equal(response.status, 403, refused);
       assert.equal(response.headers['set-cookie'], undefined);
     }
   });
@@ -211,18 +179,19 @@ describe('cover mode', () => {
       e: clock.now() + 60_000,
     });
     const { ticket } = server.services.tickets.issue('a'.repeat(64));
+    const script = `/${COVER_APP_SCRIPT}`;
     for (const value of [flipped, forged, otherPurpose, ticket, '', 'c1..']) {
       for (const name of ['__Host-sid', 'sid']) {
-        assert.equal((await get(server, '/app.js', `${name}=${value}`)).status, 404, value);
+        assert.equal((await get(server, script, `${name}=${value}`)).status, 404, value);
       }
     }
-    assert.equal((await get(server, '/app.js', `other=${token}`)).status, 404);
+    assert.equal((await get(server, script, `other=${token}`)).status, 404);
 
-    assert.equal((await get(server, '/app.js', cookie)).status, 200);
+    assert.equal((await get(server, script, cookie)).status, 200);
     clock.advance(SIX_HOURS - 1);
-    assert.equal((await get(server, '/app.js', cookie)).status, 200);
+    assert.equal((await get(server, script, cookie)).status, 200);
     clock.advance(1);
-    assert.equal((await get(server, '/app.js', cookie)).status, 404);
+    assert.equal((await get(server, script, cookie)).status, 404);
   });
 
   test('logs never contain the key, the password, the lookup ID, the ticket or a cookie', () => {
@@ -241,8 +210,14 @@ describe('the cover page’s requests (web/src/cover/open.ts)', () => {
   });
   after(() => server.close());
 
+  let config: PublicConfig;
+  before(async () => {
+    config = await configOf(server);
+  });
+
   const options = (fetch?: Fetch) => ({
     root: server.appUrl,
+    config,
     solvePow: solvePowInline,
     ...(fetch && { fetch }),
   });
@@ -263,8 +238,7 @@ describe('the cover page’s requests (web/src/cover/open.ts)', () => {
     assert.equal(entry.config.version, undefined);
     sent.push(entry.session.ticket);
 
-    const api = new ApiClient({ baseUrl: server.appUrl });
-    const session = await DropSession.fromOpened(api, entry.keys, entry.session);
+    const session = await DropSession.fromOpened(clientFor(server), entry.keys, entry.session);
     const [file] = session.files;
     assert.ok(file);
     let sink: BlobSink | undefined;
@@ -312,14 +286,16 @@ describe('the cover page’s requests (web/src/cover/open.ts)', () => {
     const offline = () => Promise.reject(new TypeError('fetch failed'));
     const code = generateCode();
 
+    const { routes } = COVER_API;
     for (const [path, reply, status] of [
-      ['/api/v1/session', limited, 429],
-      ['/api/v1/pow', broken, 502],
-      ['/api/v1/config', offline, 0],
-      ['/api/v1/keys/check', limited, 429],
-      ['/api/v1/keys/check', broken, 502],
+      [routes.session, limited, 429],
+      [routes.pow, broken, 502],
+      [routes.session, offline, 0],
+      [routes.keyCheck, limited, 429],
+      [routes.keyCheck, broken, 502],
+      [routes.keyCheck, offline, 0],
     ] as const) {
-      const bits = path.includes('keys') ? keyBits(key) : ({ kind: 'drop', code } as const);
+      const bits = path === routes.keyCheck ? keyBits(key) : ({ kind: 'drop', code } as const);
       await assert.rejects(openPicture(bits, options(failing(path, reply))), (err: unknown) => {
         assert.ok(err instanceof CoverRequestFailed, path);
         assert.equal(err.status, status, path);
@@ -350,7 +326,7 @@ describe('without cover mode', () => {
     assert.equal((await get(server, '/app.js')).status, 200);
     assert.equal((await get(server, '/cover/index.html')).status, 404);
     assert.equal((await get(server, '/compress.js')).status, 404);
-    const config = JSON.parse((await get(server, '/api/v1/config')).body) as PublicConfig;
+    const config = JSON.parse((await get(server, PLAIN_API.config ?? '')).body) as PublicConfig;
     assert.equal(config.version, '0.0.0-test');
     const proxied = await rawRequest(server.url, 'GET', '/healthz', { 'x-real-ip': '203.0.113.9' });
     assert.equal(proxied.status, 200);

@@ -3,12 +3,14 @@
  * the app. Every picture is read first. One that isn't ours, which is every picture but ours, is
  * compressed in the page and nothing is sent. A picture of ours opens its drop's session or checks
  * its key (open.ts); when that lets the browser in, the reply has set the cover cookie, and the
- * page loads the app (app.js, which answers to nothing else) and hands it what it opened. A miss
- * gives the compressor's result, as any picture does; a request that failed asks to try again.
+ * page loads the app (served as COVER_APP_SCRIPT, M14, and only to that cookie) and hands it what
+ * it opened. A miss gives the compressor's result, as any picture does; a request that failed asks
+ * to try again. The config comes in the page's settings element (settings.ts).
  *
  * Nothing this page loads names the project, and the build checks it (scripts/cover-check.ts): it
  * imports none of the app's UI but the DOM helper and the worker solver, which name nothing.
  */
+import { COVER_APP_SCRIPT, COVER_SETTINGS_META } from '../../../shared/contract.ts';
 import {
   MAX_PICTURE_BYTES,
   type PictureBits,
@@ -22,6 +24,7 @@ import { workerSolver } from '../ui/worker-solver.ts';
 import { compressedName, compressImage, type Quality } from './compress.ts';
 import type { CoverEntry } from './handoff.ts';
 import { openPicture } from './open.ts';
+import { readSettings } from './settings.ts';
 import type { StartCovered } from './start.ts';
 import { COVER_STRINGS } from './strings.ts';
 
@@ -31,6 +34,9 @@ const text = COVER_STRINGS[locale];
 /** The site's root: the cover is served there only (DD_COVER refuses DD_BASE_PATH). */
 const ROOT = new URL('./', import.meta.url).href;
 const solvePow = workerSolver(new URL('worker.js', ROOT).href);
+const settings = readSettings(
+  document.querySelector(`meta[name="${COVER_SETTINGS_META}"]`)?.getAttribute('content'),
+);
 
 /** What a picture of ours holds, read from the pixels as the app reads it (M12), or null. */
 function readBits(bitmap: ImageBitmap): PictureBits | null {
@@ -49,9 +55,9 @@ function readBits(bitmap: ImageBitmap): PictureBits | null {
   }
 }
 
-/** Loads the app and hands it the page. Throws if app.js doesn't load (no cookie stored). */
+/** Loads the app and hands it the page. Throws if it doesn't load (no cookie stored). */
 async function enterApp(root: HTMLElement, entry: CoverEntry): Promise<void> {
-  const app: unknown = await import(new URL('app.js', ROOT).href);
+  const app: unknown = await import(new URL(COVER_APP_SCRIPT, ROOT).href);
   const start =
     typeof app === 'object' && app !== null && 'startCovered' in app ? app.startCovered : null;
   if (typeof start !== 'function') throw new Error('not loaded');
@@ -190,7 +196,8 @@ function start(root: HTMLElement): void {
       const bits = file.size <= MAX_PICTURE_BYTES ? readBits(bitmap) : null;
       if (bits) {
         try {
-          const entry = await openPicture(bits, { root: ROOT, solvePow });
+          if (!settings) throw new Error('the page carries no settings');
+          const entry = await openPicture(bits, { root: ROOT, config: settings, solvePow });
           if (entry) {
             bitmap.close();
             await enterApp(root, entry);

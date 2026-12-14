@@ -50,7 +50,8 @@ const builds: BuildOptions[] = [
   // web/src/sw-protocol.ts). Every URL is relative, so one build serves any DD_BASE_PATH.
   { ...common, entryPoints: { sw: resolve(webDir, 'src/sw.ts') }, format: 'iife' },
   // The cover page (M13) and a PoW worker of its own: the app's answers only to the cover cookie.
-  // The cover loads app.js at run time (import() of a computed URL), so it's never bundled in.
+  // The cover loads the app at run time (import() of a computed URL: assets/codec.js, which the
+  // server maps to app.js), so it's never bundled in.
   {
     ...common,
     entryPoints: { 'cover/compress': resolve(webDir, 'src/cover/main.ts') },

@@ -4,15 +4,40 @@
  * gives the same result; a failed request asks to try again; a key picture made by the CLI opens
  * the sender view, whose new drop picture opens its drop in another browser, and Lock returns to
  * the cover; and nothing answers a browser without the cookie with a word of the project.
+ *
+ * Cover traffic (M14): a whole exchange asks only for the cover's names, and every chunk travels
+ * as a PNG both ways.
  */
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page, Request } from '@playwright/test';
 import { coverMarkers } from '../scripts/cover-check.ts';
+import {
+  CHUNK_SIZE,
+  COVER_API,
+  COVER_APP_SCRIPT,
+  COVER_APP_STYLES,
+  COVER_DOWNLOAD_SCOPE,
+  COVER_DOWNLOAD_WORKER,
+  COVER_ROUTES,
+  COVER_SETTINGS_META,
+  TAG_BYTES,
+} from '../shared/contract.ts';
+import { base64urlDecode } from '../shared/encoding.ts';
 import { writePicture } from '../shared/picture.ts';
 import { type Rgb, writePalettePng } from '../shared/png.ts';
+import { pngChunkLength } from '../shared/png-chunk.ts';
 import { generateCode } from '../web/src/core/password.ts';
 import { COVER_URL, uploadKeyPicture } from './env.ts';
 import { expect, test } from './fixtures.ts';
-import { bytes, download, readDownload, sha256, type UploadPayload, upload } from './helpers.ts';
+import {
+  bytes,
+  download,
+  fileRow,
+  isolated,
+  readDownload,
+  sha256,
+  type UploadPayload,
+  upload,
+} from './helpers.ts';
 
 const ROOT = `${COVER_URL}/`;
 test.use({ baseURL: ROOT });
@@ -60,6 +85,71 @@ function recordRequests(page: Page): string[] {
 
 const after = (page: Page) => page.locator('[data-size="after"]');
 
+/** The cover's files and the app's, by their cover names: all a browser asks for but the API. */
+const PAGE_FILES = [
+  '/',
+  '/compress.js',
+  '/compress.css',
+  '/icon.svg',
+  '/worker.js',
+  `/${COVER_APP_SCRIPT}`,
+  `/${COVER_APP_STYLES}`,
+  `/${COVER_DOWNLOAD_WORKER}`,
+];
+const ID = '[A-Za-z0-9_-]+';
+/** The cover table's routes, as patterns, by name. */
+const API_PATTERNS = Object.entries(COVER_ROUTES).map(([name, route]) => {
+  const path = typeof route === 'function' ? route('<id>', '<index>') : route;
+  const source = path.replaceAll('.', '\\.').replace('<id>', ID).replace('<index>', '\\d+');
+  return { name, pattern: new RegExp(`^${source}$`) };
+});
+
+/** What a path is: a route of the cover table by name, 'page' (a file), 'download', or null. */
+function coverName(path: string): string | null {
+  if (PAGE_FILES.includes(path)) return 'page';
+  if (new RegExp(`^/${COVER_DOWNLOAD_SCOPE}${ID}$`).test(path)) return 'download';
+  return API_PATTERNS.find(({ pattern }) => pattern.test(path))?.name ?? null;
+}
+
+/** Every http(s) request a context's pages and workers send from now on. */
+function recordTraffic(context: BrowserContext): Request[] {
+  const requests: Request[] = [];
+  context.on('request', (request) => {
+    if (request.url().startsWith('http')) requests.push(request);
+  });
+  return requests;
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const isPng = (body: Uint8Array | null | undefined) =>
+  !!body && PNG_SIGNATURE.every((byte, i) => body[i] === byte);
+
+const SETTINGS = new RegExp(`(<meta name="${COVER_SETTINGS_META}" content=")([\\w-]*)(")`);
+
+/** The config the cover's page carries. */
+function settingsOf(html: string): Record<string, unknown> {
+  const content = SETTINGS.exec(html)?.[2] ?? '';
+  return JSON.parse(new TextDecoder().decode(base64urlDecode(content)));
+}
+
+/**
+ * A reply as the marker scan reads it, with what is random by nature masked (an ETag, a token, a
+ * salt, the settings' encoding): a marker found in those would be chance, not a name.
+ */
+function readable(headers: Record<string, string>, body: Buffer): string {
+  const { etag: _, ...named } = headers;
+  const mask = (json: string) => json.replace(/"[\w.~-]{20,}"/g, '"…"');
+  let text = body.toString('latin1');
+  const type = headers['content-type'] ?? '';
+  if (type.startsWith('application/json')) text = mask(text);
+  if (type.startsWith('text/html')) {
+    text = text.replace(SETTINGS, (_, open, _content, close) => {
+      return `${open}${mask(JSON.stringify(settingsOf(text)))}${close}`;
+    });
+  }
+  return `${JSON.stringify(named)}\n${text}`;
+}
+
 test('an ordinary picture is compressed and saved, and nothing is sent', async ({
   page,
   pageWatch,
@@ -99,20 +189,19 @@ test('a drop picture of an empty drop opens a session, then gives the compressed
   const sent = recordRequests(page);
   await chooseImage(page, await emptyDropPicture());
   await expect(after(page)).toHaveText(/\d/, { timeout: 30_000 });
-  // It was read as ours: a session was opened, and it let nobody in.
-  expect(sent.filter((path) => path.startsWith('/api/'))).toEqual([
-    '/api/v1/config',
-    '/api/v1/pow',
-    '/api/v1/session',
+  // It was read as ours: a session was opened (the page carried the config), and it let nobody in.
+  expect(sent.filter((path) => coverName(path) !== 'page')).toEqual([
+    COVER_ROUTES.pow,
+    COVER_ROUTES.session,
   ]);
-  expect(sent).not.toContain('/app.js');
+  expect(sent).not.toContain(`/${COVER_APP_SCRIPT}`);
   expect(await page.context().cookies()).toEqual([]);
   await expect(page.getByRole('heading', { name: 'Your drop' })).toHaveCount(0);
 });
 
 test('a refused session gives “Try again”, not a result', async ({ page, pageWatch }) => {
   pageWatch.allowStatus(503);
-  await page.route('**/api/v1/session', (route) =>
+  await page.route(`**${COVER_ROUTES.session}`, (route) =>
     route.fulfill({
       status: 503,
       contentType: 'application/json',
@@ -197,6 +286,105 @@ test('a key picture opens the sender view, whose drop picture opens its drop els
   await pageWatch.closeContext(context);
 });
 
+test('an exchange asks only for the cover’s names, and every chunk is a PNG both ways', async ({
+  page,
+  pageWatch,
+  browser,
+  browserName,
+}) => {
+  test.setTimeout(180_000);
+  const sent = recordTraffic(page.context());
+  await openCover(page);
+  await chooseImage(page, uploadKeyPicture('cover').path);
+  await expect(page.getByRole('heading', { name: 'Send files' })).toBeVisible({
+    timeout: 30_000,
+  });
+  const saved = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'New drop picture' }).click();
+  const picture = await readDownload(await saved);
+  await expect(page.getByRole('heading', { name: 'Your drop' })).toBeVisible({ timeout: 30_000 });
+  // The empty final chunk alone, a short one, and a full one; then a file that burns.
+  const kept: UploadPayload[] = [
+    { name: 'empty.txt', mimeType: 'text/plain', buffer: Buffer.alloc(0) },
+    { name: 'notes.bin', mimeType: 'application/octet-stream', buffer: bytes(300_000, 21) },
+    { name: 'full.bin', mimeType: 'application/octet-stream', buffer: bytes(CHUNK_SIZE, 22) },
+  ];
+  const burn: UploadPayload = {
+    name: 'once.bin',
+    mimeType: 'application/octet-stream',
+    buffer: bytes(50_000, 23),
+  };
+  await upload(page, kept, { burn: false });
+  await upload(page, [burn], { burn: true });
+
+  const context = await browser.newContext();
+  const received = recordTraffic(context);
+  const other = await context.newPage();
+  pageWatch.watch(other);
+  await openCover(other);
+  await chooseImage(other, { name: picture.name, mimeType: 'image/png', buffer: picture.bytes });
+  await expect(other.getByRole('heading', { name: 'Your drop' })).toBeVisible({ timeout: 30_000 });
+  for (const file of [...kept, burn]) {
+    const got = await download(other, file.name);
+    expect(sha256(got.bytes), file.name).toBe(sha256(file.buffer));
+  }
+  const burned = fileRow(other, burn.name);
+  if (browserName === 'webkit')
+    await burned.getByRole('button', { name: `Dismiss ${burn.name}` }).click();
+  await expect(burned).toHaveCount(0);
+
+  // The sender deletes a file.
+  await fileRow(page, 'notes.bin').getByRole('button', { name: 'Delete notes.bin' }).click();
+  await page
+    .getByRole('dialog', { name: `Delete “${isolated('notes.bin')}”?` })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
+  await expect(page.getByText(`Deleted “${isolated('notes.bin')}”`)).toBeVisible();
+
+  const requests = [...sent, ...received];
+  const paths = requests.map((request) => new URL(request.url()).pathname);
+  expect(paths.filter((path) => coverName(path) === null)).toEqual([]);
+  const used = new Set(paths.map(coverName));
+  for (const route of Object.keys(COVER_ROUTES)) {
+    if (route === 'upload' || route === 'files') continue; // a cancel, and the batch delete
+    expect([...used], route).toContain(route);
+  }
+
+  const lengths = [...kept, burn].map(({ buffer }) => pngChunkLength(buffer.length + TAG_BYTES));
+  let puts = 0;
+  let gets = 0;
+  for (const request of requests) {
+    const path = new URL(request.url()).pathname;
+    const name = coverName(path);
+    const headers = await request.allHeaders();
+    expect(Object.keys(headers), path).not.toContain('x-upload-key');
+    if (name === 'keyCheck' || name === 'uploads' || name === 'uploadComplete') {
+      expect(Object.keys(headers), path).toContain(COVER_API.keyHeader);
+    }
+    if (name === 'uploadChunk') {
+      expect(request.method()).toBe('PUT');
+      expect(headers['content-type'], path).toBe('image/png');
+      const body = request.postDataBuffer();
+      expect(isPng(body), path).toBe(true);
+      expect(lengths, path).toContain(body?.length);
+      puts++;
+    } else if (name === 'fileChunk') {
+      const response = await request.response();
+      expect(response?.headers()['content-type'], path).toBe('image/png');
+      const body = await response?.body();
+      expect(isPng(body), path).toBe(true);
+      expect(lengths, path).toContain(body?.length);
+      gets++;
+    } else if (name !== 'page' && name !== 'download' && name !== null) {
+      const type = (await request.response())?.headers()['content-type'];
+      if (type !== undefined) expect(type, path).toMatch(/^application\/json/);
+    }
+  }
+  expect(puts).toBeGreaterThanOrEqual(4);
+  expect(gets).toBeGreaterThanOrEqual(4);
+  await pageWatch.closeContext(context);
+});
+
 test('nothing answers a browser without the cookie with a word of the project', async ({
   page,
   request,
@@ -206,10 +394,7 @@ test('nothing answers a browser without the cookie with a word of the project', 
     const url = new URL(response.url());
     if (!url.protocol.startsWith('http')) return;
     const body = await response.body().catch(() => Buffer.alloc(0));
-    bodies.push({
-      path: url.pathname,
-      text: `${JSON.stringify(response.headers())}\n${body.toString('latin1')}`,
-    });
+    bodies.push({ path: url.pathname, text: readable(response.headers(), body) });
   });
   await openCover(page);
   await chooseImage(page, await emptyDropPicture());
@@ -217,42 +402,52 @@ test('nothing answers a browser without the cookie with a word of the project', 
   await chooseImage(page, await photo());
   await expect(after(page)).toHaveText(/\d/);
 
-  // The app's files, the cover's under their folder, the health and status pages, the API and
-  // a few guesses: what someone who found the domain might try.
+  // The app's files under both names, the cover's under their folder, the health and status
+  // pages, the API's both tables, and a few guesses: what someone who found the domain might try.
+  const appFiles = [
+    '/app.js',
+    '/styles.css',
+    '/sw.js',
+    '/pow-worker.js',
+    '/favicon.svg',
+    `/${COVER_APP_SCRIPT}`,
+    `/${COVER_APP_STYLES}`,
+    `/${COVER_DOWNLOAD_WORKER}`,
+  ];
   const paths = [
+    ...appFiles,
     '/',
     '/index.html',
     '/compress.js',
     '/compress.css',
     '/icon.svg',
     '/worker.js',
-    '/app.js',
-    '/styles.css',
-    '/sw.js',
-    '/pow-worker.js',
-    '/favicon.svg',
     '/cover/index.html',
     '/healthz',
     '/status',
     '/api/v1/config',
     '/api/v1/nothing',
     '/_download/x',
+    `/${COVER_DOWNLOAD_SCOPE}x`,
+    COVER_ROUTES.files,
+    COVER_ROUTES.fileChunk('x', 0),
+    COVER_ROUTES.keyCheck,
     '/robots.txt',
     '/admin',
   ];
   for (const path of paths) {
     const response = await request.get(`${COVER_URL}${path}`);
     const body = await response.body();
-    bodies.push({
-      path,
-      text: `${JSON.stringify(response.headers())}\n${body.toString('latin1')}`,
-    });
-    if (['/app.js', '/styles.css', '/sw.js', '/pow-worker.js', '/favicon.svg'].includes(path)) {
+    bodies.push({ path, text: readable(response.headers(), body) });
+    // Without the cookie, the app's files are not there; nor is any of the API but a 404.
+    const name = coverName(path);
+    if (appFiles.includes(path) || path.startsWith('/api/') || (name !== null && name !== 'page')) {
       expect(response.status(), path).toBe(404);
     }
   }
-  const config = await (await request.get(`${COVER_URL}/api/v1/config`)).json();
+  const config = settingsOf(await (await request.get(ROOT)).text());
   expect(config.version).toBeUndefined();
+  expect(config.kdf).toBeTruthy();
 
   expect(bodies.length).toBeGreaterThan(paths.length);
   for (const { path, text } of bodies) expect(coverMarkers(text), path).toEqual([]);

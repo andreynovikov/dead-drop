@@ -337,6 +337,8 @@ test('a cancelled or tampered download saves nothing and never burns the file', 
   browser,
   pageWatch,
 }) => {
+  // A 5 MiB upload and three pages that open the drop: 21–30 s in WebKit, too close to 30.
+  test.setTimeout(60_000);
   // Firefox's own words when the worker fails the download it was serving: expected here.
   pageWatch.allowConsole(/A ServiceWorker intercepted the request and encountered an unexpected/);
   const secret = {

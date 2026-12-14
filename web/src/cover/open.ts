@@ -5,17 +5,17 @@
  * valid: the server then sets the cover cookie. Anything else, an empty or vanished drop or a dead
  * key, is a miss (null), and the page shows what it shows for any picture.
  *
- * It doesn't use web/src/core/api.ts, whose key check spells the key's prefix out. No DOM: the
- * integration tests drive it in Node.
+ * It speaks cover mode's dialect (COVER_API, M14), with the config the page carries. It doesn't
+ * use web/src/core/api.ts, whose key check spells the key's prefix out. No DOM: the integration
+ * tests drive it in Node.
  */
 import {
+  COVER_API,
   type KeyCheckResponse,
   type PowChallenge,
   type PublicConfig,
-  ROUTES,
   type SessionRequest,
   type SessionResponse,
-  UPLOAD_KEY_HEADER,
 } from '../../../shared/contract.ts';
 import { base64urlDecode, base64urlEncode } from '../../../shared/encoding.ts';
 import type { PictureBits } from '../../../shared/picture.ts';
@@ -50,6 +50,8 @@ export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 export interface OpenOptions {
   /** The site's root, where the API lives: `https://example.org/`. */
   readonly root: string;
+  /** The public config, from the page's settings element (settings.ts). */
+  readonly config: PublicConfig;
   readonly solvePow: PowSolver;
   readonly fetch?: Fetch;
   readonly signal?: AbortSignal;
@@ -103,25 +105,24 @@ function errorCode(body: unknown): string {
   return typeof error.code === 'string' ? error.code : '';
 }
 
-const config = (options: OpenOptions): Promise<PublicConfig> =>
-  ok(call(options, 'GET', ROUTES.config, {}));
+const { routes, keyHeader } = COVER_API;
 
 async function openDrop(options: OpenOptions, code: string): Promise<CoverEntry | null> {
   const password = codePassword(code);
   if (password === null) return null;
-  const settings = await config(options);
+  const settings = options.config;
   const [passwordKeys, pow] = await Promise.all([
     lookupKeys(password, {
       iterations: settings.kdf.iterations,
       salt: base64urlDecode(settings.kdf.salt),
     }),
-    ok<PowChallenge>(call(options, 'POST', ROUTES.pow, {}, {})).then(async (challenge) => ({
+    ok<PowChallenge>(call(options, 'POST', routes.pow, {}, {})).then(async (challenge) => ({
       token: challenge.token,
       nonce: await options.solvePow(challenge.token, challenge.difficulty, options.signal),
     })),
   ]);
   const request: SessionRequest = { lookupId: passwordKeys.lookupId, pow };
-  const session = await ok<SessionResponse>(call(options, 'POST', ROUTES.session, {}, request));
+  const session = await ok<SessionResponse>(call(options, 'POST', routes.session, {}, request));
   // The same rule as the server's for the cookie: a claimed burn file is as good as gone.
   if (!session.files.some((file) => !file.claimed)) return null;
   return { kind: 'drop', config: settings, keys: passwordKeys, session };
@@ -129,12 +130,12 @@ async function openDrop(options: OpenOptions, code: string): Promise<CoverEntry 
 
 async function checkKey(options: OpenOptions, bytes: Uint8Array): Promise<CoverEntry | null> {
   const key = keyPrefix() + base64urlEncode(bytes);
-  const reply = await call(options, 'POST', ROUTES.keyCheck, { [UPLOAD_KEY_HEADER]: key });
+  const reply = await call(options, 'POST', routes.keyCheck, { [keyHeader]: key });
   if (reply.status !== 200) {
     if (DEAD_KEY.has(errorCode(reply.body))) return null;
     throw new CoverRequestFailed(reply.status);
   }
-  return { kind: 'key', config: await config(options), key, check: reply.body as KeyCheckResponse };
+  return { kind: 'key', config: options.config, key, check: reply.body as KeyCheckResponse };
 }
 
 /**

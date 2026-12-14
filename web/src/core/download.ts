@@ -7,7 +7,7 @@
  */
 import type { FileInfo } from '../../../shared/contract.ts';
 import { type Bytes, base64urlDecode } from '../../../shared/encoding.ts';
-import { chunkCount } from '../../../shared/layout.ts';
+import { chunkCount, cipherChunkSize } from '../../../shared/layout.ts';
 import {
   CryptoError,
   decryptFileChunk,
@@ -159,7 +159,11 @@ export async function downloadFile(
       () =>
         session.chunkSlots.run(
           () =>
-            session.withTicket((ticket) => api.getChunk(ticket, file.id, index, signal), signal),
+            session.withTicket(
+              (ticket) =>
+                api.getChunk(ticket, file.id, index, signal, cipherChunkSize(file.size, index)),
+              signal,
+            ),
           signal,
         ),
       options,

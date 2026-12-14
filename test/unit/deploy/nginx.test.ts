@@ -5,13 +5,24 @@
  * site's port-80 block lets certificate renewals through; the API's cap on requests in progress
  * per address leaves a page room for all its transfers; chunk transfers have a rate limit of their
  * own, and a refusal asks the page to wait no longer than it waits by itself (review L13); and no
- * request leaves the visitor's address in a log.
+ * request leaves the visitor's address in a log. The site config serves cover mode unchanged: its
+ * API location takes cover mode's paths too (M14), and nothing else at the root.
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { KEEP_ALIVE_TIMEOUT_MS } from '../../../server/http/server.ts';
-import { CHUNK_REQUESTS_AT_ONCE, CHUNK_SIZE, ROUTES } from '../../../shared/contract.ts';
+import {
+  type ApiRoutes,
+  CHUNK_REQUESTS_AT_ONCE,
+  CHUNK_SIZE,
+  COVER_APP_SCRIPT,
+  COVER_APP_STYLES,
+  COVER_DOWNLOAD_SCOPE,
+  COVER_DOWNLOAD_WORKER,
+  COVER_ROUTES,
+  ROUTES,
+} from '../../../shared/contract.ts';
 import { RATE_LIMIT_WAIT_MAX_SECONDS } from '../../../web/src/core/retry.ts';
 
 const CONFIGS = ['deploy/nginx/dead-drop.conf', 'deploy/nginx/dead-drop-path.http.conf'];
@@ -75,11 +86,14 @@ function ownBody(block: string): string {
   return body;
 }
 
-/** The API's location in `text`: `location /api/ { … }` or `location ^~ /drop/api/ { … }`. */
+/**
+ * The API's location in `text`: `location ~ ^/(api|queue|…)(/|$) { … }` in the site's config, or
+ * `location ^~ /drop/api/ { … }` (the chunk location nested in it names the API too).
+ */
 function apiLocation(text: string): string {
-  const [location, ...others] = blocks(text, /^\s*location [^{]*\/api\/ \{/gm);
+  const [location, ...others] = blocks(text, /^\s*location [^@{]*\bapi\b[^{]*\{/gm);
   assert.ok(location, 'no API location');
-  assert.equal(others.length, 0);
+  for (const other of others) assert.ok(location.includes(other), 'a second API location');
   return location;
 }
 
@@ -101,12 +115,19 @@ test("dead-drop.conf: port 80 answers Let's Encrypt from the guide's webroot, an
   assert.doesNotMatch(serverLevel, /\breturn\b/);
 });
 
+/** The site's config serves cover mode too; the path configs can't (it needs the site's root). */
 const API_VARIANTS = [
-  { http: 'deploy/nginx/dead-drop.conf', api: 'deploy/nginx/dead-drop.conf', base: '' },
+  {
+    http: 'deploy/nginx/dead-drop.conf',
+    api: 'deploy/nginx/dead-drop.conf',
+    base: '',
+    dialects: [ROUTES, COVER_ROUTES] as ApiRoutes[],
+  },
   {
     http: 'deploy/nginx/dead-drop-path.http.conf',
     api: 'deploy/nginx/dead-drop-path.locations.conf',
     base: '/drop',
+    dialects: [ROUTES] as ApiRoutes[],
   },
 ];
 
@@ -168,35 +189,78 @@ const limitedBy = (body: string) =>
 
 const ID = 'A'.repeat(22);
 
-for (const { http, api, base } of API_VARIANTS) {
+/** Every path of a route table, chunks apart from the rest. */
+function pathsOf(routes: ApiRoutes): { chunks: string[]; others: string[] } {
+  return {
+    chunks: [routes.uploadChunk(ID, 0), routes.uploadChunk(ID, 12), routes.fileChunk(ID, 3)],
+    others: [
+      routes.uploads,
+      routes.upload(ID),
+      routes.uploadComplete(ID),
+      routes.files,
+      routes.file(ID),
+      routes.fileClaim(ID),
+      routes.pow,
+      routes.session,
+      routes.keyCheck,
+    ],
+  };
+}
+
+/** The pattern of a `location ~ … {` block. */
+const locationPattern = (block: string) =>
+  new RegExp(/location ~ (\S+) \{/.exec(block)?.[1] ?? 'no pattern');
+
+test('dead-drop.conf: the API location takes both route tables, and no file of the page', async () => {
+  const location = apiLocation(withoutComments(await read('deploy/nginx/dead-drop.conf')));
+  const pattern = locationPattern(location);
+  for (const routes of [ROUTES, COVER_ROUTES]) {
+    const { chunks, others } = pathsOf(routes);
+    for (const path of [...chunks, ...others]) assert.match(path, pattern);
+  }
+  assert.match(ROUTES.config, pattern);
+  // In cover mode the cover's files, the app's under their cover names, and the download URLs
+  // (which the download worker answers) share the root with the API.
+  for (const file of [
+    '/',
+    '/index.html',
+    '/compress.js',
+    '/compress.css',
+    '/icon.svg',
+    '/worker.js',
+    `/${COVER_APP_SCRIPT}`,
+    `/${COVER_APP_STYLES}`,
+    `/${COVER_DOWNLOAD_WORKER}`,
+    `/${COVER_DOWNLOAD_SCOPE}${ID}`,
+    '/app.js',
+    '/healthz',
+  ]) {
+    assert.doesNotMatch(file, pattern, file);
+  }
+});
+
+for (const { http, api, base, dialects } of API_VARIANTS) {
   test(`${api}: chunk transfers have a zone of their own, fast enough for a gigabit link`, async () => {
     const zones = rateZones(withoutComments(await read(http)));
     const location = apiLocation(withoutComments(await read(api)));
-    const [chunks, ...others] = blocks(location, /^\s+location ~ \S+ \{/gm);
+    const inside = location.slice(location.indexOf('{') + 1);
+    const [chunks, ...others] = blocks(inside, /^\s+location ~ \S+ \{/gm);
     assert.ok(chunks, 'no chunk location inside the API location');
     assert.equal(others.length, 0);
 
-    const pattern = new RegExp(/location ~ (\S+) \{/.exec(chunks)?.[1] ?? '');
-    for (const path of [
-      ROUTES.uploadChunk(ID, 0),
-      ROUTES.uploadChunk(ID, 12),
-      ROUTES.fileChunk(ID, 3),
-    ]) {
-      assert.match(base + path, pattern);
+    const pattern = locationPattern(chunks);
+    for (const routes of dialects) {
+      const paths = pathsOf(routes);
+      for (const path of paths.chunks) assert.match(base + path, pattern);
+      const notChunks = [
+        ...paths.others,
+        `${routes.fileChunk(ID, 3)}/x`,
+        routes.fileChunk(ID, 3).replace(/3(\.png)?$/, 'x$1'),
+        routes.uploadChunk(ID, 3).replace(/3$/, 'x'),
+      ];
+      for (const path of notChunks) assert.doesNotMatch(base + path, pattern, path);
     }
-    const notChunks = [
-      ROUTES.uploads,
-      ROUTES.upload(ID),
-      ROUTES.uploadComplete(ID),
-      ROUTES.files,
-      ROUTES.fileClaim(ID),
-      ROUTES.pow,
-      ROUTES.session,
-      ROUTES.config,
-      `${ROUTES.fileChunk(ID, 3)}/x`,
-      ROUTES.fileChunk(ID, 3).replace(/3$/, 'x'),
-    ];
-    for (const path of notChunks) assert.doesNotMatch(base + path, pattern);
+    assert.doesNotMatch(base + ROUTES.config, pattern);
 
     // A level with a limit_req of its own inherits none of the outer ones.
     const [zone, ...more] = limitedBy(ownBody(chunks));
@@ -233,12 +297,19 @@ for (const { http, api, base } of API_VARIANTS) {
     assert.ok(name && maps.has(name), 'Retry-After comes from a map');
 
     const zones = rateZones(httpText);
-    for (const route of [ROUTES.pow, ROUTES.session]) {
+    const opening = dialects.flatMap((routes) => [routes.pow, routes.session]);
+    for (const route of opening) {
       assert.equal(lookUp(name, base + route), '60', route);
       // The same requests as the stricter zone counts.
       assert.notEqual(lookUp('dead_drop_open_key', base + route), '""', route);
     }
-    for (const route of [ROUTES.config, ROUTES.uploadComplete(ID), ROUTES.fileChunk(ID, 0)]) {
+    const others = dialects.flatMap((routes) => [
+      routes.keyCheck,
+      routes.uploadComplete(ID),
+      routes.fileChunk(ID, 0),
+      routes.uploadChunk(ID, 0),
+    ]);
+    for (const route of [ROUTES.config, ...others]) {
       const seconds = Number(lookUp(name, base + route));
       assert.ok(
         seconds <= RATE_LIMIT_WAIT_MAX_SECONDS,

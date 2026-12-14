@@ -1,6 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   API_PREFIX,
+  COVER_APP_SCRIPT,
+  COVER_APP_STYLES,
+  COVER_DOWNLOAD_WORKER,
   HEALTH_PATH,
   type HealthResponse,
   STATUS_PATH,
@@ -9,14 +12,14 @@ import { ApiError } from '../domain/errors.ts';
 import type { Services } from '../domain/services.ts';
 import { buildBlockList, clientIp, isTrustedPeer } from '../lib/ip.ts';
 import { errorCode } from '../lib/logger.ts';
-import { createApiRouter } from './api.ts';
+import { createApiRouter, publicConfig } from './api.ts';
 import { matchBasePath } from './base-path.ts';
-import { hasCoverPass } from './cover.ts';
+import { hasCoverPass, renderCoverPage, UnknownPath } from './cover.ts';
 import { applySecurityHeaders } from './headers.ts';
 import { isCrossSite } from './request-origin.ts';
 import { canonicalPath } from './request-target.ts';
 import { sendApiError, sendError, sendJson } from './respond.ts';
-import { serveStatic, staticSource } from './static.ts';
+import { fileOf, type StaticSource, sendStaticFile, serveStatic, staticSource } from './static.ts';
 import { isLocalRequest, statusReport } from './status.ts';
 
 /** Settles when the handler is done with the request (it never rejects). */
@@ -88,18 +91,25 @@ export function createRequestHandler(services: Services): RequestHandler {
       return sendJson(res, 200, await statusReport(services));
     }
 
-    if (pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`)) {
-      const match = api.match(method, pathname);
-      if (match.kind === 'not-found') return sendError(res, 'NOT_FOUND', 'Unknown API endpoint');
-      if (match.kind === 'method-not-allowed') return methodNotAllowed(res, match.allow);
+    // The API: below its prefix, or in cover mode at the site's root, among the page's files (M14).
+    const match =
+      cover || pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`)
+        ? api.match(method, pathname)
+        : undefined;
+    if (match?.kind === 'found') {
       at.route = `${method} ${match.route}`;
       const ip = clientIp(req.socket.remoteAddress, req.headers['x-real-ip'], trustedProxies);
       checkProxy(req);
       try {
-        // Before any handler, so before any rate limit is charged.
-        if (isCrossSite(req)) throw new ApiError('BAD_REQUEST', 'Cross-site requests are refused');
+        // Before any handler, so before any rate limit is charged. The page never sends one, so in
+        // cover mode it finds what an unknown path finds, as a replayed URL does (M14).
+        if (isCrossSite(req)) {
+          if (cover) throw new UnknownPath();
+          throw new ApiError('BAD_REQUEST', 'Cross-site requests are refused');
+        }
         await match.handler({ req, res, params: match.params, ip });
       } catch (err) {
+        if (err instanceof UnknownPath) return notFound(res);
         if (!(err instanceof ApiError)) throw err;
         // Rate-limit refusals are counted by bucket where they happen (rate.limited).
         if (err.code !== 'RATE_LIMITED') services.refusalLog.add(err.code);
@@ -107,30 +117,66 @@ export function createRequestHandler(services: Services): RequestHandler {
       }
       return;
     }
+    if (cover) {
+      // An API path asked the wrong way, or any path asked in a way no file is, is as unknown as
+      // a path that isn't there: one answer, whatever the method (M14).
+      const asFile =
+        match?.kind !== 'method-not-allowed' && (method === 'GET' || method === 'HEAD');
+      if (!asFile) return notFound(res);
+      at.route = 'static';
+      return serveCovered(pathname, req, res);
+    }
+    if (match) {
+      if (match.kind === 'not-found') return sendError(res, 'NOT_FOUND', 'Unknown API endpoint');
+      return methodNotAllowed(res, match.allow);
+    }
 
     if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
     at.route = 'static';
     // The cover's files (web/dist/cover/) are served at the root in cover mode, and nowhere else.
-    const inCoverFolder = pathname.startsWith(`/${COVER_FOLDER}/`);
-    if (cover) {
-      const coverName = pathname === '/' ? '/index.html' : pathname;
-      if (!inCoverFolder && (await serveStatic(page, `/${COVER_FOLDER}${coverName}`, req, res))) {
-        return;
-      }
-      // The app's own files, to a browser with a pass only; anyone else finds what an unknown
-      // path finds. Never its index.html: in cover mode the cover's page is the only one.
-      if (
-        !inCoverFolder &&
-        pathname !== '/index.html' &&
-        hasCoverPass(req, services.coverPasses) &&
-        (await serveStatic(page, pathname, req, res, { noStore: true }))
-      ) {
-        return;
-      }
-      return notFound(res);
+    if (
+      !pathname.startsWith(`/${COVER_FOLDER}/`) &&
+      (await serveStatic(page, pathname, req, res))
+    ) {
+      return;
     }
-    if (!inCoverFolder && (await serveStatic(page, pathname, req, res))) return;
     notFound(res);
+  };
+
+  /**
+   * Cover mode's files: the cover's at the root, its page with the public config filled in, and
+   * the app's own (only three of them, under neutral names, M14) to a browser with a pass. Anyone
+   * else finds what an unknown path finds, and nothing answers to the app's own names.
+   */
+  const serveCovered = async (
+    pathname: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> => {
+    if (pathname.startsWith(`/${COVER_FOLDER}/`)) return notFound(res);
+    if (pathname === '/' || pathname === '/index.html') return serveCoverPage(page, req, res);
+    if (await serveStatic(page, `/${COVER_FOLDER}${pathname}`, req, res)) return;
+    const appFile = COVERED_APP_FILES.get(pathname.slice(1));
+    if (
+      appFile !== undefined &&
+      hasCoverPass(req, services.coverPasses) &&
+      (await serveStatic(page, `/${appFile}`, req, res, { noStore: true }))
+    ) {
+      return;
+    }
+    notFound(res);
+  };
+
+  const serveCoverPage = async (
+    source: StaticSource,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> => {
+    const file = await source.find(`/${COVER_FOLDER}/index.html`);
+    if (file === null) return notFound(res);
+    const html = new TextDecoder().decode(await file.read());
+    const filled = new TextEncoder().encode(renderCoverPage(html, publicConfig(services)));
+    await sendStaticFile(fileOf('index.html', filled), req, res);
   };
 
   return (req, res) => {
@@ -147,6 +193,13 @@ export function createRequestHandler(services: Services): RequestHandler {
 
 /** The folder of web/dist that holds the cover's files (M13). */
 const COVER_FOLDER = 'cover';
+
+/** The app's files served in cover mode, by the names they are served under (M14). */
+const COVERED_APP_FILES: ReadonlyMap<string, string> = new Map([
+  [COVER_APP_SCRIPT, 'app.js'],
+  [COVER_APP_STYLES, 'styles.css'],
+  [COVER_DOWNLOAD_WORKER, 'sw.js'],
+]);
 
 function notFound(res: ServerResponse): void {
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');

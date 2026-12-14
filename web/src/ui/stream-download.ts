@@ -3,6 +3,8 @@
  * registers the worker, announces each download to it over a MessageChannel, starts the download
  * with a hidden iframe, then feeds it decrypted chunks as the browser asks for them.
  */
+
+import { COVER_DOWNLOAD_SCOPE, COVER_DOWNLOAD_WORKER } from '../../../shared/contract.ts';
 import { base64urlEncode } from '../../../shared/encoding.ts';
 import { type FileMeta, randomBytes } from '../core/crypto.ts';
 import type { DownloadSink } from '../core/download.ts';
@@ -15,8 +17,12 @@ import {
   type WorkerMessage,
   type WorkerReply,
 } from '../sw-protocol.ts';
-import { appUrl } from './base.ts';
+import { appUrl, COVERED } from './base.ts';
 import { h } from './dom.ts';
+
+/** The worker's script and scope: in cover mode (M14) under the names the server gives them there. */
+const WORKER = COVERED ? COVER_DOWNLOAD_WORKER : SW_URL;
+const SCOPE = COVERED ? COVER_DOWNLOAD_SCOPE : DOWNLOAD_SCOPE;
 
 const ACTIVATE_TIMEOUT_MS = 10_000;
 /** How long the worker, then the browser, may take to start a download before we use a Blob. */
@@ -202,8 +208,8 @@ export class StreamDownloads {
   static async setup(): Promise<StreamDownloads | null> {
     if (!canStreamDownloads()) return null;
     try {
-      const registration = await navigator.serviceWorker.register(appUrl(SW_URL), {
-        scope: appUrl(DOWNLOAD_SCOPE),
+      const registration = await navigator.serviceWorker.register(appUrl(WORKER), {
+        scope: appUrl(SCOPE),
       });
       return (await activeWorker(registration)) ? new StreamDownloads(registration) : null;
     } catch {
@@ -217,7 +223,7 @@ export class StreamDownloads {
    */
   static async unregister(): Promise<void> {
     if (!('serviceWorker' in navigator)) return;
-    const registration = await navigator.serviceWorker.getRegistration(appUrl(DOWNLOAD_SCOPE));
+    const registration = await navigator.serviceWorker.getRegistration(appUrl(SCOPE));
     await registration?.unregister();
   }
 
@@ -230,7 +236,7 @@ export class StreamDownloads {
     if (!worker) return null;
     const id = base64urlEncode(randomBytes(18));
     const channel = new MessageChannel();
-    const iframe = h('iframe', { hidden: '', title: '', src: appUrl(`${DOWNLOAD_SCOPE}${id}`) });
+    const iframe = h('iframe', { hidden: '', title: '', src: appUrl(`${SCOPE}${id}`) });
     const sink = new PortSink(channel.port1, () => {
       setTimeout(() => iframe.remove(), IFRAME_LINGER_MS);
       this.track(-1);

@@ -1,7 +1,8 @@
 /**
  * Drives a test server the way the browser does: web/src/core's ApiClient and DropSession, with
- * real key derivation. The upload helpers send random bytes of the right length instead of real
- * ciphertext (the server can't tell the difference), so quota tests stay fast.
+ * real key derivation, in the dialect the server speaks (cover mode's, M14, with DD_COVER=on). The
+ * upload helpers send random bytes of the right length instead of real ciphertext (the server
+ * can't tell the difference), so quota tests stay fast.
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -9,17 +10,22 @@ import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  COVER_API,
+  COVER_SETTINGS_META,
   type CreateUploadRequest,
   type CreateUploadResponse,
   ERROR_STATUS,
   type ErrorCode,
   type FileInfo,
+  PLAIN_API,
+  type PublicConfig,
 } from '../../shared/contract.ts';
 import { type Bytes, base64urlDecode, base64urlEncode } from '../../shared/encoding.ts';
 import { chunkCount, cipherChunkSize } from '../../shared/layout.ts';
 import { ApiClient, ApiClientError, type Fetch } from '../../web/src/core/api.ts';
 import { checkPassword, generateCode } from '../../web/src/core/password.ts';
 import { DropSession } from '../../web/src/core/session.ts';
+import { readSettings } from '../../web/src/cover/settings.ts';
 import type { TestServer } from './server.ts';
 
 export interface Drop {
@@ -36,15 +42,31 @@ export interface OpenOptions {
   readonly fetch?: Fetch;
 }
 
+/** An API client for the server, in the dialect it speaks. */
+export function clientFor(server: TestServer, fetch?: Fetch): ApiClient {
+  return new ApiClient({
+    baseUrl: server.appUrl, // the origin plus DD_BASE_PATH, if the test set one
+    dialect: server.services.config.cover ? COVER_API : PLAIN_API,
+    ...(fetch && { fetch }),
+  });
+}
+
+/** The public config, as the page gets it: from its route, or in cover mode from the cover's page. */
+export async function configOf(server: TestServer): Promise<PublicConfig> {
+  if (!server.services.config.cover) return clientFor(server).config();
+  const page = await (await fetch(server.appUrl)).text();
+  const content = new RegExp(`<meta name="${COVER_SETTINGS_META}" content="([^"]*)"`).exec(page);
+  const config = readSettings(content?.[1]);
+  assert.ok(config, 'the cover page carries no settings');
+  return config;
+}
+
 export async function openDrop(server: TestServer, options: OpenOptions = {}): Promise<Drop> {
   const password = options.password ?? generateCode();
   const check = checkPassword(password);
   assert.ok(check.ok, 'test password must be valid');
-  const api = new ApiClient({
-    baseUrl: server.appUrl, // the origin plus DD_BASE_PATH, if the test set one
-    ...(options.fetch && { fetch: options.fetch }),
-  });
-  const session = await DropSession.open(api, await api.config(), check.password);
+  const api = clientFor(server, options.fetch);
+  const session = await DropSession.open(api, await configOf(server), check.password);
   const dropKey = server.services.secrets.dropKeyFor(base64urlDecode(session.keys.lookupId));
   return { api, session, password, dropKey };
 }

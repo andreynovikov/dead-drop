@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -54,6 +54,8 @@ export interface StaticFile {
   readonly contentType: string;
   /** Writes the body and ends the response. */
   send(res: ServerResponse): Promise<void>;
+  /** The whole file (the cover's page, which the server fills in before serving it). */
+  read(): Promise<Uint8Array>;
 }
 
 export interface StaticSource {
@@ -88,6 +90,7 @@ export function folderSource(dir: string): StaticSource {
             if (!res.destroyed) throw err; // a client that went away mid-transfer is not an error
           }
         },
+        read: () => readFile(file),
       };
     },
   };
@@ -99,21 +102,25 @@ export function folderSource(dir: string): StaticSource {
  */
 export function embeddedSource(files: ReadonlyMap<string, Uint8Array>): StaticSource {
   const found = new Map<string, StaticFile>();
-  for (const [name, bytes] of files) {
-    found.set(name, {
-      size: bytes.length,
-      etag: `"${createHash('sha256').update(bytes).digest('hex').slice(0, 32)}"`,
-      contentType: contentType(name),
-      send: async (res) => {
-        res.end(bytes);
-      },
-    });
-  }
+  for (const [name, bytes] of files) found.set(name, fileOf(name, bytes));
   return {
     find: async (pathname) => {
       const name = staticName(pathname);
       return name === null ? null : (found.get(name) ?? null);
     },
+  };
+}
+
+/** A file held in memory; its ETag is a hash of the contents. */
+export function fileOf(name: string, bytes: Uint8Array): StaticFile {
+  return {
+    size: bytes.length,
+    etag: `"${createHash('sha256').update(bytes).digest('hex').slice(0, 32)}"`,
+    contentType: contentType(name),
+    send: async (res) => {
+      res.end(bytes);
+    },
+    read: async () => bytes,
   };
 }
 
@@ -134,7 +141,17 @@ export async function serveStatic(
 ): Promise<boolean> {
   const file = await source.find(pathname);
   if (file === null) return false;
+  await sendStaticFile(file, req, res, options);
+  return true;
+}
 
+/** Sends a file of the page, with an ETag to revalidate against, or with `noStore` none. */
+export async function sendStaticFile(
+  file: StaticFile,
+  req: IncomingMessage,
+  res: ServerResponse,
+  options: { readonly noStore?: boolean } = {},
+): Promise<void> {
   if (options.noStore) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', file.contentType);
@@ -142,7 +159,7 @@ export async function serveStatic(
     res.writeHead(200);
     if (req.method === 'HEAD') res.end();
     else await file.send(res);
-    return true;
+    return;
   }
 
   res.setHeader('ETag', file.etag);
@@ -152,14 +169,13 @@ export async function serveStatic(
 
   if (req.headers['if-none-match'] === file.etag) {
     res.writeHead(304).end();
-    return true;
+    return;
   }
   res.setHeader('Content-Length', file.size);
   if (req.method === 'HEAD') {
     res.writeHead(200).end();
-    return true;
+    return;
   }
   res.writeHead(200);
   await file.send(res);
-  return true;
 }

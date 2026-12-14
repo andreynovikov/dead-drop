@@ -10,6 +10,8 @@
  * cookie rules applied.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { COVER_SETTINGS_META, type PublicConfig } from '../../shared/contract.ts';
+import { base64urlEncode } from '../../shared/encoding.ts';
 import type { CoverPasses } from '../domain/cover-pass.ts';
 
 const NAME = 'sid';
@@ -50,4 +52,29 @@ export function hasCoverPass(req: IncomingMessage, passes: CoverPasses): boolean
     }
   }
   return false;
+}
+
+/**
+ * Thrown in cover mode (M14) where a request lacks what its route needs to be asked at all (a
+ * ticket, a key): it gets what an unknown path gets, so a URL replayed from a proxy's log, without
+ * the request's headers, finds a 404 like any other.
+ */
+export class UnknownPath extends Error {
+  override readonly name = 'UnknownPath';
+}
+
+/** The settings element as the cover's page holds it: empty, for the server to fill. */
+const EMPTY_SETTINGS = new RegExp(`<meta name="${COVER_SETTINGS_META}" content="" ?/?>`);
+
+/**
+ * The cover's page (web/cover/index.html) with the public config in its settings element, as
+ * base64url-encoded JSON (M14): what the page needs, with no route of its own to find.
+ */
+export function renderCoverPage(html: string, config: PublicConfig): string {
+  if (!EMPTY_SETTINGS.test(html)) throw new Error('the cover page has no empty settings element');
+  const content = base64urlEncode(new TextEncoder().encode(JSON.stringify(config)));
+  return html.replace(
+    EMPTY_SETTINGS,
+    `<meta name="${COVER_SETTINGS_META}" content="${content}" />`,
+  );
 }

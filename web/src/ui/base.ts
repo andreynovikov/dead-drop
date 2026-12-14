@@ -4,7 +4,15 @@
  * workers, download URLs, images) with `appUrl`, so one build works at a site's root and under
  * any path. Never write root-absolute URLs (`/x`) in web/: they'd leave the base path.
  */
-export const APP_ROOT: string = new URL('./', import.meta.url).href;
+import { COVER_APP_SCRIPT } from '../../../shared/contract.ts';
+
+/**
+ * In cover mode (M14) the server serves app.js as COVER_APP_SCRIPT (`assets/codec.js`), one folder
+ * below the site's root, and only to a page the cover let in. Nothing else serves it under that name.
+ */
+export const COVERED: boolean = import.meta.url.endsWith(`/${COVER_APP_SCRIPT}`);
+
+export const APP_ROOT: string = new URL(COVERED ? '../' : './', import.meta.url).href;
 
 /** The base path as the browser sees it, with both slashes: `/` or `/tools/drop/`. */
 export const APP_PATH: string = new URL(APP_ROOT).pathname;

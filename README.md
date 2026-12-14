@@ -18,9 +18,9 @@ for a key, the CLI) draws and reads back, and that survives what messengers and 
 (recompression, scaling, HEIC). Not a QR code: nothing but this page reads it. Drop pictures are square and
 coloured, key pictures tall and grey.
 
-In cover mode (`DD_COVER=on`) the domain shows a working image compressor, and only those pictures lead to
-the drops: for an instance whose domain may turn up in someone's logs. What it hides, and what it doesn't,
-is in docs/INSTALL.md §8.8.
+In cover mode (`DD_COVER=on`) the domain shows a working image compressor, its requests look like one's,
+every file travels as PNG images, and only those pictures lead to the drops: for an instance whose domain
+or traffic may turn up in someone's logs. What it hides, and what it doesn't, is in docs/INSTALL.md §8.8.
 
 **Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes files up to 1 MB and
 deletes them within an hour).

@@ -29,7 +29,12 @@ interface Route {
   readonly handler: RouteHandler;
 }
 
-/** Exact paths with `:name` segments, e.g. `/api/v1/files/:fileId/chunks/:index`. */
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Exact paths with `:name` segments, e.g. `/api/v1/files/:fileId/chunks/:index`. A segment may
+ * end in a literal after its name: `:index.png`.
+ */
 export class Router {
   private readonly routes: Route[] = [];
 
@@ -38,9 +43,10 @@ export class Router {
     const source = path
       .split('/')
       .map((segment) => {
-        if (!segment.startsWith(':')) return segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        keys.push(segment.slice(1));
-        return '([^/]+)';
+        const param = /^:(\w+)(.*)$/.exec(segment);
+        if (!param) return literal(segment);
+        keys.push(param[1] as string);
+        return `([^/]+?)${literal(param[2] ?? '')}`;
       })
       .join('/');
     this.routes.push({ method, path, pattern: new RegExp(`^${source}$`), keys, handler });

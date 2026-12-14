@@ -1,12 +1,17 @@
 /**
  * API v1 routes (docs/PLAN.md §4). Handlers translate HTTP ↔ domain calls and nothing
  * else; validation failures and domain errors surface as ApiError → JSON error envelope.
+ *
+ * In cover mode (M14) the same handlers speak COVER_API: the cover's paths, its key header, and
+ * chunks as PNG files both ways. A request without the ticket or key its route needs is then an
+ * UnknownPath, answered as any unknown path is.
  */
 import type { IncomingMessage } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import {
   CHUNK_REQUESTS_PER_TICKET,
   type ClaimResponse,
+  COVER_API,
   type CompleteUploadResponse,
   type CreateUploadResponse,
   type DeleteAllResponse,
@@ -16,13 +21,13 @@ import {
   KDF_NAME,
   type KeyCheckResponse,
   LOOKUP_ID_PATTERN,
+  PLAIN_API,
   type PublicConfig,
-  ROUTES,
   type SessionResponse,
-  UPLOAD_KEY_HEADER,
 } from '../../shared/contract.ts';
 import { base64urlDecode, base64urlEncode } from '../../shared/encoding.ts';
 import { chunkCount } from '../../shared/layout.ts';
+import { pngChunkLength } from '../../shared/png-chunk.ts';
 import { ApiError } from '../domain/errors.ts';
 import type { LayeredLimiter } from '../domain/rate-limit.ts';
 import { isValidFileSalt, isValidMeta } from '../domain/records.ts';
@@ -30,7 +35,8 @@ import type { Services } from '../domain/services.ts';
 import { rateLimitKey, rateLimitKeys } from '../lib/ip.ts';
 import { errorCode } from '../lib/logger.ts';
 import { readJsonBody, requireJsonType } from './body.ts';
-import { setCoverCookie } from './cover.ts';
+import { setCoverCookie, UnknownPath } from './cover.ts';
+import { unwrapPngChunk, wrapPngChunk } from './png-chunks.ts';
 import { sendJson, sendNoContent } from './respond.ts';
 import { Router } from './router.ts';
 import { asObject, boolField, intField, objectField, stringField } from './validate.ts';
@@ -51,9 +57,30 @@ const CLIENT_GONE: ReadonlySet<string> = new Set([
   'EPIPE',
 ]);
 
+/** What GET /api/v1/config answers, and the cover's page carries in cover mode. */
+export function publicConfig(services: Services): PublicConfig {
+  const { config, instance } = services;
+  return {
+    ...(!config.cover && { version: services.version }),
+    formatVersion: FORMAT_VERSION,
+    kdf: { name: KDF_NAME, iterations: instance.kdfIterations, salt: instance.kdfSalt },
+    limits: {
+      maxFileBytes: config.limits.maxFileBytes,
+      maxDropBytes: config.limits.maxDropBytes,
+      maxDropFiles: config.limits.maxDropFiles,
+      ttlChoicesSeconds: config.ttl.choicesSeconds,
+      defaultTtlSeconds: config.ttl.defaultSeconds,
+      blobFallbackWarnBytes: config.blobFallbackWarnBytes,
+    },
+    pow: { difficulty: config.powDifficulty },
+    uploadsEnabled: services.keys.uploadsEnabled,
+  };
+}
+
 export function createApiRouter(services: Services): Router {
-  const { config, instance, logger, store, keys, uploads, files, pow, tickets, limiters, rateLog } =
-    services;
+  const { config, logger, store, keys, uploads, files, pow, tickets, limiters, rateLog } = services;
+  const dialect = config.cover ? COVER_API : PLAIN_API;
+  const { routes, keyHeader } = dialect;
 
   /**
    * Charges the client's budget. Routes first check what a page on another site can't send
@@ -74,6 +101,7 @@ export function createApiRouter(services: Services): Router {
   };
 
   const requireDrop = (req: IncomingMessage): string => {
+    if (config.cover && req.headers.authorization === undefined) throw new UnknownPath();
     const match = /^Bearer ([A-Za-z0-9._-]{1,1024})$/.exec(req.headers.authorization ?? '');
     if (!match?.[1])
       throw new ApiError('TICKET_INVALID', 'Missing session ticket; open the drop first');
@@ -82,7 +110,9 @@ export function createApiRouter(services: Services): Router {
 
   /** Without the header, the answer `keys.authorize` would give after the limit (it throws). */
   const requireKeyHeader = (req: IncomingMessage): void => {
-    if (req.headers[UPLOAD_KEY_HEADER] === undefined) keys.authorize(undefined);
+    if (req.headers[keyHeader] !== undefined) return;
+    if (config.cover) throw new UnknownPath();
+    keys.authorize(undefined);
   };
 
   /** Chunk requests in progress per ticket (in memory only; a ticket is never logged). */
@@ -129,34 +159,19 @@ export function createApiRouter(services: Services): Router {
     return Number(text);
   };
 
-  const publicConfig: Omit<PublicConfig, 'uploadsEnabled'> = {
-    ...(!config.cover && { version: services.version }),
-    formatVersion: FORMAT_VERSION,
-    kdf: { name: KDF_NAME, iterations: instance.kdfIterations, salt: instance.kdfSalt },
-    limits: {
-      maxFileBytes: config.limits.maxFileBytes,
-      maxDropBytes: config.limits.maxDropBytes,
-      maxDropFiles: config.limits.maxDropFiles,
-      ttlChoicesSeconds: config.ttl.choicesSeconds,
-      defaultTtlSeconds: config.ttl.defaultSeconds,
-      blobFallbackWarnBytes: config.blobFallbackWarnBytes,
-    },
-    pow: { difficulty: config.powDifficulty },
-  };
+  const router = new Router();
+  if (dialect.config !== null) {
+    router.add('GET', dialect.config, ({ res }) => sendJson(res, 200, publicConfig(services)));
+  }
 
-  return new Router()
-    .add('GET', ROUTES.config, ({ res }) => {
-      const body: PublicConfig = { ...publicConfig, uploadsEnabled: keys.uploadsEnabled };
-      sendJson(res, 200, body);
-    })
-
-    .add('POST', ROUTES.pow, ({ req, res, ip }) => {
+  return router
+    .add('POST', routes.pow, ({ req, res, ip }) => {
       requireJsonType(req);
       enforce(limiters.pow, ip, 'pow');
       sendJson(res, 200, pow.issue());
     })
 
-    .add('POST', ROUTES.session, async ({ req, res, ip }) => {
+    .add('POST', routes.session, async ({ req, res, ip }) => {
       requireJsonType(req);
       enforce(limiters.session, ip, 'session');
       const body = asObject(await readJsonBody(req, SMALL_BODY_BYTES));
@@ -192,10 +207,10 @@ export function createApiRouter(services: Services): Router {
       sendJson(res, 200, response);
     })
 
-    .add('POST', ROUTES.keyCheck, ({ req, res, ip }) => {
+    .add('POST', routes.keyCheck, ({ req, res, ip }) => {
       requireKeyHeader(req);
       enforce(limiters.keyCheck, ip, 'keyCheck');
-      const key = keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
+      const key = keys.authorize(req.headers[keyHeader]);
       // Uploads in progress count: they hold their reservations until they finish or are released.
       const room = uploads.keyRoom(key);
       const response: KeyCheckResponse = {
@@ -210,13 +225,13 @@ export function createApiRouter(services: Services): Router {
       sendJson(res, 200, response);
     })
 
-    .add('POST', ROUTES.uploads, async ({ req, res, ip }) => {
+    .add('POST', routes.uploads, async ({ req, res, ip }) => {
       const client = rateLimitKey(ip);
       const dropKey = requireDrop(req);
       requireKeyHeader(req);
       requireJsonType(req);
       enforce(limiters.uploads, ip, 'uploads');
-      const key = keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
+      const key = keys.authorize(req.headers[keyHeader]);
       const body = asObject(await readJsonBody(req, UPLOAD_INIT_BODY_BYTES));
       const size = intField(body, 'size', 0, Number.MAX_SAFE_INTEGER);
       if (intField(body, 'chunkCount', 1, Number.MAX_SAFE_INTEGER) !== chunkCount(size)) {
@@ -260,7 +275,7 @@ export function createApiRouter(services: Services): Router {
       sendJson(res, 200, created);
     })
 
-    .add('PUT', ROUTES.uploadChunk(':uploadId', ':index'), async ({ req, res, params }) => {
+    .add('PUT', routes.uploadChunk(':uploadId', ':index'), async ({ req, res, params }) => {
       const dropKey = requireDrop(req);
       const uploadId = uploadIdParam(params);
       const index = chunkIndexParam(params);
@@ -268,15 +283,29 @@ export function createApiRouter(services: Services): Router {
       if (!/^\d{1,10}$/.test(lengthText)) {
         throw new ApiError('BAD_CHUNK', 'Chunks need a Content-Length header');
       }
+      if (!dialect.pngChunks) {
+        await chunkRequest(req, () =>
+          uploads.writeChunk(dropKey, uploadId, index, Number(lengthText), req),
+        );
+        return sendNoContent(res);
+      }
+      // A PNG's length follows from its chunk's, so the exact length check stays (M14).
+      const length = uploads.chunkLength(dropKey, uploadId, index);
+      if (Number(lengthText) !== pngChunkLength(length)) {
+        throw new ApiError(
+          'BAD_CHUNK',
+          `Chunk ${index} must be exactly ${pngChunkLength(length)} bytes`,
+        );
+      }
       await chunkRequest(req, () =>
-        uploads.writeChunk(dropKey, uploadId, index, Number(lengthText), req),
+        uploads.writeChunk(dropKey, uploadId, index, length, unwrapPngChunk(req, length)),
       );
       sendNoContent(res);
     })
 
-    .add('POST', ROUTES.uploadComplete(':uploadId'), async ({ req, res, params }) => {
+    .add('POST', routes.uploadComplete(':uploadId'), async ({ req, res, params }) => {
       const dropKey = requireDrop(req);
-      const header = req.headers[UPLOAD_KEY_HEADER];
+      const header = req.headers[keyHeader];
       const file = await uploads.complete(
         dropKey,
         uploadIdParam(params),
@@ -286,13 +315,13 @@ export function createApiRouter(services: Services): Router {
       sendJson(res, 200, response);
     })
 
-    .add('DELETE', ROUTES.upload(':uploadId'), async ({ req, res, params }) => {
+    .add('DELETE', routes.upload(':uploadId'), async ({ req, res, params }) => {
       const dropKey = requireDrop(req);
       await uploads.cancel(dropKey, uploadIdParam(params));
       sendNoContent(res);
     })
 
-    .add('GET', ROUTES.files, async ({ req, res }) => {
+    .add('GET', routes.files, async ({ req, res }) => {
       const dropKey = requireDrop(req);
       const response: FilesResponse = {
         files: await store.listFiles(dropKey),
@@ -301,26 +330,35 @@ export function createApiRouter(services: Services): Router {
       sendJson(res, 200, response);
     })
 
-    .add('DELETE', ROUTES.files, async ({ req, res }) => {
+    .add('DELETE', routes.files, async ({ req, res }) => {
       const dropKey = requireDrop(req);
-      keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
+      keys.authorize(req.headers[keyHeader]);
       const response: DeleteAllResponse = { deleted: await files.deleteAll(dropKey) };
       sendJson(res, 200, response);
     })
 
-    .add('GET', ROUTES.fileChunk(':fileId', ':index'), async ({ req, res, params }) => {
+    .add('GET', routes.fileChunk(':fileId', ':index'), async ({ req, res, params }) => {
       const dropKey = requireDrop(req);
       const fileId = fileIdParam(params);
       const index = chunkIndexParam(params);
       await chunkRequest(req, async () => {
         const { stream, length } = await files.openChunk(dropKey, fileId, index);
+        const png = dialect.pngChunks;
         res.writeHead(200, {
-          'Content-Type': 'application/octet-stream',
-          'Content-Length': length,
+          'Content-Type': png ? 'image/png' : 'application/octet-stream',
+          'Content-Length': png ? pngChunkLength(length) : length,
           'Cache-Control': 'no-store',
         });
         try {
-          await pipeline(stream, res);
+          if (png) {
+            await pipeline(
+              stream,
+              (source: AsyncIterable<Uint8Array>) => wrapPngChunk(source, length),
+              res,
+            );
+          } else {
+            await pipeline(stream, res);
+          }
         } catch (err) {
           // Either way the response is cut short, and the client sees a network error it retries.
           const error = errorCode(err);
@@ -330,16 +368,16 @@ export function createApiRouter(services: Services): Router {
       });
     })
 
-    .add('POST', ROUTES.fileClaim(':fileId'), async ({ req, res, params }) => {
+    .add('POST', routes.fileClaim(':fileId'), async ({ req, res, params }) => {
       const dropKey = requireDrop(req);
       const response: ClaimResponse = await files.claim(dropKey, fileIdParam(params));
       sendJson(res, 200, response);
     })
 
-    .add('DELETE', ROUTES.file(':fileId'), async ({ req, res, params }) => {
+    .add('DELETE', routes.file(':fileId'), async ({ req, res, params }) => {
       const dropKey = requireDrop(req);
       const fileId = fileIdParam(params);
-      keys.authorize(req.headers[UPLOAD_KEY_HEADER]);
+      keys.authorize(req.headers[keyHeader]);
       await files.delete(dropKey, fileId);
       sendNoContent(res);
     });
