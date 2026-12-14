@@ -55,6 +55,14 @@ export const RULES: readonly BoundaryRule[] = [
     forbiddenCode: [],
   },
   {
+    // The cover's script names nothing of the project (M13): of the app's UI it may use only the
+    // DOM helper and the worker solver, which name nothing; the build checks the result.
+    name: 'the cover page imports none of the app’s UI',
+    dir: 'web/src/cover',
+    forbiddenImports: [/\/server\//, /\/ui\/(?!dom\.ts$|worker-solver\.ts$)/],
+    forbiddenCode: [],
+  },
+  {
     name: 'UI never imports server code',
     dir: 'web/src/ui',
     forbiddenImports: [/\/server\//],

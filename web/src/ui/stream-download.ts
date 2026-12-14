@@ -212,6 +212,16 @@ export class StreamDownloads {
   }
 
   /**
+   * Unregisters the worker (cover mode's Lock, M13), so nothing of the app stays in the browser.
+   * A download still running through it is cut off.
+   */
+  static async unregister(): Promise<void> {
+    if (!('serviceWorker' in navigator)) return;
+    const registration = await navigator.serviceWorker.getRegistration(appUrl(DOWNLOAD_SCOPE));
+    await registration?.unregister();
+  }
+
+  /**
    * Starts a browser download of `meta.size` bytes named after `meta.name` and returns the sink
    * that feeds it, or null if the browser never requested it (the caller then uses a Blob).
    */

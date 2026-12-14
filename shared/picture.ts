@@ -403,11 +403,26 @@ function dataFrom(levels: Uint8Array, layout: Layout): Uint8Array | null {
   return rsDecode(word, layout.parityBytes)?.subarray(0, layout.dataBytes) ?? null;
 }
 
+/** What a picture carries, with a key as its bytes (`readPictureBits`). */
+export type PictureBits =
+  | { readonly kind: 'drop'; readonly code: string }
+  | { readonly kind: 'key'; readonly key: Bytes };
+
 /**
  * The code or key a picture carries, or null when it isn't one of ours: wrong shape, too flat,
  * too damaged to decode, or a kind that doesn't match its grid.
  */
 export function readPicture(image: PixelImage): PictureSecret | null {
+  const bits = readPictureBits(image);
+  if (bits?.kind !== 'key') return bits;
+  return { kind: 'key', key: UPLOAD_KEY_PREFIX + base64urlEncode(bits.key) };
+}
+
+/**
+ * As `readPicture`, with a key as its 32 bytes rather than as text. The cover page (M13) reads
+ * pictures with this, so its script holds no key prefix (it puts its own together).
+ */
+export function readPictureBits(image: PixelImage): PictureBits | null {
   const layout = layoutFor(image.width, image.height);
   if (!layout) return null;
   if (image.data.length !== image.width * image.height * 4) {
@@ -428,5 +443,5 @@ export function readPicture(image: PixelImage): PictureSecret | null {
   // The bits after the key are zero in every key picture.
   if (readBits(data, 4 + keyBits, layout.dataBytes * 8 - 4 - keyBits) !== 0) return null;
   const key = Uint8Array.from({ length: UPLOAD_KEY_BYTES }, (_, i) => readBits(data, 4 + i * 8, 8));
-  return { kind: 'key', key: UPLOAD_KEY_PREFIX + base64urlEncode(key) };
+  return { kind: 'key', key };
 }

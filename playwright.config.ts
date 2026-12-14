@@ -5,6 +5,8 @@ import { defineConfig, devices } from '@playwright/test';
 import {
   CLOSED_PORT,
   CLOSED_URL,
+  COVER_PORT,
+  COVER_URL,
   EDGE_PORT,
   EDGE_URL,
   MAIN_PORT,
@@ -32,11 +34,22 @@ const chromium = (): { launchOptions?: { args: string[] } } => {
   return { launchOptions: { args: [`--ignore-certificate-errors-spki-list=${hash}`] } };
 };
 
-/** One server per scenario; e2e/server.ts prepares its data dir and (optionally) an upload key. */
-const server = (name: string, port: number, origin: string, flags = '', basePath = '') => ({
+/**
+ * One server per scenario; e2e/server.ts prepares its data dir and (optionally) an upload key.
+ * Ready once `ready` answers: /healthz, but the cover's root in cover mode, where /healthz answers
+ * only the machine itself (a container's published port isn't).
+ */
+const server = (
+  name: string,
+  port: number,
+  origin: string,
+  flags = '',
+  basePath = '',
+  ready = '/healthz',
+) => ({
   // `npm run test:e2e` builds web/dist first.
   command: `node e2e/server.ts ${name} ${port} ${flags}`.trim(),
-  url: `${origin}${basePath}/healthz`,
+  url: `${origin}${basePath}${ready}`,
   ignoreHTTPSErrors: NGINX,
   reuseExistingServer: false,
   timeout: 30_000,
@@ -72,6 +85,8 @@ export default defineConfig({
     server('closed', CLOSED_PORT, CLOSED_URL),
     // Under a base path, with its own key (e2e/base-path.spec.ts).
     server('sub', SUB_PORT, SUB_ORIGIN, `--with-key --base-path=${SUB_BASE_PATH}`, SUB_BASE_PATH),
+    // Cover mode (M13): the image compressor at the root, with a key (e2e/cover.spec.ts).
+    server('cover', COVER_PORT, COVER_URL, '--with-key --cover', '', '/'),
     // Behind nginx only: the shipped site config, rate limits and all (e2e/nginx.spec.ts).
     ...(NGINX ? [server('edge', EDGE_PORT, EDGE_URL, '--with-key')] : []),
   ],

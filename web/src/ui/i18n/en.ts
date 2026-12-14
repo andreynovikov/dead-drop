@@ -87,6 +87,14 @@ export const en = {
   pictureTooLarge: `That picture is too large (at most ${size(MAX_PICTURE_BYTES)}).`,
   pictureUnreadable: 'This browser can’t open that picture. Try a PNG or JPEG copy.',
   pictureMakeFailed: 'This browser couldn’t make the picture. Generate a code instead.',
+  // Cover mode (M13): what a key picture opens.
+  senderTitle: 'Send files',
+  senderIntro:
+    'Make a drop picture, then upload files to its drop. Send the picture to whoever should get them: choosing it on this page opens the drop.',
+  senderMiss:
+    'If choosing the picture only compresses it, its drop is empty or expired, or the picture was cropped or edited.',
+  newDropPicture: 'New drop picture',
+  useDropPicture: 'Use a drop picture',
   pictureSavedTitle: 'Drop picture saved',
   pictureSavedAs: (name: string) =>
     `Saved as “${isolate(name)}”. Send it as a photo or as a file, but don’t crop it.`,

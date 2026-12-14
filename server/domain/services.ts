@@ -5,6 +5,7 @@ import type { Config } from '../config.ts';
 import type { Clock } from '../lib/clock.ts';
 import { LogTally } from '../lib/log-tally.ts';
 import type { Logger } from '../lib/logger.ts';
+import { CoverPasses } from './cover-pass.ts';
 import { FileService } from './files.ts';
 import { type Instance, loadOrCreateInstance } from './instance.ts';
 import { KEYS_POLL_MS, KeyStore } from './key-store.ts';
@@ -43,6 +44,8 @@ export interface Services {
   readonly sweeper: Sweeper;
   readonly pow: PowService;
   readonly tickets: TicketService;
+  /** The cover cookie's tokens (M13); issued only with DD_COVER=on. */
+  readonly coverPasses: CoverPasses;
   readonly limiters: {
     readonly session: LayeredLimiter;
     readonly pow: LayeredLimiter;
@@ -171,6 +174,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
       new PowSurge(config.rates.emptyOpensPerHour, clock, logger),
     ),
     tickets: new TicketService(secrets.ticketKey, config.ticketTtlMs, clock),
+    coverPasses: new CoverPasses(secrets.coverKey, config.ticketTtlMs, clock),
     limiters: {
       session: new LayeredLimiter(perHour, clock),
       pow: new LayeredLimiter(perHour * POW_ISSUES_PER_SESSION, clock),

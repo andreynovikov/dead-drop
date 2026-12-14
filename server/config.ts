@@ -22,6 +22,12 @@ export interface Config {
    * '/a/b', without a trailing slash. Every route, static file and `/healthz` lives below it.
    */
   readonly basePath: string;
+  /**
+   * Cover mode (DD_COVER, M13): the site's root shows an image compressor, and the app's own files
+   * are served only to a browser that has opened a drop with files, or checked a valid key, from a
+   * picture of ours (the cover cookie).
+   */
+  readonly cover: boolean;
   readonly logLevel: LogLevel;
   /** CIDRs whose `X-Real-IP` header is trusted. */
   readonly trustedProxies: readonly string[];
@@ -72,6 +78,7 @@ const DEFAULTS = {
   DD_DATA_DIR: 'data',
   DD_WEB_DIR: 'web/dist',
   DD_BASE_PATH: '/',
+  DD_COVER: 'off',
   DD_LOG_LEVEL: 'info',
   DD_TRUSTED_PROXIES: '127.0.0.1/32, ::1/128, 172.16.0.0/12',
   DD_KDF_ITERATIONS: '600000',
@@ -150,6 +157,10 @@ export function loadConfig(env: Env = process.env, runtime: Runtime = RUNTIME): 
     dataDir: resolve(runtime.home, raw('DD_DATA_DIR')),
     web: webSource(env, runtime),
     basePath: field('DD_BASE_PATH', parseBasePath),
+    cover: field('DD_COVER', (t) => {
+      if (t !== 'on' && t !== 'off') throw new RangeError('must be on or off');
+      return t === 'on';
+    }),
     logLevel: field('DD_LOG_LEVEL', (t) => {
       if (!(LOG_LEVELS as readonly string[]).includes(t)) {
         throw new RangeError(`must be one of ${LOG_LEVELS.join(', ')}`);
@@ -228,6 +239,9 @@ function checkConsistency(c: Config): void {
   }
   if (!ttl.choicesSeconds.includes(ttl.defaultSeconds)) {
     fail('DD_DEFAULT_TTL must be one of DD_TTL_CHOICES');
+  }
+  if (c.cover && c.basePath !== '') {
+    fail('DD_COVER=on needs the site’s root: unset DD_BASE_PATH');
   }
 }
 

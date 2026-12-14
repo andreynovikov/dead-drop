@@ -7,6 +7,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { base64urlDecode, base64urlEncode, utf8Decode, utf8Encode } from '../../shared/encoding.ts';
 
 const LABELS = {
+  cover: 'dead-drop/v1/cover',
   dropKey: 'dead-drop/v1/drop-key',
   dropSecret: 'dead-drop/v1/drop-secret',
   pow: 'dead-drop/v1/pow',
@@ -23,6 +24,7 @@ function hmac(key: Uint8Array, data: Uint8Array | string): Buffer {
 }
 
 export class ServerSecrets {
+  readonly coverKey: Buffer;
   readonly powKey: Buffer;
   readonly ticketKey: Buffer;
   private readonly dropKeyKey: Buffer;
@@ -30,6 +32,7 @@ export class ServerSecrets {
 
   constructor(serverSecret: Uint8Array) {
     if (serverSecret.length !== 32) throw new RangeError('server secret must be 32 bytes');
+    this.coverKey = hmac(serverSecret, LABELS.cover);
     this.dropKeyKey = hmac(serverSecret, LABELS.dropKey);
     this.dropSecretKey = hmac(serverSecret, LABELS.dropSecret);
     this.powKey = hmac(serverSecret, LABELS.pow);

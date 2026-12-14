@@ -7,11 +7,20 @@ import { watch as watchFs } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { type BuildOptions, build, context } from 'esbuild';
+import { checkCoverFolder } from './cover-check.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const webDir = resolve(root, 'web');
 const outdir = resolve(webDir, 'dist');
-const STATIC_FILES = ['index.html', 'styles.css', 'favicon.svg'] as const;
+const STATIC_FILES = [
+  'index.html',
+  'styles.css',
+  'favicon.svg',
+  // The cover page (M13), served at the root in its place with DD_COVER=on.
+  'cover/index.html',
+  'cover/compress.css',
+  'cover/icon.svg',
+] as const;
 const watchMode = process.argv.includes('--watch');
 
 const common: BuildOptions = {
@@ -40,6 +49,18 @@ const builds: BuildOptions[] = [
   // Served at <app root>/sw.js; registered with the narrow scope <app root>/_download/ (see
   // web/src/sw-protocol.ts). Every URL is relative, so one build serves any DD_BASE_PATH.
   { ...common, entryPoints: { sw: resolve(webDir, 'src/sw.ts') }, format: 'iife' },
+  // The cover page (M13) and a PoW worker of its own: the app's answers only to the cover cookie.
+  // The cover loads app.js at run time (import() of a computed URL), so it's never bundled in.
+  {
+    ...common,
+    entryPoints: { 'cover/compress': resolve(webDir, 'src/cover/main.ts') },
+    format: 'esm',
+  },
+  {
+    ...common,
+    entryPoints: { 'cover/worker': resolve(webDir, 'src/workers/pow.ts') },
+    format: 'iife',
+  },
 ];
 
 async function copyStatic(): Promise<void> {
@@ -47,12 +68,12 @@ async function copyStatic(): Promise<void> {
 }
 
 await rm(outdir, { recursive: true, force: true });
-await mkdir(outdir, { recursive: true });
+await mkdir(resolve(outdir, 'cover'), { recursive: true });
 await copyStatic();
 
 if (watchMode) {
   for (const options of builds) await (await context(options)).watch();
-  watchFs(webDir, (_event, file) => {
+  watchFs(webDir, { recursive: true }, (_event, file) => {
     if (file !== null && (STATIC_FILES as readonly string[]).includes(file)) {
       copyStatic().catch((err: unknown) => console.error('copy failed:', err));
     }
@@ -60,4 +81,9 @@ if (watchMode) {
   console.log('watching web/ for changes…');
 } else {
   await Promise.all(builds.map((options) => build(options)));
+  const found = await checkCoverFolder(resolve(outdir, 'cover'));
+  if (found.length > 0) {
+    console.error(`The cover page names the project:\n  ${found.join('\n  ')}`);
+    process.exit(1);
+  }
 }

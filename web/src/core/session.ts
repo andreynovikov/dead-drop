@@ -24,19 +24,12 @@ import {
   type PasswordKeys,
 } from './crypto.ts';
 import type { CanonicalPassword } from './password.ts';
-import { solvePow } from './pow.ts';
+import { type PowSolver, solvePowInline } from './pow.ts';
 import { type RetryPolicy, untilAborted, withRetries } from './retry.ts';
 import { Slots } from './slots.ts';
 
-/** Solves a challenge; the UI passes one that runs in a Web Worker. */
-export type PowSolver = (
-  token: string,
-  difficulty: number,
-  signal?: AbortSignal,
-) => Promise<number>;
-
-export const solvePowInline: PowSolver = (token, difficulty, signal) =>
-  solvePow(token, difficulty, signal ? { signal } : {});
+export type { PowSolver };
+export { solvePowInline };
 
 /** The two slow steps of opening a drop, which run in parallel. */
 export type OpenStep = 'keys' | 'pow';
@@ -121,6 +114,19 @@ export class DropSession {
     ]);
     options.signal?.throwIfAborted();
     const response = await api.session({ lookupId: passwordKeys.lookupId, pow }, options.signal);
+    return DropSession.fromOpened(api, passwordKeys, response, solve);
+  }
+
+  /**
+   * Completes a session someone else opened: the cover page (M13) derives the password's keys and
+   * opens the session itself, then hands both to the app.
+   */
+  static async fromOpened(
+    api: ApiClient,
+    passwordKeys: PasswordKeys,
+    response: SessionResponse,
+    solve: PowSolver = solvePowInline,
+  ): Promise<DropSession> {
     const keys = await deriveDropKeys(passwordKeys, dropSecretOf(response));
     return new DropSession(api, keys, response, solve);
   }

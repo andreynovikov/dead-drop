@@ -79,6 +79,14 @@ export const zhHans = {
   pictureTooLarge: `这张图片太大了（最大 ${size(MAX_PICTURE_BYTES)}）。`,
   pictureUnreadable: '这个浏览器打不开这张图片。请试试 PNG 或 JPEG 格式的副本。',
   pictureMakeFailed: '这个浏览器无法生成图片。请改为生成代码。',
+  // 伪装模式（M13）：密钥图片打开的界面。
+  senderTitle: '发送文件',
+  senderIntro:
+    '制作一张投递箱图片，然后把文件上传到它的投递箱。把图片发给应该收到文件的人：在这个页面上选择它就会打开投递箱。',
+  senderMiss:
+    '如果选择图片后只是把它压缩了，说明它的投递箱是空的或已过期，或者图片被裁剪或编辑过。',
+  newDropPicture: '新建投递箱图片',
+  useDropPicture: '使用投递箱图片',
   pictureSavedTitle: '投递箱图片已保存',
   pictureSavedAs: (name: string) =>
     `已保存为“${isolate(name)}”。可以作为照片或文件发送，但不要裁剪。`,

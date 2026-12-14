@@ -20,7 +20,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M10 — Single file: the server and the web page in one JavaScript file, run by the host's Node 24
 - [x] M11 — Languages: Spanish, Chinese, Arabic (right to left) and Russian, picked from the browser's languages
 - [x] M12 — Pictures: a drop's code or an upload key drawn as a picture that survives recompression
-- [ ] M13 — Cover mode: the domain shows an image compressor, and every way in is a picture
+- [x] M13 — Cover mode: the domain shows an image compressor, and every way in is a picture
 - [ ] M14 — Cover traffic: URLs and chunks like the compressor's, for proxies that log URLs
 - [ ] M15 — Page check: each release lists its page's hashes, and a tool checks an instance against them
 
@@ -88,6 +88,8 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 **Protected against:** TLS-intercepting proxies and other men in the middle; nginx and app logs; theft of the disk or backups without the password; a copy of `drops/` without `instance.json`, which can't test a password guess offline, since the keys also depend on a secret the server derives from the instance secret (review L9); a curious operator (contents, names and types are all ciphertext); tampering, reordering or truncation of stored data (detected by AEAD with a final-chunk flag).
 
 **Not protected against:** a compromised server serving altered JavaScript (inherent to web-delivered crypto); a weak custom password once `drops/` and `instance.json` leak together (a backup or snapshot of the whole data directory, a curious operator): the KDF salt and iterations are public (`/api/v1/config`), the instance secret gives every drop's folder name and drop secret, and every record's `meta` is AES-GCM under a key derived from the password and the drop secret, so the pair is a complete offline test of guesses against every drop at once, slowed only by 600k PBKDF2 iterations. Generated codes (100 bits) withstand that; custom passwords get a strength floor at entry (see decision 6), not a guarantee; file sizes and timing, which the server sees; recipients forwarding files; a recipient whose modified client downloads a burn-after-download file without claiming it, so it isn't deleted (review L10); under a base path, the other apps on the same origin, since browsers isolate origins, not paths (they share browser storage, and a service worker registered for the whole site also handles Dead Drop's page).
+
+**Cover mode (M13, `DD_COVER=on`)** hides an instance from someone who finds its domain in a log and opens it: the domain shows an image compressor, and nothing else answers without a picture of ours (no other page, no secret path, no version). It doesn't hide it from: until M14, a proxy that decrypts TLS and logs URLs (`/api/v1/session`, the chunk paths); anyone with the network tab open while a picture of ours is read (a compressor that solves a proof of work); anyone who knows Dead Drop's API, since the source is public: one request to `/api/v1/config` recognises a cover instance, and being found using a disguised tool may look worse than using an open one; the user's device (history, downloaded files, the cover cookie for up to 6 hours); reverse-IP lookups that list the other names on the address; URL filters that block new or uncategorised domains. A public upload key, as on the demo, lets anyone past the cover.
 
 ---
 
@@ -234,10 +236,12 @@ dead-drop/
 │                          version, runtime (where the server runs from), embedded-web (the page in the single file, M10)
 ├─ web/
 │  ├─ index.html · styles.css
+│  ├─ cover/               the cover page's static files (M13): index.html, compress.css, icon.svg
 │  ├─ src/core/            business logic, no DOM: crypto, password, sha256, pow, api client, upload, download, session, locale (M11),
 │  │                       picture (M12)
+│  ├─ src/cover/           the cover page (M13, → cover/compress.js): the compressor, reading pictures, its own requests and words
 │  ├─ src/ui/              DOM rendering/events only; i18n/ holds every UI string, one module per language (M11; strings.ts before)
-│  ├─ src/workers/         pow.ts (→ pow-worker.js), pow-protocol.ts
+│  ├─ src/workers/         pow.ts (→ pow-worker.js, and cover/worker.js for the cover page), pow-protocol.ts
 │  ├─ src/sw.ts            service worker (→ sw.js): turns a stream from the page into a browser download
 │  ├─ src/sw-protocol.ts   the messages between the page and sw.ts
 │  └─ dist/                build output (git-ignored)
@@ -247,7 +251,7 @@ dead-drop/
 │  ├─ fixtures/pictures/   golden pictures that pin the picture format (M12)
 │  └─ helpers/
 ├─ e2e/                    Playwright specs (4 projects), server.ts, env.ts, fixtures.ts, helpers.ts
-├─ scripts/                build-web.ts, dev.ts, smoke-uploads.ts, e2e-nginx.ts, build-bundle.ts, smoke-bundle.ts
+├─ scripts/                build-web.ts, cover-check.ts (M13), dev.ts, smoke-uploads.ts, e2e-nginx.ts, build-bundle.ts, smoke-bundle.ts
 ├─ dist/                   dead-drop.mjs and its .sha256: the single file (M10; git-ignored)
 ├─ deploy/                 nginx/dead-drop.conf (own site), nginx/dead-drop-path.{http,locations}.conf (under a path),
 │                          systemd/dead-drop.service, docker-compose.example.yml, demo/ (the public demo)
@@ -411,6 +415,14 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 - **Build check:** the cover's files contain none of the project's names and markers (`Dead Drop`, `dead-drop`, `dd1`, `ddk_`, the logo's path). The one frozen label the cover needs, `dead-drop/v1/lookup`, is stored encoded (decided 2026-12-11): that defeats view-source and grep, not someone who runs the script, who sees PBKDF2, HKDF and a proof of work anyway.
 - **nginx:** the shipped site config serves cover mode unchanged.
 - **Tests:** config (`DD_COVER`'s values, refused with `DD_BASE_PATH`). Integration: without the cookie only the cover's files, the API and 404s answer; the cookie comes only in cover mode, and only for a drop with files or a valid key; a forged or expired token, or one of another purpose, is refused; config and `/healthz` carry no version. E2E on a new server, `cover`, in the 4 projects and all four modes: an ordinary picture is compressed and saved, with no request sent; a drop picture of an empty drop gives the compressed result after its session; a refused session (`page.route`) gives "Try again"; a key picture made by the CLI opens the sender view, which makes a drop picture and uploads a file; that picture opens its drop in a fresh context, the file downloads byte for byte, and Lock returns to the cover; no response without the cookie holds a project marker. Mutation: a cookie set for an empty drop fails a test.
+- **As built:**
+  - **The cookie's name follows the page's scheme** (changed at implementation): `__Host-sid` with `Secure` when the request's `Origin` is `https:` or absent, and plain `sid` without `Secure` when it is `http:`, which only a loopback page in development and tests can be (a secure context), since WebKit refuses a `Secure` cookie from `http://127.0.0.1`. Both names are accepted. `Path=/`, `Max-Age` the ticket's lifetime, `HttpOnly`, `SameSite=Strict`. The token is `c1.<payload>.<mac>` (`server/domain/cover-pass.ts`), whose payload holds only its expiry, under the HMAC subkey `dead-drop/v1/cover`. A session sets it only for a drop with a file not yet claimed: a claimed burn file is as good as gone, and the cover page applies the same rule to tell a miss.
+  - **Files:** the cover's (`web/cover/`: `index.html`, `compress.css`, `icon.svg`, and the built `compress.js` and `worker.js`) are built into `web/dist/cover/` and served at the root: `/` and `/index.html` are the cover's page. The app's `index.html` is never served in cover mode, and its other files only with the cookie (`Cache-Control: no-store`, no ETag); `/cover/…` is a 404 in both modes, and without cover mode nothing of the cover is served. `scripts/build-web.ts` builds both, so the image and the single file carry both.
+  - **Loading the app:** the cover's script imports `app.js` at run time (`import()` of a computed URL, so it is never bundled in) once the reply has set the cookie, and calls its `startCovered(root, entry, { solvePow })` with what it opened: the password's keys and the session (`DropSession.fromOpened` completes it), or the key and its check. The app keeps using the cover's PoW worker, which loads without the cookie, for a session that reopens after its ticket (and so the cookie) expired. Whatever can fail runs before the page changes, so a failure, `app.js` refused for want of a stored cookie included, leaves the cover with "Try again".
+  - **The cover's own code** (`web/src/cover/`): the lookup derivation (`lookup.ts`, pinned to `derivePasswordKeys` by a unit test), its requests (`open.ts`, not the API client, whose key check spells the key's prefix out), a code's canonical form without the weak-password list (`codePassword` in `web/src/core/password.ts`), pictures read as bits (`readPictureBits` in `shared/picture.ts`, which `readPicture` wraps), and its words in the five languages (`strings.ts`). The lookup label and the key prefix are stored XOR 0x5a (`hidden.ts`). `scripts/cover-check.ts` scans `web/dist/cover` after every build and fails it on a marker (`dead drop` in any spacing and case, `dd1`, `ddk_`, the logo's path); a unit test runs it on a bundle made in memory, and the boundary test lets `web/src/cover` import nothing of the app's UI but `dom.ts` and `worker-solver.ts`.
+  - **The compressor:** JPEG at 0.6, 0.75 or 0.9 ("Smallest file", "Balanced", "Best quality"), what was transparent turned white, photos above 16 megapixels scaled down to fit iOS's canvas, saved as `<name>-compressed.jpg`. A file over 32 MiB isn't read as a picture of ours.
+  - **The app in cover mode:** the sender view shows what the key may still store; its "New drop picture" makes a picture, saves it and opens its drop, and the drop view's (beside Lock) shows while the upload area's key check passes. The sender view has the idle lock and the back/forward-cache lock too. Lock empties the page, unregisters the download worker (waiting 3 s at most) and loads the cover with `location.replace`, so every key goes with the page; nothing is said about the lock. A visit that ends without Lock leaves the worker registered: the cover doesn't unregister it as it loads, since that would cut off a download in another tab of the app.
+  - **Tests:** the e2e server `cover` (port 4315, a key and a key picture) is ready once its root answers, since `/healthz` answers only the machine itself; behind nginx it gets the site config, changed only as `main`'s is.
 - **Done when** `npm run check` and the four e2e modes pass, the cover page's screenshots have been looked at, and AGENTS.md, INSTALL.md and §2 are updated.
 
 ### M14 — Cover traffic (added 2026-12-11)

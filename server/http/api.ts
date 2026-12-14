@@ -30,6 +30,7 @@ import type { Services } from '../domain/services.ts';
 import { rateLimitKey, rateLimitKeys } from '../lib/ip.ts';
 import { errorCode } from '../lib/logger.ts';
 import { readJsonBody, requireJsonType } from './body.ts';
+import { setCoverCookie } from './cover.ts';
 import { sendJson, sendNoContent } from './respond.ts';
 import { Router } from './router.ts';
 import { asObject, boolField, intField, objectField, stringField } from './validate.ts';
@@ -129,7 +130,7 @@ export function createApiRouter(services: Services): Router {
   };
 
   const publicConfig: Omit<PublicConfig, 'uploadsEnabled'> = {
-    version: services.version,
+    ...(!config.cover && { version: services.version }),
     formatVersion: FORMAT_VERSION,
     kdf: { name: KDF_NAME, iterations: instance.kdfIterations, salt: instance.kdfSalt },
     limits: {
@@ -183,6 +184,11 @@ export function createApiRouter(services: Services): Router {
         files,
         usage: store.usage(dropKey),
       };
+      // Only a drop with files lets the browser in (M13): any password opens an empty one, and a
+      // claimed burn file is as good as gone.
+      if (config.cover && files.some((f) => !f.claimed)) {
+        setCoverCookie(req, res, services.coverPasses);
+      }
       sendJson(res, 200, response);
     })
 
@@ -199,6 +205,8 @@ export function createApiRouter(services: Services): Router {
         remainingLiveFiles: Math.max(0, room.liveFiles),
         expiresAt: key.expiresAt ?? null,
       };
+      // authorize() refused a revoked, expired or unknown key, so this one is valid (M13).
+      if (config.cover) setCoverCookie(req, res, services.coverPasses);
       sendJson(res, 200, response);
     })
 

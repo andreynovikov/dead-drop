@@ -18,6 +18,10 @@ for a key, the CLI) draws and reads back, and that survives what messengers and 
 (recompression, scaling, HEIC). Not a QR code: nothing but this page reads it. Drop pictures are square and
 coloured, key pictures tall and grey.
 
+In cover mode (`DD_COVER=on`) the domain shows a working image compressor, and only those pictures lead to
+the drops: for an instance whose domain may turn up in someone's logs. What it hides, and what it doesn't,
+is in docs/INSTALL.md §8.8.
+
 **Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes files up to 1 MB and
 deletes them within an hour).
 
@@ -179,7 +183,7 @@ they mean the server refuses all uploads until files expire or you add room. A l
 addresses. `proxy.no_header` and `proxy.untrusted` warn, once each, that the
 trusted-proxy setting doesn't match how requests arrive (docs/INSTALL.md §6.5).
 `GET /healthz` (below `DD_BASE_PATH`, if set) answers `{"ok":true,"version":"…"}`; the Docker image uses
-it as its health check. `GET /status`, beside it, answers only on the server itself (from 127.0.0.1 or ::1,
+it as its health check. In cover mode it answers only on the server itself, as `/status` does. `GET /status`, beside it, answers only on the server itself (from 127.0.0.1 or ::1,
 and not through a proxy): whether the disk floor or the server's caps stop every new upload (`ok`,
 `refusing`), with the free space, stored files and bytes against their limits, the uploads in progress and
 the proof-of-work difficulty (docs/INSTALL.md §11).

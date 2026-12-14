@@ -468,7 +468,8 @@ Under a path ([§6.8](#68-under-a-path-of-an-existing-site)), add it to every UR
 `https://YOUR.DOMAIN/drop/healthz`, `https://YOUR.DOMAIN/drop/`, and `http://127.0.0.1:8080/drop` for the
 smoke test.
 
-1. **Health**: `curl -s https://YOUR.DOMAIN/healthz` → `{"ok":true,…}`.
+1. **Health**: `curl -s https://YOUR.DOMAIN/healthz` → `{"ok":true,…}`. In cover mode
+   ([§8.8](#88-cover-mode)) only the server itself gets an answer: see there.
 2. **Headers**: `curl -sI https://YOUR.DOMAIN/ | grep -iE 'strict-transport|content-security'` shows
    both an HSTS header and the app's CSP.
 3. **Create an upload key** (see [§9](#9-upload-keys)), for example `dead-drop keys add me`.
@@ -578,10 +579,11 @@ shortens how long a file stays available.
 
 ### 8.6 Encryption and the page
 
-| Setting                       | Default  | Meaning                                                                                                                                                                     |
-| ----------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DD_KDF_ITERATIONS`           | `600000` | PBKDF2 iterations for deriving keys from a password (100,000–10,000,000). **Used only when the data directory is first created**; later changes are ignored with a warning. |
-| `DD_BLOB_FALLBACK_WARN_BYTES` | `256MiB` | Browsers that can't stream downloads (Safari, every iOS browser, Firefox on Android) hold the whole file in memory; above this size the page asks first.                    |
+| Setting                       | Default  | Meaning                                                                                                                                                                          |
+| ----------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_KDF_ITERATIONS`           | `600000` | PBKDF2 iterations for deriving keys from a password (100,000–10,000,000). **Used only when the data directory is first created**; later changes are ignored with a warning.      |
+| `DD_BLOB_FALLBACK_WARN_BYTES` | `256MiB` | Browsers that can't stream downloads (Safari, every iOS browser, Firefox on Android) hold the whole file in memory; above this size the page asks first.                         |
+| `DD_COVER`                    | `off`    | `on` shows an image compressor at the site's root, and the app only to a picture of a drop or a key ([§8.8](#88-cover-mode)). Needs its own domain: refused with `DD_BASE_PATH`. |
 
 `DD_KDF_ITERATIONS` is fixed per installation because changing it would change every drop's keys and make
 existing drops unreachable. The value in use is stored in `instance.json`.
@@ -615,6 +617,51 @@ DD_BLOB_FALLBACK_WARN_BYTES=512MiB
 
 Large files on iPhones and iPads go through memory (see `DD_BLOB_FALLBACK_WARN_BYTES`), so very large
 limits mainly help desktop users.
+
+### 8.8 Cover mode
+
+With `DD_COVER=on`, the domain shows an image compressor, which works: anyone can compress a photo with it,
+in their browser, and nothing about that photo is sent. The way in is a picture: a key picture
+(`keys add … --picture`, [§9](#9-upload-keys)) or a drop picture made on the page. Chosen on the
+compressor, a key picture opens a page for sending (_New drop picture_ makes a drop picture, saves it and
+opens its drop, with the key in the upload area), and a drop picture of a drop that has files opens that
+drop. Any other picture, and a picture of an empty or expired drop or of a revoked key, is compressed like
+any photo. Lock, or 15 minutes without use, returns to the compressor. In this mode the page remembers
+nothing in the browser (not even the upload key), and there is no way in by typing a code.
+
+What it hides, and from whom: someone who finds the domain in a log (a proxy's, a DNS resolver's, a
+browser's history) and opens it to see what it is finds an image compressor. Nothing else answers without a
+picture: the page, its scripts and its download worker are served only to a browser that a picture let in
+(a cookie, for 6 hours), `/api/v1/config` shows no version, and `/healthz` answers only the machine itself
+(the image's health check still works).
+
+What it doesn't hide:
+
+- Until a later release, a proxy that decrypts TLS and logs whole URLs sees API paths such as
+  `/api/v1/session` and the chunk transfers.
+- Anyone watching the browser's network panel while a picture of ours is read sees a compressor that
+  solves a proof of work and opens a session.
+- Anyone who knows this project: its source is public, so one request to the API recognises a covered
+  instance. Being found using a disguised tool may look worse than using an open one.
+- The device: its history, the files it downloaded, and the cookie while it lasts.
+- The neighbours: give the domain an address of its own, since reverse-IP lookups list every name on an
+  address. URL filters often block new or uncategorised domains, so a domain with some age and a category
+  fares better.
+
+Before you turn it on:
+
+- **No public upload key.** A key anyone can get, as on a public demo, lets anyone past the compressor.
+- **Its own domain**, at the root: cover mode refuses `DD_BASE_PATH`. The shipped site config
+  ([§6.3](#63-install-the-site)) serves it unchanged.
+- **Tell your users** that a picture which only gets compressed means its drop is empty, expired or gone,
+  or that the picture was cropped or edited; the page itself says nothing more, by design.
+- Whether using a disguised tool on a given network is wise, or allowed, is for each user to decide.
+
+To check it: `/healthz` answers only where `/status` does ([§11](#11-troubleshooting)), so with Docker run
+it inside the container (`… exec dead-drop wget -qO- http://127.0.0.1:8080/healthz`), and with systemd
+`curl -s http://127.0.0.1:8080/healthz`. `https://YOUR.DOMAIN/healthz` is a 404, and
+`https://YOUR.DOMAIN/` is the compressor. Then choose a key picture on the page, make a drop picture,
+upload a file, and open the picture in another browser.
 
 ## 9. Upload keys
 

@@ -13,6 +13,16 @@ const CSS = readFileSync(resolve(import.meta.dirname, '../../../web/styles.css')
 /** Where physical is right: the spinner's gap turns, so its side doesn't matter. */
 const ALLOWED = ['border-right-color: transparent'];
 
+describe('the cover page’s stylesheet mirrors too (M13)', () => {
+  test('no physical direction at all', () => {
+    const css = readFileSync(
+      resolve(import.meta.dirname, '../../../web/cover/compress.css'),
+      'utf8',
+    );
+    assert.deepEqual(physical(css), []);
+  });
+});
+
 describe('styles.css mirrors for right-to-left', () => {
   test('no physical direction outside the allowlist', () => {
     const found = physical(CSS).filter((d) => !ALLOWED.some((a) => d.endsWith(a)));

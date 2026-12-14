@@ -92,6 +92,17 @@ export class PowHasher {
   }
 }
 
+/** Solves a challenge; the UI passes one that runs in a Web Worker. */
+export type PowSolver = (
+  token: string,
+  difficulty: number,
+  signal?: AbortSignal,
+) => Promise<number>;
+
+/** Solves on the calling thread (tests, and the fallback when no worker starts). */
+export const solvePowInline: PowSolver = (token, difficulty, signal) =>
+  solvePow(token, difficulty, signal ? { signal } : {});
+
 export interface SolveOptions {
   readonly signal?: AbortSignal;
   /** Attempts between yields to the event loop (how quickly a cancel takes effect). */

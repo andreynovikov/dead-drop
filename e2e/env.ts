@@ -26,8 +26,15 @@ export const SUB_URL = `${SUB_ORIGIN}${SUB_BASE_PATH}/`;
 export const EDGE_PORT = 4313;
 export const EDGE_URL = origin(EDGE_PORT);
 export const EDGE_HTTP_PORT = 4314;
+/**
+ * Cover mode (M13, DD_COVER=on): the root serves the image compressor, and the app answers only
+ * to the cover cookie. With a key, and a key picture, as `main` has. Behind nginx it gets the
+ * shipped site config, as `main` does.
+ */
+export const COVER_PORT = 4315;
+export const COVER_URL = origin(COVER_PORT);
 
-export type ServerName = 'main' | 'closed' | 'sub' | 'edge';
+export type ServerName = 'main' | 'closed' | 'sub' | 'edge' | 'cover';
 
 const results = resolve(import.meta.dirname, '..', 'test-results');
 

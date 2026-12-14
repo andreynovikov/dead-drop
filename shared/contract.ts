@@ -194,7 +194,8 @@ export interface StatusResponse {
 
 /** GET /api/v1/config */
 export interface PublicConfig {
-  readonly version: string;
+  /** The server's version; left out in cover mode (DD_COVER, M13), which names nothing. */
+  readonly version?: string;
   readonly formatVersion: typeof FORMAT_VERSION;
   readonly kdf: {
     readonly name: typeof KDF_NAME;

@@ -193,6 +193,18 @@ describe('loadConfig', () => {
     rejects({ DD_LOG_LEVEL: 'verbose' }, /^DD_LOG_LEVEL:/);
     rejects({ DD_TRUSTED_PROXIES: '10.0.0.0/33' }, /^DD_TRUSTED_PROXIES:/);
     rejects({ DD_BASE_PATH: 'drop' }, /^DD_BASE_PATH: must be "\/" or a path/);
+    for (const value of ['yes', 'true', '1', 'ON', '']) {
+      rejects({ DD_COVER: value }, /^DD_COVER: must be on or off/);
+    }
+  });
+
+  test('DD_COVER: off by default, on or off, and only at the site’s root', () => {
+    assert.equal(loadConfig({}).cover, false);
+    assert.equal(loadConfig({ DD_COVER: 'off' }).cover, false);
+    assert.equal(loadConfig({ DD_COVER: 'on' }).cover, true);
+    assert.equal(loadConfig({ DD_COVER: 'on', DD_BASE_PATH: '/' }).cover, true);
+    rejects({ DD_COVER: 'on', DD_BASE_PATH: '/tools/drop' }, /DD_COVER=on needs the site’s root/);
+    assert.equal(loadConfig({ DD_COVER: 'off', DD_BASE_PATH: '/tools/drop' }).cover, false);
   });
 
   test('contradictory settings are rejected', () => {

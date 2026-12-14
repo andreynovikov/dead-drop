@@ -121,15 +121,29 @@ export function staticSource(web: WebSource): StaticSource {
   return web.kind === 'folder' ? folderSource(web.dir) : embeddedSource(web.files);
 }
 
-/** Serves a file of the page. Returns false if nothing matched, so the caller can 404. */
+/**
+ * Serves a file of the page. Returns false if nothing matched, so the caller can 404. With
+ * `noStore` (the app's files in cover mode, M13) nothing may keep a copy, and there is no ETag.
+ */
 export async function serveStatic(
   source: StaticSource,
   pathname: string,
   req: IncomingMessage,
   res: ServerResponse,
+  options: { readonly noStore?: boolean } = {},
 ): Promise<boolean> {
   const file = await source.find(pathname);
   if (file === null) return false;
+
+  if (options.noStore) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Length', file.size);
+    res.writeHead(200);
+    if (req.method === 'HEAD') res.end();
+    else await file.send(res);
+    return true;
+  }
 
   res.setHeader('ETag', file.etag);
   // No content hashing in file names, so always revalidate (cheap 304s via ETag).

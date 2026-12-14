@@ -31,6 +31,13 @@ export function formatNumber(n: number, locale: Locale): string {
   return numberFormat(locale, { maximumFractionDigits: 1 }).format(n);
 }
 
+/** A share as a whole percentage, in the language's digits and sign: "72%", "72 %", "٧٢٪". */
+export function formatPercent(fraction: number, locale: Locale): string {
+  return unbroken(
+    numberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(fraction),
+  );
+}
+
 /**
  * Arabic abbreviates units to single letters (س for an hour, د for a minute), which read as
  * cryptic; Arabic interfaces spell them out ("5 ساعات و3 دقائق", "1.5 كيلوبايت").

@@ -91,6 +91,14 @@ export const es = {
   pictureUnreadable:
     'Este navegador no puede abrir esa imagen. Prueba con una copia en PNG o JPEG.',
   pictureMakeFailed: 'Este navegador no pudo crear la imagen. Genera un código en su lugar.',
+  // Modo encubierto (M13): lo que abre una imagen de clave.
+  senderTitle: 'Enviar archivos',
+  senderIntro:
+    'Crea una imagen de buzón y sube archivos a su buzón. Envía la imagen a quien deba recibirlos: al elegirla en esta página se abre el buzón.',
+  senderMiss:
+    'Si al elegir la imagen solo se comprime, su buzón está vacío o ha caducado, o la imagen se recortó o se editó.',
+  newDropPicture: 'Nueva imagen de buzón',
+  useDropPicture: 'Usar una imagen de buzón',
   pictureSavedTitle: 'Imagen del buzón guardada',
   pictureSavedAs: (name: string) =>
     `Se guardó como «${isolate(name)}». Envíala como foto o como archivo, pero sin recortarla.`,

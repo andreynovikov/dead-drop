@@ -105,6 +105,15 @@ function asCode(input: string): CanonicalPassword | null {
   return formatCode(symbols);
 }
 
+/**
+ * A generated code's canonical form, or null when `input` isn't one: what `checkPassword` gives a
+ * code, without the strength check that only custom passwords need. The cover page (M13) opens the
+ * code a drop picture holds with it, and so doesn't carry the list of weak passwords.
+ */
+export function codePassword(input: string): CanonicalPassword | null {
+  return asCode(input.normalize('NFC').trim());
+}
+
 export function checkPassword(input: string): PasswordCheck {
   const trimmed = input.normalize('NFC').trim();
   if (trimmed === '') return { ok: false, reason: 'EMPTY' };

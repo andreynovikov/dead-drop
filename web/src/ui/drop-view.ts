@@ -13,23 +13,21 @@ import {
   closeDialogs,
   confirmDialog,
   icons,
+  setBusy,
   toast,
 } from './components.ts';
 import { h, uid } from './dom.ts';
-import { isAbort } from './errors.ts';
+import { isAbort, messageFor } from './errors.ts';
 import { fileListView } from './file-list.ts';
 import { strings } from './i18n/index.ts';
+import { watchIdle } from './idle.ts';
+import type { NewPicture } from './new-picture.ts';
 import { type Saver, saveBlob } from './saver.ts';
-import type { NewPicture } from './unlock-view.ts';
 import { type UploadArea, uploadArea } from './upload-area.ts';
 
+export { IDLE_LOCK_MS } from './idle.ts';
+
 export const REFRESH_MS = 20_000;
-/** A drop nobody has used for this long locks by itself; a transfer in progress counts as use. */
-export const IDLE_LOCK_MS = 15 * 60_000;
-/** How often the idle clock is checked, so a device waking from sleep locks within seconds. */
-const IDLE_CHECK_MS = 5_000;
-/** What counts as use of the page. */
-const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'dragover'] as const;
 
 /** `idle`: nobody used the page for IDLE_LOCK_MS. `user`: Lock, or leaving the page. */
 export type LockReason = 'user' | 'idle';
@@ -41,6 +39,11 @@ export interface DropViewOptions {
   readonly onLock: (reason: LockReason) => void;
   /** The drop picture this drop was just made with ("Picture" on the unlock view). */
   readonly picture?: NewPicture;
+  /**
+   * Cover mode (M13): "New drop picture", shown while the upload key is valid, makes a drop
+   * picture, saves it and opens its drop in place of this one.
+   */
+  readonly onNewPicture?: () => Promise<void>;
 }
 
 export interface DropView {
@@ -165,14 +168,26 @@ export function dropView(options: DropViewOptions): DropView {
   // A phone freezes a page in the background: back in view, it locks before anything else runs.
   const onVisible = (): void => {
     if (document.visibilityState !== 'visible') return;
-    if (idle()) lockNow('idle');
+    if (idleWatch.idle()) lockNow('idle');
     else if (Date.now() - lastRefresh >= REFRESH_MS) void refresh();
   };
   document.addEventListener('visibilitychange', onVisible);
 
   // ── Uploads ──
+  const newPicture = options.onNewPicture
+    ? button(strings.newDropPicture, { variant: 'outline', attrs: { hidden: '' } })
+    : undefined;
   const uploads: UploadArea | undefined = config.uploadsEnabled
-    ? uploadArea({ session, config, onUploaded: () => void refresh() })
+    ? uploadArea({
+        session,
+        config,
+        onUploaded: () => void refresh(),
+        ...(newPicture && {
+          onKeyState: (valid: boolean) => {
+            newPicture.hidden = !valid;
+          },
+        }),
+      })
     : undefined;
   const uploadSection = uploads
     ? uploads.el
@@ -203,38 +218,17 @@ export function dropView(options: DropViewOptions): DropView {
 
   // ── Idle lock ──
   // A drop left open on a shared device locks by itself once nobody has used the page for
-  // IDLE_LOCK_MS, hidden or not; uploads and downloads in progress (paused ones too) count as use
-  // (review L8). Timers stand still while a device sleeps and run late after it wakes, so the
-  // first input past the limit locks the drop instead of reaching it.
-  let lastUsed = Date.now();
-  const idle = (): boolean => {
-    if (busy()) lastUsed = Date.now();
-    return Date.now() - lastUsed >= IDLE_LOCK_MS;
-  };
-  const idleTimer = setInterval(() => {
-    if (idle()) lockNow('idle');
-  }, IDLE_CHECK_MS);
-  const onActivity = (event: Event): void => {
-    if (!idle()) {
-      lastUsed = Date.now();
-      return;
-    }
-    // A browser picks an event's path before it dispatches it, so without this the drop's own
-    // handlers would still get the event, its keys focused on an element that has left the page.
-    event.stopImmediatePropagation();
-    lockNow('idle');
-  };
-  for (const type of ACTIVITY) window.addEventListener(type, onActivity, true);
+  // IDLE_LOCK_MS, hidden or not; uploads and downloads in progress (paused ones too) count as use.
+  const idleWatch = watchIdle({ busy, onIdle: () => lockNow('idle') });
 
   const destroy = (): void => {
     controller.abort();
     clearInterval(timer);
-    clearInterval(idleTimer);
+    idleWatch.stop();
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('beforeunload', guard);
     window.removeEventListener('online', onOnline);
     window.removeEventListener('pagehide', onPageHide);
-    for (const type of ACTIVITY) window.removeEventListener(type, onActivity, true);
     uploads?.destroy();
     files.destroy();
     // A confirmation still open (Delete names its file) or a toast would outlive the view.
@@ -247,20 +241,38 @@ export function dropView(options: DropViewOptions): DropView {
   };
 
   // ── Lock ──
+  /** Leaving with transfers running cancels them: asked first. */
+  const mayLeave = async (): Promise<boolean> =>
+    !busy() ||
+    confirmDialog({
+      title: strings.lockTitle,
+      body: strings.lockBusy,
+      confirm: strings.lockConfirm,
+      destructive: true,
+    });
   const lock = button([icons.lock(), strings.lock], {
     variant: 'outline',
     onClick: async () => {
-      if (busy()) {
-        const confirmed = await confirmDialog({
-          title: strings.lockTitle,
-          body: strings.lockBusy,
-          confirm: strings.lockConfirm,
-          destructive: true,
-        });
-        if (!confirmed) return;
-      }
-      lockNow('user');
+      if (await mayLeave()) lockNow('user');
     },
+  });
+
+  // ── New drop picture (cover mode) ──
+  let making = false;
+  newPicture?.addEventListener('click', async () => {
+    if (making || !options.onNewPicture || !(await mayLeave())) return;
+    making = true;
+    setBusy(newPicture, true, strings.opening);
+    // On success the new drop's view replaces this one, which is destroyed.
+    options.onNewPicture().then(
+      () => undefined,
+      (err: unknown) => {
+        if (controller.signal.aborted) return;
+        making = false;
+        setBusy(newPicture, false);
+        toast(messageFor(err), 'error');
+      },
+    );
   });
 
   showUsage();
@@ -269,9 +281,12 @@ export function dropView(options: DropViewOptions): DropView {
     { class: 'stack-lg', 'data-view': 'drop' },
     h(
       'section',
-      { class: 'card drop-header', 'aria-labelledby': 'drop-title' },
+      {
+        class: newPicture ? 'card drop-header has-actions' : 'card drop-header',
+        'aria-labelledby': 'drop-title',
+      },
       h('div', {}, h('h2', { class: 'card-title', id: 'drop-title' }, strings.dropTitle), usage),
-      lock,
+      newPicture ? h('div', { class: 'header-actions' }, newPicture, lock) : lock,
     ),
     options.picture ? pictureNote(options.picture) : null,
     files.el,

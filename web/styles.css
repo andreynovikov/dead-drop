@@ -608,6 +608,17 @@ body {
   gap: 1rem;
 }
 
+/* Cover mode (M13): "New drop picture" beside Lock, both below the title when they don't fit. */
+.drop-header.has-actions {
+  flex-wrap: wrap;
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .drop-header .card-title {
   margin-bottom: 0.125rem;
 }

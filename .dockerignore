@@ -6,9 +6,11 @@
 !LICENSES/
 !package-lock.json
 !scripts/build-web.ts
+!scripts/cover-check.ts
 !shared/
 !server/
 !web/index.html
 !web/styles.css
 !web/favicon.svg
+!web/cover/
 !web/src/

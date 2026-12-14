@@ -11,6 +11,7 @@ import { buildBlockList, clientIp, isTrustedPeer } from '../lib/ip.ts';
 import { errorCode } from '../lib/logger.ts';
 import { createApiRouter } from './api.ts';
 import { matchBasePath } from './base-path.ts';
+import { hasCoverPass } from './cover.ts';
 import { applySecurityHeaders } from './headers.ts';
 import { isCrossSite } from './request-origin.ts';
 import { canonicalPath } from './request-target.ts';
@@ -24,7 +25,7 @@ export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => Prom
 export function createRequestHandler(services: Services): RequestHandler {
   const trustedProxies = buildBlockList(services.config.trustedProxies);
   const api = createApiRouter(services);
-  const { basePath } = services.config;
+  const { basePath, cover } = services.config;
   const page = staticSource(services.config.web);
 
   /**
@@ -71,7 +72,8 @@ export function createRequestHandler(services: Services): RequestHandler {
     }
     const pathname = place.path;
 
-    if (pathname === HEALTH_PATH) {
+    // In cover mode it would name the server, so only the machine itself asks (Docker's check).
+    if (pathname === HEALTH_PATH && (!cover || isLocalRequest(req))) {
       at.route = 'health';
       if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
       const body: HealthResponse = { ok: true, version: services.version };
@@ -108,7 +110,26 @@ export function createRequestHandler(services: Services): RequestHandler {
 
     if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
     at.route = 'static';
-    if (await serveStatic(page, pathname, req, res)) return;
+    // The cover's files (web/dist/cover/) are served at the root in cover mode, and nowhere else.
+    const inCoverFolder = pathname.startsWith(`/${COVER_FOLDER}/`);
+    if (cover) {
+      const coverName = pathname === '/' ? '/index.html' : pathname;
+      if (!inCoverFolder && (await serveStatic(page, `/${COVER_FOLDER}${coverName}`, req, res))) {
+        return;
+      }
+      // The app's own files, to a browser with a pass only; anyone else finds what an unknown
+      // path finds. Never its index.html: in cover mode the cover's page is the only one.
+      if (
+        !inCoverFolder &&
+        pathname !== '/index.html' &&
+        hasCoverPass(req, services.coverPasses) &&
+        (await serveStatic(page, pathname, req, res, { noStore: true }))
+      ) {
+        return;
+      }
+      return notFound(res);
+    }
+    if (!inCoverFolder && (await serveStatic(page, pathname, req, res))) return;
     notFound(res);
   };
 
@@ -123,6 +144,9 @@ export function createRequestHandler(services: Services): RequestHandler {
     });
   };
 }
+
+/** The folder of web/dist that holds the cover's files (M13). */
+const COVER_FOLDER = 'cover';
 
 function notFound(res: ServerResponse): void {
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');

@@ -16,7 +16,7 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 # No install scripts: nothing here needs them (esbuild finds its binary without its postinstall).
 RUN npm ci --ignore-scripts --no-audit --no-fund
-COPY scripts/build-web.ts scripts/
+COPY scripts/build-web.ts scripts/cover-check.ts scripts/
 COPY shared shared/
 COPY web web/
 RUN node scripts/build-web.ts

@@ -1,13 +1,13 @@
 /**
  * Starts a server for the Playwright run (see playwright.config.ts):
  *
- *   node e2e/server.ts <name> <port> [--with-key] [--base-path=/some/path]
+ *   node e2e/server.ts <name> <port> [--with-key] [--base-path=/some/path] [--cover]
  *
  * It empties test-results/e2e-data-<name>, optionally adds an upload key with the real CLI and
  * writes it to test-results/e2e-key-<name>.txt (and a second, drawn as a picture by
  * `keys add --picture`, to e2e-key-<name>.png and its text to e2e-key-<name>-picture.txt),
  * then runs `serve` (under DD_BASE_PATH if
- * `--base-path` is given) with test-friendly limits (low
+ * `--base-path` is given, in cover mode, DD_COVER=on, if `--cover` is) with test-friendly limits (low
  * proof-of-work difficulty, generous per-IP rates: every test shares 127.0.0.1; a free-space floor
  * of 1 GiB). The server's
  * output goes to test-results/e2e-<name>.log, which specs scan for leaks.
@@ -37,7 +37,9 @@ const root = resolve(import.meta.dirname, '..');
 const [name, port, ...flags] = process.argv.slice(2);
 const basePath = flags.find((f) => f.startsWith('--base-path='))?.slice('--base-path='.length);
 if (!name || !port || !/^[a-z0-9-]+$/.test(name) || !/^\d+$/.test(port)) {
-  console.error('usage: node e2e/server.ts <name> <port> [--with-key] [--base-path=/some/path]');
+  console.error(
+    'usage: node e2e/server.ts <name> <port> [--with-key] [--base-path=/some/path] [--cover]',
+  );
   process.exit(2);
 }
 const image = process.env.E2E_DOCKER_IMAGE;
@@ -76,6 +78,7 @@ const settings: Record<string, string> = {
   DD_MIN_FREE_BYTES: '1GiB',
   DD_MIN_FREE_PERCENT: '0',
   ...(basePath !== undefined && { DD_BASE_PATH: basePath }),
+  ...(flags.includes('--cover') && { DD_COVER: 'on' }),
 };
 
 /** The command that runs `dead-drop <args>`: here, or in the image. */

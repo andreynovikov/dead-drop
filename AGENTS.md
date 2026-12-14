@@ -70,7 +70,7 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
 | Command                           | What it does                                                                               |
 | --------------------------------- | ------------------------------------------------------------------------------------------ |
 | `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080                |
-| `npm run build`                   | Production bundles into `web/dist`: `app.js`, `pow-worker.js`, `sw.js` (minified, no maps) |
+| `npm run build`                   | Production bundles into `web/dist`: `app.js`, `pow-worker.js`, `sw.js`, and `cover/` (M13) |
 | `npm run build:bundle`            | The single file `dist/dead-drop.mjs` and its `.sha256`: server and page, for Node 24+      |
 | `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                        |
 | `npm run typecheck`               | `tsc` over 4 configs: base (server, core, tests), web (DOM), worker (WebWorker), e2e       |
@@ -102,6 +102,8 @@ server/
                    embedded-web.ts is the page built into the single file (null here; the build fills it)
 web/
   index.html, styles.css, favicon.svg   Copied as-is into web/dist
+  cover/           The cover page's static files (M13): index.html, compress.css, icon.svg, copied into
+                   web/dist/cover, which cover mode serves at the root
   src/core/        Browser business logic (crypto, password, PoW, API client, upload/download, the
                    language pick in locale.ts, number/size/duration formatting in format.ts, what a
                    picture holds and a new one's name in picture.ts). No DOM.
@@ -110,8 +112,16 @@ web/
                    shared widgets.
                    stream-download.ts is the page side of the download worker; saver.ts picks stream or Blob.
                    picture-input.ts reads a chosen or dropped picture (createImageBitmap, then a canvas)
-                   base.ts gives the app's root URL (DD_BASE_PATH aware) and `appUrl()`
-  src/workers/     Web workers: pow.ts (built to pow-worker.js); pow-protocol.ts holds its message types
+                   base.ts gives the app's root URL (DD_BASE_PATH aware) and `appUrl()`.
+                   Cover mode (M13): sender-view.ts (what a key picture opens), new-picture.ts,
+                   idle.ts (the idle lock's clock), worker-solver.ts (a PoW solver for any worker URL);
+                   main.ts exports `startCovered`, which the cover page calls
+  src/cover/       The cover page (M13, built to cover/compress.js): an image compressor that reads each
+                   picture first. Its own requests (open.ts), lookup derivation (lookup.ts), words in the
+                   five languages (strings.ts), and the two format names it needs, encoded (hidden.ts).
+                   handoff.ts holds what it hands the app; open.ts has no DOM, so Node tests drive it
+  src/workers/     Web workers: pow.ts (built to pow-worker.js, and to cover/worker.js for the cover);
+                   pow-protocol.ts holds its message types
   src/sw.ts        Service worker (built to sw.js, scope <root>/_download/): turns a stream from the page into
                    a browser download. It never sees keys. sw-protocol.ts holds its message types
   dist/            Build output (git-ignored)
@@ -125,7 +135,8 @@ e2e/               Playwright specs, plus server.ts (starts a test server), env.
                    fixtures.ts (the `test` with `pageWatch`), helpers.ts (open a drop, enter the key, …),
                    global-setup.ts (with Docker, waits for the host's network to settle) and
                    nginx-config.ts (the configs for test:e2e:nginx, made from deploy/nginx/)
-scripts/           build-web.ts, dev.ts, smoke-uploads.ts (20 parallel uploads against any server),
+scripts/           build-web.ts, cover-check.ts (the cover's files name nothing: run after every build),
+                   dev.ts, smoke-uploads.ts (20 parallel uploads against any server),
                    e2e-nginx.ts (makes the test certificate, then runs Playwright for test:e2e:nginx),
                    build-bundle.ts and smoke-bundle.ts (the single file, and a run of it outside the checkout),
                    stamp-landing.ts (npm version's hook: the release onto the demo's landing page)
@@ -171,6 +182,8 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   The server never learns the language. The server's messages, the CLI and the docs stay English.
 - The demo's landing page (`deploy/demo/site/`) speaks the same five, picked by the same rules: English in
   `index.html`, the others in `landing.js`, checked by `test/unit/deploy/landing.test.ts`.
+- The cover page's words (M13) live in `web/src/cover/strings.ts`, all five languages in one module,
+  since `web/src/ui/i18n/` names the project; `test/unit/web/cover.test.ts` checks them.
 - Every UI string lives in `web/src/ui/i18n/`: `en.ts` defines `Messages`, and `es.ts`, `zh-Hans.ts`,
   `ar.ts` and `ru.ts` each `satisfies` it. **A new string goes into all five languages in the same
   commit.** `test/unit/web/i18n.test.ts` fails on a text left in English, a string function without
@@ -230,7 +243,16 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   cross-site page can't pass (`requireJsonType`, the ticket, the key header); `app.ts` refuses cross-site
   API requests (`isCrossSite`) before any handler.
 - Signed tokens (`signToken`/`openToken` in `server/domain/secrets.ts`) carry a purpose prefix (`p1` PoW,
-  `t1` ticket), and each purpose has its own HMAC subkey. Give a new token type a new prefix and a new subkey label.
+  `t1` ticket, `c1` cover pass), and each purpose has its own HMAC subkey. Give a new token type a new prefix and a new subkey label.
+- **Cover mode (M13, `DD_COVER=on`):** nothing a visitor without the cover cookie can load may name the
+  project. The cover's files (`web/cover/`, `web/src/cover/`) carry none of `Dead Drop`, `dead-drop`,
+  `dd1`, `ddk_` or the logo's path: `scripts/cover-check.ts` fails the build on one, and
+  `test/unit/web/cover.test.ts` checks a bundle made in memory. So `web/src/cover` imports nothing of the
+  app's UI but `ui/dom.ts` and `ui/worker-solver.ts` (the boundary test), not `core/api.ts` or
+  `core/crypto.ts` (whose constants name the format), and keeps the format names it needs encoded
+  (`hidden.ts`). A new endpoint or page must stay as quiet: no version, no name. The app's files answer
+  only to the cookie (`no-store`), which a session sets only for a drop with an unclaimed file and a key
+  check only for a valid key.
 
 ## Testing conventions
 
@@ -273,11 +295,13 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - Every test that touches IDs, tickets or IPs ends with a "logs never contain …" check over everything it sent.
 - Every security-relevant rule gets a negative test (traversal, tampering, replay, quota boundaries, etc.).
 - E2E runs on 4 Playwright projects: `desktop-chromium` (1366×768), `desktop-firefox`, `mobile-chromium`
-  (Pixel 7), `mobile-webkit` (iPhone 14). Three servers start via `e2e/server.ts`, each with a fresh data dir
+  (Pixel 7), `mobile-webkit` (iPhone 14). Four servers start via `e2e/server.ts`, each with a fresh data dir
   (`test-results/e2e-data-<name>`) and its output in `test-results/e2e-<name>.log`: `main` on 4310 with one
   upload key (read it with `uploadKey()` from `e2e/env.ts`), `closed` on 4311 with none, and `sub` on 4312
   under the base path `/tools/dead-drop` with its own key (`uploadKey('sub')`; a spec switches to it with
-  `test.use({ baseURL: SUB_URL })`). Each server with a key also has a second one, made with
+  `test.use({ baseURL: SUB_URL })`), and `cover` on 4315 in cover mode (`--cover`, `DD_COVER=on`) with a key
+  (`COVER_URL`, `e2e/cover.spec.ts`; Playwright waits for its root, since its `/healthz` answers only the
+  machine itself). Each server with a key also has a second one, made with
   `keys add --picture`: `uploadKeyPicture()` gives its PNG's path and its key. All use a low PoW difficulty and generous per-IP limits, because every
   test shares 127.0.0.1, and a free-space floor of only 1 GiB, so a nearly full disk doesn't refuse uploads.
 - Specs import `test`/`expect` from `e2e/fixtures.ts`. Its auto fixture `pageWatch` fails the test on any
@@ -311,7 +335,7 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   server with `docker run` (read-only, no capabilities, the data dir bind-mounted as the current user).
 - `npm run test:e2e:nginx` puts an nginx container (`E2E_NGINX=1`) in front of each of those, sharing its
   network namespace, so nginx reaches the app on 127.0.0.1:8080 as in `deploy/`. The configs come from
-  `deploy/nginx/` (`e2e/nginx-config.ts`): the site config for `main` and `closed`, the path configs for
+  `deploy/nginx/` (`e2e/nginx-config.ts`): the site config for `main`, `closed` and `cover`, the path configs for
   `sub`, with rate limits loosened (every test shares one address). A fourth server, `edge` (`EDGE_URL`,
   port 80 on `EDGE_HTTP_PORT`), runs the site config unchanged, with a key of its own (`uploadKey('edge')`),
   for `e2e/nginx.spec.ts`. That spec runs in one project and in order, since its tests share nginx's zones:
@@ -395,6 +419,12 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   hang. Compare megabytes with `Buffer#equals` (or hashes) instead.
 - Never assert inside an `after` hook ahead of `server.close()`. If the assertion fails, the server stays up and
   `node --test` hangs instead of failing. Close in `after`, and put log checks in a final `test()` of the suite.
+- **WebKit refuses a `Secure` cookie from `http://127.0.0.1`**, which Chromium and Firefox accept. So the
+  cover cookie (`server/http/cover.ts`) is `__Host-sid` with `Secure` unless the request's `Origin` is
+  `http:` (only a loopback page can be), and then plain `sid`; the server accepts both.
+- **Cover mode's `/healthz` answers only the machine itself**, as `/status` does: a request through a
+  container's published port comes from the bridge's address, so test from inside the container, or ask
+  for `/` (the cover) to see that the server is up.
 - **Linux WebKit formats numbers with the system's ICU**, where Chromium, Firefox and Node bring their own.
   On Ubuntu 24.04 (the CI runner) Arabic gets Arabic-Indic digits (`٣`, `٦٫٢`), and Debian 13 gives Latin ones,
   as Node does. So a spec that matches Arabic text holding a number goes through `expectReading()` in

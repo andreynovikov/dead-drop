@@ -58,6 +58,12 @@ export interface UploadAreaOptions {
   readonly config: PublicConfig;
   /** A file finished uploading: the list should refresh. */
   readonly onUploaded: () => void;
+  /**
+   * Whether the key in the field is one the server accepted: called after each check, and with
+   * false when the field is cleared or an upload is refused for its key (cover mode's "New drop
+   * picture" shows while it's true, M13).
+   */
+  readonly onKeyState?: (valid: boolean) => void;
 }
 
 export interface UploadArea {
@@ -102,10 +108,13 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     forget.hidden = loadUploadKey() === '';
   };
 
+  const keyState = (valid: boolean): void => options.onKeyState?.(valid);
+
   const checkKey = (): void => {
     const key = keyInput.value.trim();
     const seq = ++checkSeq;
     const format = uploadKeyFormat(key);
+    keyState(false);
     if (format === 'empty') {
       keyField.setMessage('');
       return;
@@ -131,6 +140,7 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
         }
         saveUploadKey(key);
         showForget();
+        keyState(true);
       },
       (err: unknown) => {
         if (seq !== checkSeq) return;
@@ -169,6 +179,7 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
   forget.addEventListener('click', () => {
     forgetUploadKey();
     checkSeq++;
+    keyState(false);
     keyInput.value = '';
     keyField.setMessage('');
     showForget();
@@ -349,7 +360,10 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     const message = messageFor(err);
     setState(item, 'failed', message);
     item.el.dataset.error = codeOf(err);
-    if (err instanceof ApiClientError && KEY_ERRORS.has(err.code)) keyField.setMessage(message);
+    if (err instanceof ApiClientError && KEY_ERRORS.has(err.code)) {
+      keyField.setMessage(message);
+      keyState(false);
+    }
   };
 
   const pump = async (): Promise<void> => {

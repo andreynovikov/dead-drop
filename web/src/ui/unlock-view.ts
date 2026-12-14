@@ -7,15 +7,14 @@
  * as its typed code would. A picture that isn't a drop's is read in the page and sends nothing.
  */
 import type { PublicConfig } from '../../../shared/contract.ts';
-import { writePicture } from '../../../shared/picture.ts';
 import type { ApiClient } from '../core/api.ts';
 import { checkPassword, generateCode } from '../core/password.ts';
-import { pictureFileName } from '../core/picture.ts';
 import { DropSession, type OpenStep } from '../core/session.ts';
 import { button, field, icons, setBusy, spinner, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { messageFor } from './errors.ts';
 import { strings } from './i18n/index.ts';
+import { drawDropPicture, type NewPicture } from './new-picture.ts';
 import {
   acceptDroppedFile,
   pictureFileInput,
@@ -24,13 +23,6 @@ import {
 } from './picture-input.ts';
 import { solvePowInWorker } from './pow-client.ts';
 import { saveBlob } from './saver.ts';
-
-/** A drop picture made on this page, which the drop view it opens shows with its code. */
-export interface NewPicture {
-  readonly code: string;
-  readonly name: string;
-  readonly blob: Blob;
-}
 
 export interface UnlockViewOptions {
   readonly api: ApiClient;
@@ -126,15 +118,11 @@ export function unlockView(options: UnlockViewOptions): HTMLElement {
     failure.textContent = '';
     password.setMessage('');
     makePicture.disabled = true;
-    writePicture({ kind: 'drop', code })
+    drawDropPicture(code)
       .then(
-        (png) => {
+        (picture) => {
           if (input.value !== code) return; // the field changed meanwhile
-          made = {
-            code,
-            name: pictureFileName(new Date()),
-            blob: new Blob([png], { type: 'image/png' }),
-          };
+          made = picture;
           saveBlob(made.blob, made.name);
           form.requestSubmit();
         },

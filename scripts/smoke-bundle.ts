@@ -116,7 +116,16 @@ try {
 
   const health = await fetch(new URL('healthz', url));
   assert.deepEqual(await health.json(), { ok: true, version: pkg.version });
-  for (const name of await readdir(webDist)) {
+  for (const entry of await readdir(webDist, { withFileTypes: true })) {
+    const { name } = entry;
+    if (entry.isDirectory()) {
+      // The cover's files (M13) are served at the root in cover mode, and nowhere else.
+      assert.equal(name, 'cover', `web/dist/${name}/`);
+      for (const file of await readdir(join(webDist, name))) {
+        assert.equal((await fetch(new URL(`${name}/${file}`, url))).status, 404, `${name}/${file}`);
+      }
+      continue;
+    }
     const res = await fetch(new URL(name, url));
     assert.equal(res.status, 200, name);
     const body = Buffer.from(await res.arrayBuffer());
