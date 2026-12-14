@@ -4,6 +4,8 @@
  * sentence (`https://`) is isolated, or its slashes would drift to the other side of the period.
  * Drafted in M11; a native speaker reviews it before a release ships it.
  */
+
+import { MAX_PICTURE_BYTES } from '../../../../shared/picture.ts';
 import { formatBytes, formatDuration, formatNumber, formatPeriod } from '../../core/format.ts';
 import type { Locale } from '../../core/locale.ts';
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../../core/password.ts';
@@ -63,7 +65,8 @@ export const ar = {
   unlockIntro:
     'الصندوق مساحة خاصة لا يُعرف إلا بكلمة مروره. يمكن لكل من يعرف كلمة المرور تنزيل ما فيه.',
   passwordLabel: 'كلمة المرور',
-  passwordHint: 'يمكنك إنشاء رمز لبدء صندوق جديد، أو إدخال كلمة المرور التي حصلت عليها.',
+  passwordHint:
+    'لبدء صندوق جديد، يمكنك إنشاء رمز أو صورة. ولفتح صندوق، يمكنك إدخال كلمة مروره أو استخدام صورته.',
   passwordPlaceholder: `مثال: ${isolate('7KQ2-M9XA-PLWN-R4TD-H3VE')}`,
   generate: 'إنشاء رمز',
   generated: 'تم إنشاء رمز جديد. يُنصح بمشاركته فقط مع من ينبغي أن يتلقوا الملفات.',
@@ -82,6 +85,29 @@ export const ar = {
   stepKeys: 'اشتقاق المفاتيح من كلمة المرور',
   stepPow: 'حلّ أحجية الحماية من إساءة الاستخدام',
   stepSession: 'فتح الصندوق',
+
+  // ── Pictures (M12) ──
+  makePicture: 'صورة',
+  usePicture: 'استخدام صورة',
+  pictureReading: 'جارٍ قراءة الصورة…',
+  pictureIsKey:
+    'هذه الصورة مفتاح رفع: صور المفاتيح طولية ورمادية. يُرجى فتح صندوق أولًا، ثم استخدامها مفتاحًا للرفع.',
+  pictureNoDrop:
+    'هذه الصورة لا تفتح أي صندوق. صور الصناديق مربعة وملوّنة، ولا يمكن قراءة نسخة مقصوصة أو معدَّلة.',
+  pictureIsDrop:
+    'هذه الصورة تفتح صندوقًا: صور الصناديق مربعة وملوّنة. وهي ليست مفتاح رفع، ولم يُرسَل شيء.',
+  pictureNoKey:
+    'هذه الصورة ليست مفتاح رفع. صور المفاتيح طولية ورمادية، ولا يمكن قراءة نسخة مقصوصة أو معدَّلة.',
+  pictureNotImage: 'هذا الملف ليس صورة.',
+  pictureTooLarge: `هذه الصورة كبيرة جدًا (${size(MAX_PICTURE_BYTES)} كحد أقصى).`,
+  pictureUnreadable: 'لا يستطيع هذا المتصفح فتح هذه الصورة. يُرجى تجربة نسخة بصيغة PNG أو JPEG.',
+  pictureMakeFailed: 'تعذّر على هذا المتصفح إنشاء الصورة. يمكنك إنشاء رمز بدلًا منها.',
+  pictureSavedTitle: 'حُفظت صورة الصندوق',
+  pictureSavedAs: (name: string) =>
+    `حُفظت باسم «${isolate(name)}». يمكن إرسالها صورةً أو ملفًا، ولكن دون قصّها.`,
+  pictureIsSecret:
+    'الصورة هي كلمة المرور: يستطيع كل من يملكها ويعرف هذا الموقع فتح الصندوق، حتى لو وصلته عبر محادثة جماعية أو نسخة احتياطية للصور.',
+  pictureCode: 'رمز الصندوق، إن تعذّر استخدام الصورة',
 
   // ── Drop view ──
   dropTitle: 'صندوقك',

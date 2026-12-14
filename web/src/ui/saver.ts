@@ -37,8 +37,8 @@ function revoke(saved: SavedUrl): void {
   savedUrls.delete(saved);
 }
 
-/** Hands a Blob to the browser as a download. */
-function saveBlob(blob: Blob, name: string): void {
+/** Hands a Blob to the browser as a download (a file, or a drop picture). */
+export function saveBlob(blob: Blob, name: string): void {
   const now = Date.now();
   for (const saved of savedUrls) {
     if (now - saved.savedAt >= BLOB_URL_MIN_LIFETIME_MS) revoke(saved);

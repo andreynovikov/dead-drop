@@ -2,6 +2,8 @@
  * Russian: says `вы`. A drop is a `тайник`; uploading is `загрузка`, downloading `скачивание`.
  * Drafted in M11; a native speaker reviews it before a release ships it.
  */
+
+import { MAX_PICTURE_BYTES } from '../../../../shared/picture.ts';
 import { formatBytes, formatDuration, formatNumber, formatPeriod } from '../../core/format.ts';
 import type { Locale } from '../../core/locale.ts';
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../../core/password.ts';
@@ -50,7 +52,8 @@ export const ru = {
   unlockIntro:
     'Тайник — это закрытое хранилище, доступное только по паролю. Любой, у кого есть пароль, может скачать то, что в нём лежит.',
   passwordLabel: 'Пароль',
-  passwordHint: 'Создайте код, чтобы завести новый тайник, или введите пароль, который вам дали.',
+  passwordHint:
+    'Чтобы завести новый тайник, создайте код или картинку. Чтобы открыть тайник, введите его пароль или выберите его картинку.',
   passwordPlaceholder: 'напр. 7KQ2-M9XA-PLWN-R4TD-H3VE',
   generate: 'Создать код',
   generated: 'Новый код создан. Сообщите его только тем, кто должен получить файлы.',
@@ -69,6 +72,29 @@ export const ru = {
   stepKeys: 'Вычисляем ключи из пароля',
   stepPow: 'Решаем задачу защиты от злоупотреблений',
   stepSession: 'Открываем тайник',
+
+  // ── Pictures (M12) ──
+  makePicture: 'Картинка',
+  usePicture: 'Выбрать картинку',
+  pictureReading: 'Читаем картинку…',
+  pictureIsKey:
+    'Эта картинка — ключ загрузки: картинки ключей вертикальные и серые. Сначала откройте тайник, затем выберите её как ключ загрузки.',
+  pictureNoDrop:
+    'Эта картинка не открывает тайник. Картинки тайников квадратные и цветные, а обрезанную или изменённую копию прочитать нельзя.',
+  pictureIsDrop:
+    'Эта картинка открывает тайник: картинки тайников квадратные и цветные. Это не ключ загрузки, ничего не отправлено.',
+  pictureNoKey:
+    'Эта картинка не ключ загрузки. Картинки ключей вертикальные и серые, а обрезанную или изменённую копию прочитать нельзя.',
+  pictureNotImage: 'Этот файл — не картинка.',
+  pictureTooLarge: `Картинка слишком большая (не больше ${size(MAX_PICTURE_BYTES)}).`,
+  pictureUnreadable: 'Этот браузер не может открыть картинку. Попробуйте копию в PNG или JPEG.',
+  pictureMakeFailed: 'Этому браузеру не удалось создать картинку. Создайте код.',
+  pictureSavedTitle: 'Картинка тайника сохранена',
+  pictureSavedAs: (name: string) =>
+    `Сохранена как «${isolate(name)}». Отправляйте её как фото или как файл, но не обрезайте.`,
+  pictureIsSecret:
+    'Картинка и есть пароль: любой, у кого она есть и кто знает этот сайт, может открыть тайник, даже если она попала к нему через групповой чат или резервную копию фотографий.',
+  pictureCode: 'Код тайника, если картинка не подойдёт',
 
   // ── Drop view ──
   dropTitle: 'Ваш тайник',

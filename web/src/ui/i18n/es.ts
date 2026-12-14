@@ -2,6 +2,8 @@
  * Spanish: says `tú`, and avoids regional words (`archivo`, not `fichero`). A drop is a `buzón`.
  * Drafted in M11; a native speaker reviews it before a release ships it.
  */
+
+import { MAX_PICTURE_BYTES } from '../../../../shared/picture.ts';
 import { formatBytes, formatDuration, formatNumber, formatPeriod } from '../../core/format.ts';
 import type { Locale } from '../../core/locale.ts';
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../../core/password.ts';
@@ -50,7 +52,8 @@ export const es = {
   unlockIntro:
     'Un buzón es un espacio privado que solo se identifica por su contraseña. Cualquiera que tenga la contraseña puede descargar lo que contiene.',
   passwordLabel: 'Contraseña',
-  passwordHint: 'Genera un código para crear un buzón nuevo o escribe la contraseña que te dieron.',
+  passwordHint:
+    'Para crear un buzón nuevo, genera un código o una imagen. Para abrir uno, escribe su contraseña o usa su imagen.',
   passwordPlaceholder: 'p. ej. 7KQ2-M9XA-PLWN-R4TD-H3VE',
   generate: 'Generar',
   generated:
@@ -70,6 +73,30 @@ export const es = {
   stepKeys: 'Derivando las claves de la contraseña',
   stepPow: 'Resolviendo el desafío antiabuso',
   stepSession: 'Abriendo el buzón',
+
+  // ── Pictures (M12) ──
+  makePicture: 'Imagen',
+  usePicture: 'Usar una imagen',
+  pictureReading: 'Leyendo la imagen…',
+  pictureIsKey:
+    'Esta imagen es una clave de subida: las imágenes de clave son verticales y grises. Abre primero un buzón y úsala después como clave de subida.',
+  pictureNoDrop:
+    'Esta imagen no abre ningún buzón. Las imágenes de buzón son cuadradas y de colores, y una copia recortada o editada no se puede leer.',
+  pictureIsDrop:
+    'Esa imagen abre un buzón: las imágenes de buzón son cuadradas y de colores. No es una clave de subida y no se envió nada.',
+  pictureNoKey:
+    'Esta imagen no es una clave de subida. Las imágenes de clave son verticales y grises, y una copia recortada o editada no se puede leer.',
+  pictureNotImage: 'Ese archivo no es una imagen.',
+  pictureTooLarge: `Esa imagen es demasiado grande (como máximo ${size(MAX_PICTURE_BYTES)}).`,
+  pictureUnreadable:
+    'Este navegador no puede abrir esa imagen. Prueba con una copia en PNG o JPEG.',
+  pictureMakeFailed: 'Este navegador no pudo crear la imagen. Genera un código en su lugar.',
+  pictureSavedTitle: 'Imagen del buzón guardada',
+  pictureSavedAs: (name: string) =>
+    `Se guardó como «${isolate(name)}». Envíala como foto o como archivo, pero sin recortarla.`,
+  pictureIsSecret:
+    'La imagen es la contraseña: cualquiera que la tenga y conozca este sitio puede abrir el buzón, también si le llega por un chat de grupo o por una copia de seguridad de fotos.',
+  pictureCode: 'Su código, por si la imagen no sirve',
 
   // ── Drop view ──
   dropTitle: 'Tu buzón',

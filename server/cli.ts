@@ -56,6 +56,7 @@ async function main(argv: readonly string[]): Promise<number> {
         stdout: (text) => process.stdout.write(text),
         stderr: (text) => process.stderr.write(text),
         now: Date.now,
+        stdoutIsTerminal: process.stdout.isTTY === true,
       });
     case 'help':
     case '--help':

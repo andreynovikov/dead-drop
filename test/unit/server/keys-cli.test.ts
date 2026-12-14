@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, type TestContext, test } from 'node:test';
 import { KEY_USAGE_FILE } from '../../../server/domain/key-usage.ts';
 import { hashKey, KEYS_FILE, UPLOAD_KEY_PATTERN } from '../../../server/domain/keys.ts';
+import { readPicture } from '../../../shared/picture.ts';
 import { addKeyWithCli, readKeys, runKeys } from '../../helpers/cli.ts';
 import { newDropKey, sampleRecord, writeDropFile } from '../../helpers/fixtures.ts';
+import { readPng } from '../../helpers/pictures.ts';
 
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0);
 const DAY = 86_400_000;
@@ -29,6 +31,7 @@ describe('dead-drop keys', () => {
       assert.equal(result.code, 0);
       assert.match(result.stdout, /add <label>/);
       assert.match(result.stdout, /revoke <label\|id> \[--purge\]/);
+      assert.match(result.stdout, /--picture writes the key drawn as a picture \(PNG\) to stdout/);
     });
 
     for (const args of [
@@ -40,6 +43,8 @@ describe('dead-drop keys', () => {
       ['revoke'],
       ['list', 'extra'],
       ['revoke', 'a', '--purge=yes'],
+      ['add', 'a', '--picture=yes'],
+      ['list', '--picture'],
     ]) {
       test(`exit 2 for: keys ${args.join(' ')}`, async () => {
         const result = await keys(...args);
@@ -77,6 +82,38 @@ describe('dead-drop keys', () => {
       assert.equal((await stat(join(dataDir, KEYS_FILE))).mode & 0o777, 0o600);
       assert.equal((await stat(dataDir)).mode & 0o777, 0o700);
       assert.deepEqual(await readdir(dataDir), [KEYS_FILE], 'no lock or temp file left');
+    });
+
+    test('--picture: the key drawn as a PNG on stdout, its text on stderr', async () => {
+      const result = await keys('add', 'alice', '--picture');
+      assert.equal(result.code, 0);
+      const key = result.stderr.trimEnd().split('\n').at(-1) ?? '';
+      assert.match(key, UPLOAD_KEY_PATTERN);
+      assert.match(result.stderr, /Added upload key "alice"/);
+      assert.match(result.stderr, /The picture is the key: anyone who has it can upload/);
+      assert.match(result.stderr, /Key pictures are tall and grey/);
+
+      const png = readPng(result.stdoutBytes);
+      assert.deepEqual([png.width, png.height], [1024, 1280]);
+      assert.deepEqual(readPicture(png), { kind: 'key', key });
+      assert.equal((await readKeys(dataDir)).keys[0]?.sha256, hashKey(key));
+      assert.ok(!(await keysFile()).includes(key.slice(4)), 'the key itself is never written');
+    });
+
+    test('--picture refuses a terminal before adding a key; text keys don’t', async () => {
+      const refused = await runKeys(dataDir, ['add', 'alice', '--picture'], {
+        now: NOW,
+        terminal: true,
+      });
+      assert.equal(refused.code, 2);
+      assert.equal(refused.stdout, '');
+      assert.match(refused.stderr, /--picture writes a PNG to stdout: redirect it to a file/);
+      await assert.rejects(keysFile(), { code: 'ENOENT' }, 'no key was added');
+
+      const text = await runKeys(dataDir, ['add', 'alice'], { now: NOW, terminal: true });
+      assert.equal(text.code, 0);
+      assert.match(text.stdout.trim(), UPLOAD_KEY_PATTERN);
+      assert.ok(!text.stderr.includes('picture'));
     });
 
     test('expiry and quotas', async () => {

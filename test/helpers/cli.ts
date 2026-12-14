@@ -11,6 +11,8 @@ import { runKeysCommand } from '../../server/keys-cli.ts';
 export interface CliResult {
   readonly code: number;
   readonly stdout: string;
+  /** stdout as bytes (a key picture). */
+  readonly stdoutBytes: Buffer;
   readonly stderr: string;
 }
 
@@ -23,23 +25,27 @@ export async function runKeys(
     readonly env?: Record<string, string>;
     /** The user the CLI believes it runs as. */
     readonly uid?: number;
+    /** stdout is a terminal. */
+    readonly terminal?: boolean;
   } = {},
 ): Promise<CliResult> {
-  let stdout = '';
+  const stdout: Buffer[] = [];
   let stderr = '';
   const now = options.now ?? Date.now();
   const code = await runKeysCommand(args, {
     env: { DD_DATA_DIR: dataDir, ...options.env },
-    stdout: (text) => {
-      stdout += text;
+    stdout: (data) => {
+      stdout.push(Buffer.from(data));
     },
     stderr: (text) => {
       stderr += text;
     },
     now: () => now,
     ...(options.uid !== undefined && { uid: () => options.uid }),
+    ...(options.terminal !== undefined && { stdoutIsTerminal: options.terminal }),
   });
-  return { code, stdout, stderr };
+  const bytes = Buffer.concat(stdout);
+  return { code, stdout: bytes.toString('utf8'), stdoutBytes: bytes, stderr };
 }
 
 /** Adds a key and returns it with its record (fails the test on any CLI error). */

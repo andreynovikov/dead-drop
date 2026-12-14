@@ -6,12 +6,21 @@
  */
 import type { PublicConfig } from '../../../shared/contract.ts';
 import type { DropSession } from '../core/session.ts';
-import { alert, button, clearToasts, closeDialogs, confirmDialog, icons } from './components.ts';
-import { h } from './dom.ts';
+import {
+  alert,
+  button,
+  clearToasts,
+  closeDialogs,
+  confirmDialog,
+  icons,
+  toast,
+} from './components.ts';
+import { h, uid } from './dom.ts';
 import { isAbort } from './errors.ts';
 import { fileListView } from './file-list.ts';
 import { strings } from './i18n/index.ts';
-import type { Saver } from './saver.ts';
+import { type Saver, saveBlob } from './saver.ts';
+import type { NewPicture } from './unlock-view.ts';
 import { type UploadArea, uploadArea } from './upload-area.ts';
 
 export const REFRESH_MS = 20_000;
@@ -30,12 +39,69 @@ export interface DropViewOptions {
   readonly config: PublicConfig;
   readonly saver: Saver;
   readonly onLock: (reason: LockReason) => void;
+  /** The drop picture this drop was just made with ("Picture" on the unlock view). */
+  readonly picture?: NewPicture;
 }
 
 export interface DropView {
   readonly el: HTMLElement;
   /** Stops timers, uploads and downloads, removes page-wide listeners, dialogs and toasts. */
   destroy(): void;
+}
+
+/**
+ * What a new drop picture needs to keep working, and its code, as a fallback: shown until dismissed
+ * or the drop locks (M12). "Save again" in case the browser didn't save it.
+ */
+function pictureNote(picture: NewPicture): HTMLElement {
+  const titleId = uid('picture-title');
+  const codeId = uid('picture-code');
+  const copy = button(icons.copy(), {
+    variant: 'ghost',
+    size: 'icon',
+    attrs: { 'aria-label': strings.copyPassword, title: strings.copyPassword },
+    onClick: () => {
+      navigator.clipboard.writeText(picture.code).then(
+        () => toast(strings.copied, 'success'),
+        () => toast(strings.copyFailed, 'error'),
+      );
+    },
+  });
+  const dismiss = button(icons.x(), {
+    variant: 'ghost',
+    size: 'icon',
+    attrs: { 'aria-label': strings.dismiss, title: strings.dismiss },
+  });
+  const el = h(
+    'section',
+    { class: 'card stack picture-note', 'aria-labelledby': titleId, 'data-section': 'picture' },
+    h(
+      'div',
+      { class: 'card-header' },
+      h('h2', { class: 'card-title', id: titleId }, strings.pictureSavedTitle),
+      dismiss,
+    ),
+    h('p', {}, strings.pictureSavedAs(picture.name)),
+    h('p', { class: 'muted' }, strings.pictureIsSecret),
+    h(
+      'div',
+      { class: 'field' },
+      h('p', { class: 'label', id: codeId }, strings.pictureCode),
+      h(
+        'div',
+        { class: 'picture-code-row' },
+        h('code', { class: 'picture-code', dir: 'ltr', 'aria-labelledby': codeId }, picture.code),
+        copy,
+      ),
+    ),
+    button([icons.download(), strings.saveAgain], {
+      variant: 'outline',
+      size: 'sm',
+      onClick: () => saveBlob(picture.blob, picture.name),
+    }),
+  );
+  dismiss.addEventListener('click', () => el.remove());
+  return el;
 }
 
 export function dropView(options: DropViewOptions): DropView {
@@ -207,6 +273,7 @@ export function dropView(options: DropViewOptions): DropView {
       h('div', {}, h('h2', { class: 'card-title', id: 'drop-title' }, strings.dropTitle), usage),
       lock,
     ),
+    options.picture ? pictureNote(options.picture) : null,
     files.el,
     uploadSection,
   );

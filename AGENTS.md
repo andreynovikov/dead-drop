@@ -86,6 +86,8 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
 ```
 shared/            Contract shared by server and browser: types, routes, error codes, format constants,
                    the chunk layout and the PoW bit count. Platform-neutral: no node:* imports, no DOM.
+                   picture.ts draws and reads the pictures that carry a code or a key (M12), with png.ts
+                   (the PNG writer) and reed-solomon.ts; the page and the CLI both use them
 server/
   cli.ts           Entry point: `serve`, `keys …`. Its first import is require-node.ts (the Node check)
   keys-cli.ts      The `keys` commands: the only writer of keys.json (under keys.json.lock)
@@ -99,11 +101,13 @@ server/
 web/
   index.html, styles.css, favicon.svg   Copied as-is into web/dist
   src/core/        Browser business logic (crypto, password, PoW, API client, upload/download, the
-                   language pick in locale.ts, number/size/duration formatting in format.ts). No DOM.
+                   language pick in locale.ts, number/size/duration formatting in format.ts, what a
+                   picture holds and a new one's name in picture.ts). No DOM.
   src/ui/          DOM rendering and event wiring only. i18n/ holds every user-visible string, one module
                    per language (see Languages), errors.ts maps error codes to them, components.ts has the
                    shared widgets.
                    stream-download.ts is the page side of the download worker; saver.ts picks stream or Blob.
+                   picture-input.ts reads a chosen or dropped picture (createImageBitmap, then a canvas)
                    base.ts gives the app's root URL (DD_BASE_PATH aware) and `appUrl()`
   src/workers/     Web workers: pow.ts (built to pow-worker.js); pow-protocol.ts holds its message types
   src/sw.ts        Service worker (built to sw.js, scope <root>/_download/): turns a stream from the page into
@@ -113,7 +117,8 @@ test/
   unit/            node:test unit tests, mirroring source folders
   integration/     Real server on an ephemeral port + temp data dir; from M4 driven by web/src/core in Node
   helpers/         Test utilities (test server, raw HTTP, drop/upload driver, instrumented fetch, boundaries,
-                   the stylesheets' check for right to left)
+                   the stylesheets' check for right to left, pictures.ts for the picture tests)
+  fixtures/pictures/  Golden pictures that pin the picture format (never regenerated; see its README)
 e2e/               Playwright specs, plus server.ts (starts a test server), env.ts (ports, key and log paths),
                    fixtures.ts (the `test` with `pageWatch`), helpers.ts (open a drop, enter the key, …),
                    global-setup.ts (with Docker, waits for the host's network to settle) and
@@ -205,6 +210,12 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   with each session (`dropSecretFor` in `server/domain/secrets.ts`) is part of the format too, pinned by
   `test/integration/session.test.ts`. Changing any of them strands every existing drop. That would need a new
   `FORMAT_VERSION` and a migration plan.
+- **The picture format is frozen too** (M12): the layouts, kinds, Reed–Solomon parameters, mask, bit and tile
+  order in `shared/picture.ts` and `shared/reed-solomon.ts`, and the level order. A picture in someone's hands
+  must keep reading. `test/fixtures/pictures/` pins it (Node reads the PNGs in
+  `test/unit/shared/picture.test.ts`; every browser reads all of them in `e2e/picture.spec.ts`). A new
+  picture format needs a new kind; the palettes aren't part of it (the reader goes by lightness order).
+- A picture is decoded only in the browser of whoever chose it; the server never receives one. Keep it so.
 - Decode base64url **only** with `base64urlDecode` from `shared/encoding.ts`, which is strict. Never use
   `Buffer.from(x, 'base64url')`: it silently skips invalid characters, so different strings can map to the
   same bytes.
@@ -247,7 +258,14 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   encodings in `test/helpers/canary.ts`.
 - `test/helpers/fixtures.ts` holds `sampleRecord()`, `writeDropFile()` (published files on disk, including
   corrupt variants), `writeInstanceFile()` (seeding drops/ without it trips the orphan protection) and
-  `captureLogger()`. `test/helpers/cli.ts` runs `keys` commands in-process (`runKeys`, `addKeyWithCli`).
+  `captureLogger()`. `test/helpers/cli.ts` runs `keys` commands in-process (`runKeys`, `addKeyWithCli`;
+  `stdoutBytes` holds a key picture, and `terminal: true` makes stdout a terminal).
+- `test/helpers/pictures.ts` has a PNG reader on Node's zlib (independent of `shared/png.ts`),
+  `renderPicture()`, `atReadSize()`, `randomSecret()` and the damage a picture meets, simulated on pixel
+  arrays: `resize`, `addNoise`, `quantise`, `toGrey` (with `GREY_FORMULAS`), `crop`. Node has no JPEG or WebP
+  decoder, so real codecs are tested in e2e. The picture unit tests are split into three files
+  (`picture`, `picture-damage`, `picture-misreads`) so `npm test` runs them side by side; keep each under a
+  few seconds.
 - The test server polls keys.json every 50 ms. Pass `keysPollMs: 2000` only to test the production timing.
 - Every test that touches IDs, tickets or IPs ends with a "logs never contain …" check over everything it sent.
 - Every security-relevant rule gets a negative test (traversal, tampering, replay, quota boundaries, etc.).
@@ -256,7 +274,8 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   (`test-results/e2e-data-<name>`) and its output in `test-results/e2e-<name>.log`: `main` on 4310 with one
   upload key (read it with `uploadKey()` from `e2e/env.ts`), `closed` on 4311 with none, and `sub` on 4312
   under the base path `/tools/dead-drop` with its own key (`uploadKey('sub')`; a spec switches to it with
-  `test.use({ baseURL: SUB_URL })`). All use a low PoW difficulty and generous per-IP limits, because every
+  `test.use({ baseURL: SUB_URL })`). Each server with a key also has a second one, made with
+  `keys add --picture`: `uploadKeyPicture()` gives its PNG's path and its key. All use a low PoW difficulty and generous per-IP limits, because every
   test shares 127.0.0.1, and a free-space floor of only 1 GiB, so a nearly full disk doesn't refuse uploads.
 - Specs import `test`/`expect` from `e2e/fixtures.ts`. Its auto fixture `pageWatch` fails the test on any
   console error or page error. A test that expects an HTTP error declares it with `pageWatch.allowStatus()`,
@@ -270,7 +289,10 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   saved name and bytes; compare them with `sha256()`. Firefox and Chromium stream downloads through the
   worker, and WebKit uses a Blob (`#app[data-download]` shows which). `test.use({ serviceWorkers: 'block' })`
   forces the Blob path. The e2e servers warn about Blob downloads above 4 MiB
-  (`DD_BLOB_FALLBACK_WARN_BYTES`), so a 5 MiB file shows the warning.
+  (`DD_BLOB_FALLBACK_WARN_BYTES`), so a 5 MiB file shows the warning. `chooseFiles()` targets the drop
+  zone's input, since the key field has a picture input of its own. `openPictureDrop()` makes a drop with
+  the Picture button and returns its code and the saved picture; `choosePicture()` clicks a "Use a picture"
+  button and picks a file in the chooser it opens.
 - CSP violations surface as console errors in all four browsers (`e2e/smoke.spec.ts` proves it), so
   `pageWatch` fails any spec that causes one.
 - Text with a file name in a sentence carries bidi isolates: match it with `isolated(name)` from
@@ -327,6 +349,12 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   stops receiving Playwright's mouse input (the keyboard still works), and `download.failure()` never
   settles. Run each failing attempt in a page of its own, and race `failure()` against a short timeout.
 - **WebKit replaces spaces with underscores** in the names of Blob downloads. Compare names accordingly.
+- **Playwright toggles file-chooser interception without waiting:** each `waitForEvent('filechooser')`
+  subscribes and unsubscribes, and a click that overtakes the switch-on opens a chooser nobody sees (about
+  1 click in 40 in Firefox). `choosePicture()` keeps one listener for the page's life; do the same in any
+  new helper that opens choosers repeatedly.
+- **WebKit's canvas can't encode WebP:** `toBlob(…, 'image/webp')` gives a PNG. `e2e/picture.spec.ts`
+  checks the Blob's type, and WebKit reads WebP through the golden fixtures instead.
 - **The download worker must know an id before its URL is requested:** a fetch can overtake the
   `postMessage` that announced it. So the page creates the iframe only after the worker replies `ready`.
 - **Playwright resolves `page.goto('/')` against the origin**, dropping the path of a `baseURL`. Navigate with
