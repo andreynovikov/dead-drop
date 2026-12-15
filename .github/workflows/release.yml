@@ -164,6 +164,9 @@ jobs:
             mkdir -p "$PAGE/$platform"
             docker cp "$container:/app/web/dist/." "$PAGE/$platform"
             docker rm "$container" > /dev/null
+            # Both platforms' images go by the same digest, and the runner's image store keeps one
+            # image under it: the next platform's pull would fail with "cannot overwrite digest".
+            docker image rm "$IMAGE@$DIGEST" > /dev/null
             node scripts/page-lists.ts --check "$PAGE/$platform" "$LISTS"
           done
 
