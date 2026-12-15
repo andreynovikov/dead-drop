@@ -2,7 +2,8 @@
  * The page check (M15, scripts/check-page.ts) against the real server, through TLS proxies as a
  * real install has in front: HTTP/2 with brotli, and HTTP/1.1 with gzip. A pass in each mode, at
  * the root and under a base path; a changed byte, a missing file and an endless body fail it; a
- * certificate it can't trust is no check at all.
+ * certificate it can't trust is no check at all; and a URL's query, which GitHub's download links
+ * sign, goes with the request over either protocol.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -327,6 +328,39 @@ describe('the page check against the server', () => {
         assert.equal(code, 1, out);
         assert.match(out, /^FAIL {2}app\.js: over 8 MiB$/m);
       });
+    }
+  });
+
+  test("a URL's query reaches the server over HTTP/2 and HTTP/1.1, as a signed download needs", async () => {
+    // As GitHub's asset host refuses a file it hasn't cached without the signature (with a 618,
+    // which Node can't send over HTTP/2).
+    const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
+      const signed = new URL(req.url ?? '/', 'https://x').searchParams.get('sig') === 'abc';
+      res.writeHead(signed ? 200 : 403, { 'content-type': 'text/plain' });
+      res.end(req.url);
+    };
+    for (const h2 of [true, false]) {
+      const server = h2
+        ? http2.createSecureServer({ ...tls, allowHTTP1: true }, (req, res) =>
+            handler(req as unknown as http.IncomingMessage, res as unknown as http.ServerResponse),
+          )
+        : https.createServer({ ...tls, ALPNProtocols: ['http/1.1'] }, handler);
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      assert.ok(address && typeof address === 'object');
+      const net = networkRequests({ ca: tls.cert });
+      try {
+        const url = new URL(`https://127.0.0.1:${address.port}/asset/list.sha256?sig=abc&se=1`);
+        const reply = await net.request(url, { accept: '*/*' });
+        assert.equal(reply.status, 200, `h2 ${h2}`);
+        assert.equal(reply.body.toString(), '/asset/list.sha256?sig=abc&se=1');
+      } finally {
+        net.close();
+        await new Promise<void>((resolve) => {
+          if ('closeAllConnections' in server) server.closeAllConnections();
+          server.close(() => resolve());
+        });
+      }
     }
   });
 

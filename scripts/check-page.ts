@@ -388,7 +388,9 @@ export function networkRequests(options: { readonly ca?: string | Buffer } = {})
     timeoutMs: number,
   ): Promise<Reply> =>
     new Promise((resolve, reject) => {
-      const stream = session.request({ ':method': 'GET', ':path': url.pathname, ...headers });
+      // The query too: GitHub's download links carry their signature in it.
+      const path = `${url.pathname}${url.search}`;
+      const stream = session.request({ ':method': 'GET', ':path': path, ...headers });
       stream.setTimeout(timeoutMs, () => stream.destroy(new Error('timed out')));
       stream.once('response', (got) => {
         const status = Number(got[':status']);
