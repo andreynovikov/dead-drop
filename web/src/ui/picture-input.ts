@@ -2,7 +2,7 @@
  * Reading a picture the user chose or dropped (M12): image files only, at most MAX_PICTURE_BYTES,
  * decoded by the browser, drawn onto a canvas at READ_TILE_PX a tile, and read by the pure decoder
  * in shared/picture.ts. Nothing about the picture leaves the page, and nothing is sent when it
- * isn't one of ours.
+ * isn't one of ours. acceptKeyPicture wires an upload key field up to take one.
  *
  * Reading a canvas back is what fingerprinting protection (Safari's private browsing, Brave,
  * Firefox's resistFingerprinting) adds noise to, far below the gap between levels. Tor Browser
@@ -10,6 +10,7 @@
  */
 import { MAX_PICTURE_BYTES, pictureReadSize } from '../../../shared/picture.ts';
 import { type PictureReading, readPictureSecret } from '../core/picture.ts';
+import { button, type Field, icons } from './components.ts';
 import { h } from './dom.ts';
 import { strings } from './i18n/index.ts';
 
@@ -68,6 +69,59 @@ export function pictureFileProblem(result: PictureResult): string | null {
   if (result.kind === 'too-large') return strings.pictureTooLarge;
   if (result.kind === 'unreadable') return strings.pictureUnreadable;
   return null;
+}
+
+/** The "Use a picture" button that sits in an upload key field's addons. */
+export function keyPictureButton(): HTMLButtonElement {
+  return button(icons.image(), {
+    variant: 'ghost',
+    size: 'icon',
+    attrs: { 'aria-label': strings.usePicture, title: strings.usePicture },
+  });
+}
+
+export interface KeyPictureOptions {
+  /** The upload key's field, which also takes a dropped picture. */
+  readonly field: Field;
+  /** Its "Use a picture" button (`keyPictureButton`). */
+  readonly button: HTMLButtonElement;
+  /**
+   * A picture arrived. Returns a test, made then, of whether its reading still counts when it
+   * ends: a newer picture, or a key typed in the meantime, makes it stale.
+   */
+  readonly start: () => () => boolean;
+  /** A key picture's key; the field's message is left to the caller. */
+  readonly onKey: (key: string) => void;
+}
+
+/**
+ * Makes an upload key field take a key picture (M12), chosen with its button or dropped on it, as
+ * it takes a typed key. Anything but a key picture gets its message on the field, and nothing
+ * about it leaves the page. The upload area's key field and the delete dialog's both use it.
+ */
+export function acceptKeyPicture(options: KeyPictureOptions): void {
+  const { field } = options;
+  const use = (file: File): void => {
+    const current = options.start();
+    field.setMessage(strings.pictureReading, 'info');
+    readPictureFile(file).then(
+      (result) => {
+        if (!current()) return;
+        const problem = pictureFileProblem(result);
+        if (problem !== null) field.setMessage(problem);
+        else if (result.kind === 'drop') field.setMessage(strings.pictureIsDrop);
+        else if (result.kind !== 'key') field.setMessage(strings.pictureNoKey);
+        else options.onKey(result.key);
+      },
+      () => {
+        if (current()) field.setMessage(strings.pictureUnreadable);
+      },
+    );
+  };
+  const picker = pictureFileInput(use);
+  field.el.append(picker);
+  options.button.addEventListener('click', () => picker.click());
+  acceptDroppedFile(field.el, use);
 }
 
 /**

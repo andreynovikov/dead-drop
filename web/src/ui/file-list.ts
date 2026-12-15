@@ -25,6 +25,7 @@ import {
 import { h, setChildren } from './dom.ts';
 import { codeOf, isAbort, keyFormatProblem, messageFor } from './errors.ts';
 import { strings } from './i18n/index.ts';
+import { acceptKeyPicture, keyPictureButton } from './picture-input.ts';
 import { SavingBlobSink } from './saver.ts';
 import { DownloadEndedByBrowser } from './stream-download.ts';
 import { holdWakeLock } from './wake-lock.ts';
@@ -298,7 +299,10 @@ export function fileListView(options: FileListOptions): FileListView {
 
   // ── Deleting ──
 
-  /** The key to delete with: the one in the upload area, or one typed into the dialog. */
+  /**
+   * The key to delete with: the one in the upload area, or one typed into the dialog or read
+   * from a key picture there.
+   */
   const keyPrompt = (): {
     content: HTMLElement | null;
     key: () => string;
@@ -315,7 +319,27 @@ export function fileListView(options: FileListOptions): FileListView {
       spellcheck: 'false',
       placeholder: strings.keyPlaceholder,
     });
-    const keyField = field(strings.keyLabel, input, { hint: strings.deleteKeyHint });
+    const usePicture = keyPictureButton();
+    const keyField = field(strings.keyLabel, input, {
+      hint: strings.deleteKeyHint,
+      addon: h('div', { class: 'input-addons' }, usePicture),
+    });
+    // A key picture fills the field, as it fills the upload area's (M12); a key typed while one
+    // is read wins over it.
+    let pictureSeq = 0;
+    input.addEventListener('input', () => pictureSeq++);
+    acceptKeyPicture({
+      field: keyField,
+      button: usePicture,
+      start: () => {
+        const seq = ++pictureSeq;
+        return () => seq === pictureSeq;
+      },
+      onKey: (key) => {
+        input.value = key;
+        keyField.setMessage('');
+      },
+    });
     return {
       content: keyField.el,
       key: () => input.value.trim(),

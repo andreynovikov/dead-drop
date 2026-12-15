@@ -3,7 +3,8 @@
  * its drop in another browser, also after the browser itself recompresses or shrinks it; the golden
  * fixtures (JPEG, HEIC by way of JPEG, WebP) read everywhere; cropped pictures, photos and other
  * files open nothing and send nothing; and a key picture from `keys add --picture` fills the key
- * field. Node's own reading of the same PNGs is in test/unit/shared/picture*.test.ts.
+ * field, and the delete dialogs' key field too. Node's own reading of the same PNGs is in
+ * test/unit/shared/picture*.test.ts.
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -18,6 +19,7 @@ import {
   download,
   enterKey,
   fileRow,
+  isolated,
   keyInput,
   openNewDrop,
   openPictureDrop,
@@ -148,8 +150,43 @@ function apiCalls(page: Page): string[] {
   return calls;
 }
 
-/** The unlock view's button, or the key field's: a page shows one of them at a time. */
-const usePicture = (page: Page) => page.getByRole('button', { name: 'Use a picture' });
+/**
+ * The unlock view's button, or the key field's: a page shows one of them at a time. In a delete
+ * dialog, the dialog's.
+ */
+const usePicture = (within: Page | Locator) =>
+  within.getByRole('button', { name: 'Use a picture' });
+
+/**
+ * Drags `file` over `area` and drops it there, as a file from the desktop. The page dispatches
+ * the events itself: Playwright's `dispatchEvent` with a DataTransfer crashes Firefox's page when
+ * the target is in a modal dialog (Playwright 1.65).
+ */
+async function dropOn(page: Page, area: Locator, file: UploadPayload): Promise<void> {
+  const dataTransfer = await page.evaluateHandle(
+    ({ base64, name, type }) => {
+      const transfer = new DataTransfer();
+      const data = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      transfer.items.add(new File([data], name, { type }));
+      return transfer;
+    },
+    { base64: file.buffer.toString('base64'), name: file.name, type: file.mimeType },
+  );
+  const send = (type: string) =>
+    area.evaluate(
+      (el, { type, transfer }) => {
+        el.dispatchEvent(
+          new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }),
+        );
+      },
+      { type, transfer: dataTransfer },
+    );
+  await send('dragenter');
+  await expect(area).toHaveClass(/\bis-dragging\b/);
+  await send('dragover');
+  await send('drop');
+  await expect(area).not.toHaveClass(/\bis-dragging\b/);
+}
 
 test('a page-made drop picture opens its drop in another browser, also as the browser’s own JPEG, WebP and 320 px copies', async ({
   page,
@@ -312,32 +349,65 @@ test('the key field turns down a drop picture or a photo, and sends nothing', as
 test('a picture dropped on the unlock view or the key field is read as one chosen', async ({
   page,
 }) => {
-  const dropOn = async (area: Locator, file: UploadPayload) => {
-    const dataTransfer = await page.evaluateHandle(
-      ({ base64, name, type }) => {
-        const transfer = new DataTransfer();
-        const data = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-        transfer.items.add(new File([data], name, { type }));
-        return transfer;
-      },
-      { base64: file.buffer.toString('base64'), name: file.name, type: file.mimeType },
-    );
-    await area.dispatchEvent('dragenter', { dataTransfer });
-    await expect(area).toHaveClass(/\bis-dragging\b/);
-    await area.dispatchEvent('dragover', { dataTransfer });
-    await area.dispatchEvent('drop', { dataTransfer });
-    await expect(area).not.toHaveClass(/\bis-dragging\b/);
-  };
-
   const { path, key } = uploadKeyPicture();
   await page.goto('./');
-  await dropOn(page.locator('[data-view="unlock"]'), await fixture('drop-q50.jpg'));
+  await dropOn(page, page.locator('[data-view="unlock"]'), await fixture('drop-q50.jpg'));
   await expect(page.getByRole('heading', { name: 'Your drop' })).toBeVisible({ timeout: 30_000 });
-  await dropOn(page.locator('.field').filter({ has: keyInput(page) }), {
+  await dropOn(page, page.locator('.field').filter({ has: keyInput(page) }), {
     name: 'key.png',
     mimeType: 'image/png',
     buffer: await readFile(path),
   });
   await expect(keyInput(page)).toHaveValue(key);
   await expect(page.getByText(/^Key accepted/)).toBeVisible();
+});
+
+test('the delete dialogs take a key picture, chosen or dropped, as the key field does', async ({
+  page,
+}) => {
+  const { path, key } = uploadKeyPicture();
+  const keyPicture = { name: 'key.png', mimeType: 'image/png', buffer: await readFile(path) };
+  await openNewDrop(page);
+  await enterKey(page, key);
+  const files = ['first.txt', 'second.txt'].map((name, i) => ({
+    name,
+    mimeType: 'text/plain',
+    buffer: bytes(3000, 20 + i),
+  }));
+  await upload(page, files, { burn: false });
+  // With the upload area's key forgotten, deleting asks for a key.
+  await page.getByRole('button', { name: 'Forget key' }).click();
+  await expect(keyInput(page)).toHaveValue('');
+  const sentKeys: string[] = [];
+  page.on('request', (request) => {
+    const sent = request.headers()['x-upload-key'];
+    if (sent !== undefined) sentKeys.push(sent);
+  });
+
+  // One file: a drop picture is turned down on the page, and a key picture fills the field.
+  await fileRow(page, 'first.txt').getByRole('button', { name: 'Delete first.txt' }).click();
+  const one = page.getByRole('dialog', { name: `Delete “${isolated('first.txt')}”?` });
+  const dialogKey = (dialog: Locator) => dialog.getByLabel('Upload key', { exact: true });
+  await choosePicture(page, usePicture(one), await fixture('drop.png'));
+  await expect(one.getByText(MESSAGES.isDrop)).toBeVisible();
+  await expect(dialogKey(one)).toHaveValue('');
+  await choosePicture(page, usePicture(one), keyPicture);
+  await expect(dialogKey(one)).toHaveValue(key);
+  await expect(one.getByText(MESSAGES.isDrop)).toHaveCount(0);
+  expect(sentKeys).toEqual([]);
+  await one.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText(`Deleted “${isolated('first.txt')}”`)).toBeVisible();
+  await expect(fileRow(page, 'first.txt')).toHaveCount(0);
+
+  // All files: a key picture dropped on the dialog's key field.
+  await page.getByRole('button', { name: 'Delete all' }).click();
+  const all = page.getByRole('dialog', { name: 'Delete every file?' });
+  await dropOn(page, all.locator('.field'), keyPicture);
+  await expect(dialogKey(all)).toHaveValue(key);
+  await all.getByRole('button', { name: 'Delete all' }).click();
+  await expect(page.getByText('Deleted 1 file')).toBeVisible();
+  await expect(page.getByText('No files yet.', { exact: false })).toBeVisible();
+  expect(sentKeys).toEqual([key, key]);
+  // The dialogs' key stays theirs: the upload area's field is still empty.
+  await expect(keyInput(page)).toHaveValue('');
 });

@@ -921,7 +921,8 @@ dead-drop keys help
 - `--picture` writes the key drawn as a picture (a 1024 × 1280 PNG) to stdout, and its text to stderr
   with the rest. It refuses to write to a terminal, so redirect it to a file; with Compose that means
   `exec -T` (`… exec -T dead-drop dead-drop keys add bob --picture > bob.png`). On the page, the upload
-  area's key field takes the picture ("Use a picture", or drop it on the field) as it takes typed text.
+  area's key field takes the picture ("Use a picture", or drop it on the field) as it takes typed text,
+  and so does the one the delete dialogs show when that field is empty.
   Key pictures are tall and grey; the pictures the page makes for drops are square and coloured.
 - A key picture is the key: anyone who has it can upload until the key is revoked or expires, so hand it
   over as you would the text. It may travel as a photo or as a file (messengers' recompression, scaling and
