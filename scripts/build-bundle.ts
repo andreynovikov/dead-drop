@@ -1,7 +1,8 @@
 /**
  * Builds the single file (M10): dist/dead-drop.mjs, the server and the web page in one ES module
  * that the host's Node 24 or later runs (`node dead-drop.mjs serve`, or `./dead-drop.mjs serve`),
- * and dist/dead-drop.mjs.sha256 beside it, in `sha256sum` format.
+ * and dist/dead-drop.mjs.sha256 beside it, in `sha256sum` format. Beside them, the page's lists
+ * (M15, scripts/page-lists.ts): dist/dead-drop-page.sha256 and dist/dead-drop-cover.sha256.
  *
  *   node scripts/build-bundle.ts
  *
@@ -18,6 +19,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { build, type Plugin } from 'esbuild';
 import { staticName } from '../server/http/static.ts';
 import { base64urlEncode } from '../shared/encoding.ts';
+import { writePageLists } from './page-lists.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const webDist = resolve(root, 'web/dist');
@@ -121,7 +123,13 @@ if (!bundle.subarray(0, 20).toString().startsWith('#!/usr/bin/env node\n')) {
 await chmod(outFile, 0o755);
 const sha256 = createHash('sha256').update(bundle).digest('hex');
 await writeFile(`${outFile}.sha256`, `${sha256}  ${basename(outFile)}\n`);
+
+// 4. The page's lists, from the same files: every one of them is in a list, or this fails.
+const lists = await writePageLists(webDist, dirname(outFile)).catch((err: Error) =>
+  fail(`the page's lists: ${err.message}`),
+);
 console.log(
   `${relative(root, outFile)}: ${(bundle.length / 1024).toFixed(0)} KiB, ` +
-    `${files.length} files of web/dist built in\nSHA-256 ${sha256}`,
+    `${files.length} files of web/dist built in\nSHA-256 ${sha256}\n` +
+    `The page's lists: ${lists.map((path) => relative(root, path)).join(', ')}`,
 );

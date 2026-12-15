@@ -188,6 +188,14 @@ and not through a proxy): whether the disk floor or the server's caps stop every
 `refusing`), with the free space, stored files and bytes against their limits, the uploads in progress and
 the proof-of-work difficulty (docs/INSTALL.md §11).
 
+The version `/healthz` reports is the server's own claim: an altered build can report any version. To check
+that an instance serves a release's page unchanged, run `check-page.ts`, which each release carries and
+Node.js 24 runs alone: `node check-page.ts https://drop.example.org/`. It fetches every file of the page as a
+browser would and compares each with the release's list of SHA-256 hashes (`dead-drop-page.sha256`). A pass
+shows that the page isn't altered for every client, not that it isn't altered for browsers or for you, nor
+what runs on the server. Exit status 2 means no check was made, and is never a pass. Releases from before
+the tool came in have no list, so their page can't be checked (docs/INSTALL.md §7.2).
+
 To check a deployment end to end, `scripts/smoke-uploads.ts` (run from a checkout) opens a drop and
 uploads into it from 20 simulated clients at once, with a key you add for the purpose, then checks that the
 quotas held and deletes its files. Point it at the app itself, not at nginx: the clients are told apart by

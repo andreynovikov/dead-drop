@@ -192,10 +192,10 @@ export function createRequestHandler(services: Services): RequestHandler {
 }
 
 /** The folder of web/dist that holds the cover's files (M13). */
-const COVER_FOLDER = 'cover';
+export const COVER_FOLDER = 'cover';
 
 /** The app's files served in cover mode, by the names they are served under (M14). */
-const COVERED_APP_FILES: ReadonlyMap<string, string> = new Map([
+export const COVERED_APP_FILES: ReadonlyMap<string, string> = new Map([
   [COVER_APP_SCRIPT, 'app.js'],
   [COVER_APP_STYLES, 'styles.css'],
   [COVER_DOWNLOAD_WORKER, 'sw.js'],

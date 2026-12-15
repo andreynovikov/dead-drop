@@ -464,6 +464,8 @@ Things to know:
 
 ## 7. First run: check it works
 
+### 7.1 The first run
+
 Under a path ([§6.8](#68-under-a-path-of-an-existing-site)), add it to every URL below:
 `https://YOUR.DOMAIN/drop/healthz`, `https://YOUR.DOMAIN/drop/`, and `http://127.0.0.1:8080/drop` for the
 smoke test.
@@ -494,6 +496,103 @@ dead-drop keys revoke smoke
 
 It opens one drop from 20 simulated clients, races 20 uploads against the key's 10 MB quota, checks that
 exactly 10 were stored, and deletes them. Exit code 0 means it passed.
+
+### 7.2 The page against its release
+
+The page does the encryption, so a server that serves altered JavaScript gets the passwords and the files.
+The version `/healthz` reports doesn't rule that out: it's the server's own claim. Each release lists the
+SHA-256 of every file of its page in `dead-drop-page.sha256`, and of the cover's ([§8.8](#88-cover-mode)) in
+`dead-drop-cover.sha256`: the same files in both images and the single file. `check-page.ts`, attached to
+the release, compares what an instance serves with the list. It's one file that Node.js 24 or later runs
+with nothing installed, and short enough to read before you run it. Anyone who uses the instance can run
+it, from the network its visitors use:
+
+```sh
+curl -fLO https://github.com/andreynovikov/dead-drop/releases/latest/download/check-page.ts
+node check-page.ts https://YOUR.DOMAIN/          # under a path: https://YOUR.DOMAIN/drop/
+```
+
+It takes the release from the version `/healthz` reports, fetches that release's list from GitHub, and
+fetches the page as a browser does: the page itself, each file it loads, and `index.html`, with a current
+Chrome's headers, over HTTP/2 where the server offers it, first as a new visitor, then as a returning one.
+Each file must match the list. It also fails a file with a `Content-Type` the app doesn't send, without
+`X-Content-Type-Options: nosniff`, with a `Refresh` or `Link` header, or (the page and its workers) whose
+`Content-Security-Policy` is looser than the app's. Under a path, the path without its slash must redirect to
+the app; on the standard port, plain HTTP, if it answers, must redirect to HTTPS. Caching that would let a
+browser keep a file without asking again gets a warning. It ends with one sentence, such as "The page at
+https://YOUR.DOMAIN/ is release v1.3.0's.", and its exit status:
+
+- **0**: everything passed.
+- **1**: something didn't, or the instance claims a release that doesn't exist. An unreleased commit, a dev
+  build or a folder of your own in `DD_WEB_DIR` fails too: a failure says the page isn't the release's, not
+  who changed it.
+- **2**: no check was made (the instance or GitHub out of reach, no version shown, a release from before
+  the lists). **Never a pass.**
+
+`--release v1.3.0` names the release instead of taking the instance's word for it, and `--list FILE` uses a
+list you have, such as one rebuilt from the release's tag; then nothing but the instance is contacted. A proxy
+that intercepts TLS needs its CA in `NODE_EXTRA_CA_CERTS`. An instance that serves an older release's page,
+and says so, passes; the report says when a newer release exists.
+
+**In cover mode** `/healthz` shows no version from outside, so give `--release`. The app's own files answer
+only to the cover cookie: open the site with a picture of yours, copy the cookie `__Host-sid` from the
+browser's developer tools (Application or Storage, then Cookies), and put it in the environment, never on the
+command line:
+
+```sh
+read -rs CHECK_PAGE_COOKIE && export CHECK_PAGE_COOKIE   # paste __Host-sid=…, then Enter
+node check-page.ts https://YOUR.DOMAIN/ --release v1.3.0
+```
+
+Without it, the cover's own files are checked and the app's reported as not checked. The tool never prints
+the cookie. A public list also means anyone can recognise a cover instance, and its release, with one request.
+
+**What a pass shows, and what it doesn't.** It catches a page altered whoever asks: a replaced file, a
+tampered image or build, a careless edit, a proxy that rewrites every response. It doesn't catch a server
+that tells browsers from tools, or one visitor from another (by address, cookie, time, or whether the browser
+has been there before): a pass shows the page isn't altered for every client, not that it isn't altered for
+browsers, or for you. It covers the path the check took (its DNS answer, CDN edge and proxies), so run it
+from the network your visitors use. It doesn't show what runs on the server, nor that the data the server
+hands the page is honest. It doesn't show what browsers kept from an earlier compromise (below). Under a
+path, the other apps on the same origin are outside it. And the list comes from the same place as the
+release: whoever could change one could change the other. Rebuilding the list from the tag rules that out:
+
+```sh
+git clone --depth 1 --branch v1.3.0 https://github.com/andreynovikov/dead-drop.git dead-drop-src
+cd dead-drop-src && npm ci --ignore-scripts && npm run build:bundle
+node scripts/check-page.ts https://YOUR.DOMAIN/ --list dist/dead-drop-page.sha256
+```
+
+**Without Node**, `curl` and `sha256sum` compare the bodies (no headers, no redirects, and the requests don't
+look like a browser's). In an empty folder:
+
+```sh
+curl -fLO https://github.com/andreynovikov/dead-drop/releases/download/v1.3.0/dead-drop-page.sha256
+R=https://YOUR.DOMAIN/                           # with its trailing slash
+curl -f --compressed -o index.html "$R"
+for f in styles.css app.js favicon.svg sw.js pow-worker.js; do curl -f --compressed -o "$f" "$R$f"; done
+sha256sum --check --strict dead-drop-page.sha256
+```
+
+No `-L`: the app's files are served without a redirect, and following one would check another server.
+
+**After an incident**, a pass shows what the server sends now, not what the browsers that opened the page
+during the incident still run. The download worker is registered on every page load, so clear the site's data
+(cache, storage and service workers) in every browser that opened the page then. Treat as known the passwords
+typed then, and every upload key used then or remembered in a browser that opened the page then (the page
+remembers the key by default): revoke those keys ([§9](#9-upload-keys)), and treat those drops' files as
+read. On your own server, also check:
+
+- the single file against its release's SHA-256 (`sha256sum --check dead-drop.mjs.sha256`, §5.2);
+- a pulled image's digest (`docker image inspect --format '{{index .RepoDigests 0}}' IMAGE`) against the
+  release notes' `andreygnovikov/dead-drop@sha256:…`; for an image built from a checkout (options A and B),
+  that the checkout is the release's tag with no local changes (`git status`, `git describe --tags`), then
+  rebuild it;
+- the nginx site: no `sub_filter`, `map`, extra `location` or `root` that touches the app;
+- the container's settings: no `DD_WEB_DIR`, nothing mounted over `/app`, a read-only root filesystem (or an
+  empty `docker diff`).
+
+That covers the server only as far as the host itself can be trusted.
 
 ## 8. Configuration reference
 
@@ -677,7 +776,9 @@ To check it: `/healthz` answers only where `/status` does ([§11](#11-troublesho
 it inside the container (`… exec dead-drop wget -qO- http://127.0.0.1:8080/healthz`), and with systemd
 `curl -s http://127.0.0.1:8080/healthz`. `https://YOUR.DOMAIN/healthz` and
 `https://YOUR.DOMAIN/api/v1/config` are 404s, and `https://YOUR.DOMAIN/` is the compressor. Then choose a key
-picture on the page, make a drop picture, upload a file, and open the picture in another browser.
+picture on the page, make a drop picture, upload a file, and open the picture in another browser. To check
+the page against its release, give the page check the release and the cookie
+([§7.2](#72-the-page-against-its-release)).
 
 ### 8.9 Who runs it
 
@@ -825,6 +926,8 @@ The image's base, `node:24-alpine`, is pinned by digest in the Dockerfile (`NODE
 changes only what `git pull` brought. To take Node's and Alpine's security fixes before a release moves the
 pin, build on today's tag: `dd-compose build --build-arg NODE_IMAGE=node:24-alpine` (Option B: the same
 argument to `docker build`).
+
+After an upgrade, check the page against the new release ([§7.2](#72-the-page-against-its-release)).
 
 On restart the server stops accepting connections, gives requests in flight up to 8 seconds, saves its
 counters and exits. Uploads and downloads in progress at that moment usually fail and have to be started

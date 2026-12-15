@@ -21,6 +21,11 @@ COPY shared shared/
 COPY web web/
 RUN node scripts/build-web.ts
 
+# The page alone, as the image serves it (M15): a release checks each platform's against its lists.
+#   docker buildx build --target page --output type=local,dest=<folder> .
+FROM scratch AS page
+COPY --from=build /src/web/dist /
+
 FROM ${NODE_IMAGE}
 ENV NODE_ENV=production \
     DD_HOST=0.0.0.0 \

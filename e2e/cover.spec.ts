@@ -9,6 +9,7 @@
  * as a PNG both ways.
  */
 import type { BrowserContext, Page, Request } from '@playwright/test';
+import { COVER_FILES } from '../scripts/check-page.ts';
 import { coverMarkers } from '../scripts/cover-check.ts';
 import {
   CHUNK_SIZE,
@@ -85,17 +86,11 @@ function recordRequests(page: Page): string[] {
 
 const after = (page: Page) => page.locator('[data-size="after"]');
 
-/** The cover's files and the app's, by their cover names: all a browser asks for but the API. */
-const PAGE_FILES = [
-  '/',
-  '/compress.js',
-  '/compress.css',
-  '/icon.svg',
-  '/worker.js',
-  `/${COVER_APP_SCRIPT}`,
-  `/${COVER_APP_STYLES}`,
-  `/${COVER_DOWNLOAD_WORKER}`,
-];
+/**
+ * The cover's files and the app's, by their cover names: all a browser asks for but the API. The
+ * page check's (M15), so the cover list names every file an exchange loads.
+ */
+const PAGE_FILES = COVER_FILES.map(({ name }) => (name === 'index.html' ? '/' : `/${name}`));
 const ID = '[A-Za-z0-9_-]+';
 /** The cover table's routes, as patterns, by name. */
 const API_PATTERNS = Object.entries(COVER_ROUTES).map(([name, route]) => {

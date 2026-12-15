@@ -36,6 +36,9 @@ repository has an nginx config, a Compose file and the full guide:
   `latest`. Images for linux/amd64 and linux/arm64.
 - Without Docker: each GitHub release also carries `dead-drop.mjs`, the server and the page in one file
   that the host's Node.js 24 or later runs.
+- Each release lists its page's hashes (`dead-drop-page.sha256`), the same in both images and the single
+  file, and carries `check-page.ts`, which checks the page an instance serves against them:
+  [docs/INSTALL.md §7.2](https://github.com/andreynovikov/dead-drop/blob/main/docs/INSTALL.md#72-the-page-against-its-release).
 
 ## License
 

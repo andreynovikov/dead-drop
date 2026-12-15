@@ -1,7 +1,8 @@
 /**
  * Runs the built single file (dist/dead-drop.mjs, from `npm run build:bundle`) as a server would:
  * copied alone into a temporary folder outside the checkout, and started from another folder. Part
- * of `npm run test:e2e:bundle`, before the Playwright suite runs against the same file.
+ * of `npm run test:e2e:bundle`, before the Playwright suite runs against the same file. The page
+ * check (scripts/check-page.ts) runs against it with the lists built beside it, in both modes.
  *
  *   node scripts/smoke-bundle.ts
  */
@@ -13,6 +14,7 @@ import { access, chmod, copyFile, mkdtemp, readdir, readFile, rm, stat } from 'n
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { checkPage, LIST_NAMES, type Mode, networkRequests } from './check-page.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const built = resolve(root, 'dist/dead-drop.mjs');
@@ -22,6 +24,28 @@ const pkg = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8')) as
 };
 
 const step = (text: string) => console.log(`smoke-bundle: ${text}`);
+
+/** The page check against `url`, with the list built beside the file; asserts a pass. */
+async function pageCheck(url: string, mode: Mode, cookie?: string): Promise<void> {
+  const name = LIST_NAMES[mode];
+  const text = await readFile(resolve(root, 'dist', name), 'utf8');
+  assert.match(text, /^([0-9a-f]{64} {2}\S+\n)+$/, `${name} is in sha256sum format`);
+  const report: string[] = [];
+  const net = networkRequests();
+  try {
+    const status = await checkPage({
+      url,
+      list: { text, name },
+      ...(cookie !== undefined && { cookie }),
+      request: net.request,
+      print: (line) => report.push(line),
+    });
+    assert.equal(status, 0, report.join('\n'));
+    assert.ok(!report.some((line) => line.startsWith('skip')), report.join('\n'));
+  } finally {
+    net.close();
+  }
+}
 
 // What the build promises: an executable file, and its checksum beside it.
 assert.equal((await stat(built)).mode & 0o777, 0o755, 'the bundle is executable');
@@ -142,6 +166,9 @@ try {
   );
   assert.equal((await fetch(new URL('package.json', url))).status, 404);
 
+  step('the page check passes, with the page list built beside the file');
+  await pageCheck(url, 'page');
+
   server.kill('SIGTERM');
   const [code] = await exited;
   await drained;
@@ -154,6 +181,35 @@ try {
     [],
     'no warnings or errors',
   );
+  step('cover mode: the page check passes, with the cover list and the cover cookie');
+  const cover = spawn(process.execPath, [bundle, 'serve'], {
+    cwd: elsewhere,
+    env: envWith({ DD_PORT: '0', DD_COVER: 'on' }),
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const coverExited = once(cover, 'exit');
+  try {
+    const coverUrl = await new Promise<string>((resolve, reject) => {
+      createInterface({ input: cover.stdout }).on('line', (line) => {
+        const entry = JSON.parse(line) as { event?: string; url?: string };
+        if (entry.event === 'server.started') resolve(entry.url ?? '');
+      });
+      coverExited.then(() => reject(new Error('the cover-mode server stopped before it started')));
+    });
+    // A valid key check sets the cover cookie (M13), as it does for a browser.
+    const check = await fetch(new URL('account', coverUrl), {
+      method: 'POST',
+      headers: { 'x-api-key': added.stdout.trim(), origin: new URL(coverUrl).origin },
+    });
+    assert.equal(check.status, 200);
+    const cookie = check.headers.get('set-cookie')?.split(';')[0];
+    assert.match(cookie ?? '', /^sid=/);
+    await pageCheck(coverUrl, 'cover', cookie);
+  } finally {
+    cover.kill('SIGTERM');
+    await coverExited;
+  }
+
   step(`all good (SHA-256 ${sha256})`);
 } finally {
   await rm(home, { recursive: true, force: true });

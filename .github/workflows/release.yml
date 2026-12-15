@@ -3,12 +3,15 @@
 #
 #   1. version: the tag must name the version package.json carries, or nothing else runs.
 #   2. test:    the whole CI workflow (ci.yml).
-#   3. image:   builds linux/amd64 and linux/arm64 and pushes them to Docker Hub, with provenance
+#   3. bundle:  builds the single file, dist/dead-drop.mjs, and its SHA-256, and the page's lists
+#               (M15), dist/dead-drop-page.sha256 and dist/dead-drop-cover.sha256 (no write access).
+#   4. image:   builds linux/amd64 and linux/arm64 and pushes them to Docker Hub, with provenance
 #               and an SBOM. Tags: 1.2.3, 1.2, 1 and latest (1.2.3-rc.1 only for a prerelease; no
-#               1 while the major version is 0).
-#   4. bundle:  builds the single file, dist/dead-drop.mjs, and its SHA-256 (no write access).
+#               1 while the major version is 0). Each platform's page must be the page the lists
+#               name, byte for byte: as built before the push, and as pushed after it.
 #   5. release: a GitHub release with the pull command, the digest, the single file and its
-#               checksum attached, and the commits since the previous tag.
+#               checksum, the page's lists and scripts/check-page.ts attached, and the commits
+#               since the previous tag.
 #   6. overview: docs/DOCKERHUB.md becomes the Docker Hub repository's overview, with the short
 #               description below (not for a prerelease). The GitHub release doesn't wait for it.
 #
@@ -77,7 +80,7 @@ jobs:
 
   image:
     name: image
-    needs: [version, test]
+    needs: [version, test, bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment:
@@ -95,6 +98,26 @@ jobs:
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundle
+          path: ${{ runner.temp }}/bundle
+      # The page each platform's image will serve (the Dockerfile's `page` stage) is the page the
+      # lists name, which the single file serves too (M15). The push below reuses these layers.
+      - name: Check each platform's page against the lists
+        env:
+          PAGE: ${{ runner.temp }}/page
+          LISTS: ${{ runner.temp }}/bundle
+        run: |
+          docker buildx build --target page --platform linux/amd64,linux/arm64 \
+            --output "type=local,dest=$PAGE" .
+          for platform in linux_amd64 linux_arm64; do
+            node scripts/page-lists.ts --check "$PAGE/$platform" "$LISTS"
+          done
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ env.DOCKERHUB_USERNAME }}
@@ -128,6 +151,21 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           provenance: mode=max
           sbom: true
+      # The same, as pushed. Should this fail, the image is out but the release isn't made.
+      - name: Check each platform's pushed page against the lists
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          PAGE: ${{ runner.temp }}/pushed
+          LISTS: ${{ runner.temp }}/bundle
+        run: |
+          for platform in linux/amd64 linux/arm64; do
+            docker pull --quiet --platform "$platform" "$IMAGE@$DIGEST" > /dev/null
+            container=$(docker create --platform "$platform" "$IMAGE@$DIGEST")
+            mkdir -p "$PAGE/$platform"
+            docker cp "$container:/app/web/dist/." "$PAGE/$platform"
+            docker rm "$container" > /dev/null
+            node scripts/page-lists.ts --check "$PAGE/$platform" "$LISTS"
+          done
 
   # The single file (M10), built where nothing can write to the repository; the release job only
   # attaches it.
@@ -152,6 +190,8 @@ jobs:
           path: |
             dist/dead-drop.mjs
             dist/dead-drop.mjs.sha256
+            dist/dead-drop-page.sha256
+            dist/dead-drop-cover.sha256
           if-no-files-found: error
           retention-days: 1
 
@@ -203,6 +243,26 @@ jobs:
             echo
             echo "SHA-256: \`$sha256\`"
             echo
+            echo '## Web page'
+            echo
+            echo 'The page every install of this release serves, file by file, in `dead-drop-page.sha256`, and'
+            echo 'in cover mode (`DD_COVER=on`) in `dead-drop-cover.sha256`. Check what an instance serves with'
+            echo '`check-page.ts`, which Node.js 24 or later runs alone (docs/INSTALL.md §7.2):'
+            echo
+            echo '```sh'
+            echo 'node check-page.ts https://drop.example.org/'
+            echo '```'
+            echo
+            echo '```'
+            cat "$BUNDLE/dead-drop-page.sha256"
+            echo '```'
+            echo
+            echo 'In cover mode:'
+            echo
+            echo '```'
+            cat "$BUNDLE/dead-drop-cover.sha256"
+            echo '```'
+            echo
             echo "## Changes${previous:+ since $previous}"
             echo
             git log --no-merges --format='- %s' "${previous:+$previous..}$GITHUB_REF_NAME"
@@ -218,7 +278,9 @@ jobs:
           if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Dead Drop $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}" \
-            "$RUNNER_TEMP/bundle/dead-drop.mjs" "$RUNNER_TEMP/bundle/dead-drop.mjs.sha256"
+            "$RUNNER_TEMP/bundle/dead-drop.mjs" "$RUNNER_TEMP/bundle/dead-drop.mjs.sha256" \
+            "$RUNNER_TEMP/bundle/dead-drop-page.sha256" "$RUNNER_TEMP/bundle/dead-drop-cover.sha256" \
+            scripts/check-page.ts
 
   overview:
     name: overview

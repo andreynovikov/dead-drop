@@ -39,7 +39,12 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
   it, so the release commit carries it too; a prerelease leaves the page alone.
   `.github/workflows/release.yml` refuses a tag that doesn't match `package.json`, runs CI, pushes the image
   (linux/amd64, linux/arm64) to Docker Hub as `andreygnovikov/dead-drop` and creates the GitHub release,
-  with the single file and its SHA-256 attached (built in a job without write access).
+  with the single file and its SHA-256 attached (built in a job without write access). Beside them go the
+  page's lists (M15: `dead-drop-page.sha256`, and `dead-drop-cover.sha256` for cover mode, which
+  `build:bundle` writes) and `scripts/check-page.ts`. Before the push, the image job exports each platform's
+  page (the Dockerfile's `page` stage) and checks it against the lists (`scripts/page-lists.ts --check`);
+  after the push, it checks the pushed images' `/app/web/dist` the same way. A mismatch stops the run before
+  the GitHub release.
   It also publishes `docs/DOCKERHUB.md` as the Docker Hub overview (not for a prerelease), so edit the
   overview there, never on Docker Hub. The release commit is a commit like any other: it needs the user's approval.
   If the release run fails before it publishes anything, fix it on `main` and move the tag onto the fix
@@ -55,6 +60,11 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
   and `.npmrc` sets `engine-strict`, so `npm ci` refuses one too.
 - **Zero runtime npm dependencies.** `dependencies` in `package.json` must stay empty. Use `node:*`
   built-ins (`http`, `crypto`, `fs`, `node:test`) and WebCrypto in the browser.
+- **The web build takes no settings from tsconfig files:** `scripts/build-web.ts` gives esbuild the ones
+  that change its output (`tsconfigRaw`: `strict`, which starts each classic script with "use strict"), so
+  the page is the same bytes from a checkout, the image (whose build context has no tsconfig) and the single
+  file, and each release's lists hold for all three (M15). Change them there and in `tsconfig.base.json`
+  together.
 - Dev-only tools (pinned exact versions): `typescript` (7.x, type checking only), `esbuild` (browser bundle),
   `@biomejs/biome` (lint + format), `@playwright/test`, `@types/node`.
 - Playwright's version is pinned exactly, and each version needs its own browser builds in
@@ -67,21 +77,21 @@ permissive ones (MIT, BSD, ISC, Apache-2.0) are fine with their notices kept; GP
 
 ## Scripts
 
-| Command                           | What it does                                                                               |
-| --------------------------------- | ------------------------------------------------------------------------------------------ |
-| `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080                |
-| `npm run build`                   | Production bundles into `web/dist`: `app.js`, `pow-worker.js`, `sw.js`, and `cover/` (M13) |
-| `npm run build:bundle`            | The single file `dist/dead-drop.mjs` and its `.sha256`: server and page, for Node 24+      |
-| `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                        |
-| `npm run typecheck`               | `tsc` over 4 configs: base (server, core, tests), web (DOM), worker (WebWorker), e2e       |
-| `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                       |
-| `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                                |
-| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310–4312)           |
-| `npm run test:e2e:docker`         | Builds the image `dead-drop:e2e`, then runs the same suite against containers of it        |
-| `npm run test:e2e:bundle`         | Builds the single file, smoke-runs it, then the Playwright suite against it                |
-| `npm run test:e2e:nginx`          | The same, with each container behind nginx (the shipped configs, HTTPS), plus nginx.spec   |
-| `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                             |
-| `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout       |
+| Command                           | What it does                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `npm run dev`                     | esbuild watch → `web/dist` + server with `--watch` on http://127.0.0.1:8080                        |
+| `npm run build`                   | Production bundles into `web/dist`: `app.js`, `pow-worker.js`, `sw.js`, and `cover/` (M13)         |
+| `npm run build:bundle`            | The single file `dist/dead-drop.mjs`, its `.sha256`, and the page's lists (M15)                    |
+| `npm start`                       | `node server/cli.ts serve` (needs `npm run build` first for the UI)                                |
+| `npm run typecheck`               | `tsc` over 4 configs: base (server, core, tests), web (DOM), worker (WebWorker), e2e               |
+| `npm run lint` / `npm run format` | Biome check / Biome check with fixes                                                               |
+| `npm test`                        | Unit + integration tests: `node --test "test/**/*.test.ts"`                                        |
+| `npm run test:e2e`                | Builds, then runs Playwright on 4 projects (starts its own servers on 4310–4312)                   |
+| `npm run test:e2e:docker`         | Builds `web/dist` and the image `dead-drop:e2e`, then runs the same suite against containers of it |
+| `npm run test:e2e:bundle`         | Builds the single file, smoke-runs it, then the Playwright suite against it                        |
+| `npm run test:e2e:nginx`          | The same, with each container behind nginx (the shipped configs, HTTPS), plus nginx.spec           |
+| `npm run check`                   | typecheck + lint + test. **Must be green before every commit**                                     |
+| `npm run -s keys -- <args>`       | Upload-key CLI (`add`, `list`, `revoke`, `help`); `-s` keeps npm's banner off stdout               |
 
 ## Folder structure
 
@@ -149,8 +159,10 @@ scripts/           build-web.ts, cover-check.ts (the cover's files name nothing:
                    dev.ts, smoke-uploads.ts (20 parallel uploads against any server),
                    e2e-nginx.ts (makes the test certificate, then runs Playwright for test:e2e:nginx),
                    build-bundle.ts and smoke-bundle.ts (the single file, and a run of it outside the checkout),
-                   stamp-landing.ts (npm version's hook: the release onto the demo's landing page)
-dist/              The single file and its checksum (git-ignored)
+                   stamp-landing.ts (npm version's hook: the release onto the demo's landing page),
+                   check-page.ts (M15: checks an instance's page against a release's list; one file, node:
+                   built-ins only, attached to each release), page-lists.ts (the lists, from web/dist)
+dist/              The single file, its checksum, and the page's lists (git-ignored)
 docs/              PLAN.md (the design, decisions and milestones), INSTALL.md (the operator guide),
                    DOCKERHUB.md (the Docker Hub overview, published by release.yml), prompt.txt (the
                    brief the project was built from)
@@ -158,10 +170,13 @@ deploy/            nginx/dead-drop.conf (a site of its own), nginx/dead-drop-pat
                    (under a path of an existing site), systemd/dead-drop.service, docker-compose.example.yml
   demo/            The public demo at dead-drop.space (its README.md): Compose file with low limits, the
                    landing page (site/), its nginx config, and the daily rotation of the public upload key
-Dockerfile         Multi-stage: esbuild in the build stage; the runtime image has no node_modules.
+Dockerfile         Multi-stage: esbuild in the build stage; `page` holds only the built page, for the release's
+                   check (M15); the runtime image has no node_modules.
 .dockerignore      An allowlist, so data/, .env and test output never enter the build context
+.gitattributes     LF in every checkout: the page's static files are copied byte for byte (M15)
 .github/           workflows/ci.yml (check + the 4 e2e modes, on main and pull requests), workflows/release.yml
-                   (on a v* tag: CI, the image to Docker Hub, a GitHub release with the single file), dependabot.yml
+                   (on a v* tag: CI, the image to Docker Hub, a GitHub release with the single file and the
+                   page's lists), dependabot.yml
 ```
 
 ## Layering rules (enforced by `test/unit/boundaries.test.ts`)
@@ -271,6 +286,16 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   (`UnknownPath`): a logged URL replayed must find nothing. The config travels in the cover page's
   settings `<meta>`, never from a route. The PNG reader accepts only the exact PNG its writer makes; keep
   it byte-strict.
+- **The page check (M15):** each release lists every file a browser loads of the page, by its SHA-256, and
+  `scripts/check-page.ts` compares an instance with that list. So the page's files stay the same bytes on
+  every instance and for every request: nothing per instance or per request in them (the cover page's
+  settings `<meta>` is the one exception, and the check empties exactly it), no nonce in the CSP. A change
+  that makes the browser load another file (a chunk, a font, a second worker) changes, in the same commit,
+  the tool's file sets (`PAGE_FILES`, `COVER_FILES` in `scripts/check-page.ts`), from which the lists, the
+  smoke test and the e2e specs take theirs; `scripts/page-lists.ts` fails on a built file no list names,
+  and `e2e/page-check.spec.ts` on a file an exchange loads that the page list leaves out. `check-page.ts`
+  stays one file that imports only `node:` built-ins (a unit test checks), short enough to read before
+  running it.
 - **The operator's details (M17, `DD_OPERATOR_*`)** are the operator's own text and links, shown in the
   page's footer. The page draws the name only as text (`h()`, isolated in its sentence), and a link only
   if `shared/operator.ts` passes it as the server sent it: `https:`, and for the contact also `mailto:`.
