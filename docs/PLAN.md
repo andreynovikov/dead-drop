@@ -23,6 +23,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M13 — Cover mode: the domain shows an image compressor, and every way in is a picture
 - [x] M14 — Cover traffic: URLs and chunks like the compressor's, for proxies that log URLs
 - [ ] M15 — Page check: each release lists its page's hashes, and a tool checks an instance against them
+- [ ] M16 — Smoke test in cover mode: `scripts/smoke-uploads.ts --cover` checks an instance with `DD_COVER=on`
 
 ---
 
@@ -492,6 +493,15 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
   - Mutation: one byte changed in a served `app.js`, a 304 taken as a pass on the first visit, a redirect followed, a version put into the list's URL unchecked, the returning-visit pass skipped, a CSP rule that accepts `'unsafe-inline'`, and `build-web.ts` without `tsconfigRaw` each fail a test.
 - **Out of scope:** checking the page a given visitor got, since only that visitor's browser holds those bytes (its responses, saved from the network panel or as a HAR, could feed the tool later, once each browser's export is known to keep them exactly); a browser extension that checks every load; Subresource Integrity, whose hashes come from the same server; signatures, attestations or a transparency log for the list (code signing has been out of scope since M10); checking the server's own code; lists for releases before M15's; telling browsers to drop what a compromise left (`Clear-Site-Data`), which needs research, since a browser held by an altered worker may never ask the server again.
 - **Done when** `npm run check` and the four e2e modes pass, a list rebuilt from a clean checkout in another folder comes out the same, the page check passes against a local two-platform export of the `page` stage, and README, AGENTS.md, INSTALL.md, `docs/DOCKERHUB.md`, §2 and §7 are updated. The release job's own check is confirmed by the first release after it, as a follow-up.
+
+### M16 — Smoke test in cover mode (added 2026-12-15)
+
+- **Whom it helps:** whoever runs an instance with `DD_COVER=on`. `scripts/smoke-uploads.ts` speaks only the plain API (`PLAIN_API`, M14), so against a covered instance its first request, the config, finds a 404, and INSTALL.md §8.8 offers only a check by hand in a browser. After an upgrade, a restore or a move to another host, a covered instance gets no check that a drop opens and takes files, short of someone trying it with a picture.
+- **What:** `--cover` makes the script speak cover mode. Its `ApiClient` gets `COVER_API` (the cover's paths, `x-api-key`, every chunk a PNG both ways), and the public config comes from the cover's page instead of `GET /api/v1/config`: the script fetches the root, takes its one settings element (`COVER_SETTINGS_META`) and reads it with the page's own reader, `readSettings()` (`web/src/cover/settings.ts`). A page without exactly one such element, or one `readSettings()` refuses, fails the run before any upload. Everything else stays: one drop, the per-client `X-Real-IP` on every request (1.1.0), uploads published or refused with a quota code, the listing, the files deleted unless `--keep`, the exit status. Without `--cover`, a 404 from the config says that the instance may be in cover mode and to add `--cover`. The script doesn't guess the mode, so a run says which API it tested.
+- **Not in it:** the cover's page and the app's files behind the cover cookie, which are the browser's and M13's e2e tests'; key and drop pictures, which the CLI and the page draw (M12).
+- **Docs:** INSTALL.md §7, in the smoke test's paragraph (`--cover` for an instance in cover mode), and §8.8's "To check it", before the check by hand; the README's smoke test paragraph.
+- **Tests:** `test/integration/smoke-uploads.test.ts`, against `startTestServer()` with `DD_COVER=on`: with `--cover` the run passes and publishes what the quota allows, every request goes to the cover's paths (none below `/api/`) and carries `X-Real-IP`; without it the run fails with the hint, before any upload; a page whose settings element is missing, doubled or unreadable fails before any upload. Mutation: the plain dialect under `--cover`, and the config read from `/api/v1/config` in cover mode, each fail a test.
+- **Done when** `npm run check` passes, the script passes with `--cover` against a container of the image with `DD_COVER=on` (straight at the app, as §7 runs it), and INSTALL.md and the README are updated.
 
 ---
 
