@@ -7,19 +7,30 @@
  * must hold exactly what was published. The files are deleted afterwards (unless --keep).
  *
  *   SMOKE_UPLOAD_KEY=ddk_… node scripts/smoke-uploads.ts http://127.0.0.1:8080 \
- *     [--uploads 20] [--size 1MB] [--expect-published N] [--keep]
+ *     [--uploads 20] [--size 1MB] [--expect-published N] [--keep] [--cover]
  *
- * The key comes from the environment so it never shows in a process list.
+ * --cover speaks cover mode (DD_COVER=on, M16): the cover's API (COVER_API: its paths, its key
+ * header, every chunk a PNG both ways), and the config from the cover's page, which carries it in
+ * its settings element, read as the page reads it. The script doesn't guess the mode: the report
+ * says which API it tested, and without --cover a covered instance's 404 for the config says to
+ * add it. The key comes from the environment so it never shows in a process list.
  */
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseBytes } from '../server/lib/units.ts';
-import type { ErrorCode } from '../shared/contract.ts';
+import {
+  COVER_API,
+  COVER_SETTINGS_META,
+  type ErrorCode,
+  PLAIN_API,
+  type PublicConfig,
+} from '../shared/contract.ts';
 import { ApiClient, ApiClientError, type Fetch } from '../web/src/core/api.ts';
 import { checkPassword, generateCode } from '../web/src/core/password.ts';
 import { DropSession } from '../web/src/core/session.ts';
 import { uploadFile } from '../web/src/core/upload.ts';
+import { readSettings } from '../web/src/cover/settings.ts';
 
 const QUOTA_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   'QUOTA_DROP_BYTES',
@@ -37,10 +48,14 @@ export interface SmokeOptions {
   readonly size: number;
   /** Leave the files in the drop (by default they're deleted at the end). */
   readonly keep?: boolean;
+  /** Speak cover mode (DD_COVER=on): its API, and the config from its page (M16). */
+  readonly cover?: boolean;
   readonly fetch?: Fetch;
 }
 
 export interface SmokeReport {
+  /** Which API the run tested. */
+  readonly mode: 'plain' | 'cover';
   readonly published: number;
   /** Uploads refused with a quota error, by code. */
   readonly refused: Readonly<Record<string, number>>;
@@ -65,14 +80,16 @@ export async function smokeUploads(options: SmokeOptions): Promise<SmokeReport> 
       headers.set('x-real-ip', ip);
       return baseFetch(input, { ...init, headers });
     };
-  const configApi = new ApiClient({ baseUrl: options.baseUrl, fetch: fromIp(address(0)) });
-  const config = await configApi.config();
+  const dialect = options.cover ? COVER_API : PLAIN_API;
+  const config = options.cover
+    ? await coverConfig(options.baseUrl, fromIp(address(0)))
+    : await plainConfig(options.baseUrl, fromIp(address(0)));
   const check = checkPassword(generateCode());
   if (!check.ok) throw new Error('generated code was refused');
 
   const sessions = await Promise.all(
     Array.from({ length: options.uploads }, (_, i) => {
-      const api = new ApiClient({ baseUrl: options.baseUrl, fetch: fromIp(address(i)) });
+      const api = new ApiClient({ baseUrl: options.baseUrl, fetch: fromIp(address(i)), dialect });
       return DropSession.open(api, config, check.password);
     }),
   );
@@ -107,12 +124,53 @@ export async function smokeUploads(options: SmokeOptions): Promise<SmokeReport> 
   const { usage } = await first.refresh();
   if (!options.keep && usage.files > 0) await first.deleteAll(options.key);
   return {
+    mode: options.cover ? 'cover' : 'plain',
     published,
     refused,
     failed,
     listed: { files: usage.files, bytes: usage.bytes },
     seconds: (Date.now() - started) / 1000,
   };
+}
+
+/** The config from `GET /api/v1/config`; a 404 there is what a covered instance answers. */
+async function plainConfig(baseUrl: string, fetchFn: Fetch): Promise<PublicConfig> {
+  try {
+    return await new ApiClient({ baseUrl, fetch: fetchFn }).config();
+  } catch (err) {
+    if (err instanceof ApiClientError && err.status === 404) {
+      throw new Error(
+        `${baseUrl} answers 404 for the config: if it runs in cover mode (DD_COVER=on), add --cover`,
+      );
+    }
+    throw err;
+  }
+}
+
+/**
+ * The config from the cover's page (M14), as the page reads it: its one settings element's
+ * content, through readSettings(). Anything else fails the run before an upload starts.
+ */
+export async function coverConfig(baseUrl: string, fetchFn: Fetch): Promise<PublicConfig> {
+  const root = `${baseUrl.replace(/\/+$/, '')}/`;
+  let res: Response;
+  try {
+    res = await fetchFn(root, { method: 'GET' });
+  } catch (err) {
+    throw new Error(`${root} is out of reach: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const html = await res.text();
+  if (!res.ok) throw new Error(`${root} answers ${res.status}, not the cover's page`);
+  const elements = html.match(new RegExp(`<meta[^>]*\\bname="${COVER_SETTINGS_META}"[^>]*>`, 'g'));
+  if (elements?.length !== 1) {
+    throw new Error(
+      `${root} holds ${elements?.length ?? 0} settings elements, not one: is it in cover mode?`,
+    );
+  }
+  const content = /\bcontent="([^"]*)"/.exec(elements[0] ?? '')?.[1];
+  const config = readSettings(content);
+  if (!config) throw new Error(`the settings on ${root} can't be read as the page reads them`);
+  return config;
 }
 
 /** What must hold after any run; returns the broken rules (empty when the run passed). */
@@ -148,6 +206,7 @@ async function main(): Promise<number> {
       size: { type: 'string', default: '1MB' },
       'expect-published': { type: 'string' },
       keep: { type: 'boolean', default: false },
+      cover: { type: 'boolean', default: false },
     },
   });
   const [baseUrl] = positionals;
@@ -161,7 +220,14 @@ async function main(): Promise<number> {
   const uploads = Number(values.uploads);
   const size = parseBytes(values.size);
   const expect = values['expect-published'];
-  const report = await smokeUploads({ baseUrl, key, uploads, size, keep: values.keep });
+  const report = await smokeUploads({
+    baseUrl,
+    key,
+    uploads,
+    size,
+    keep: values.keep,
+    cover: values.cover,
+  });
   process.stdout.write(`${JSON.stringify(report)}\n`);
   const problems = smokeProblems(report, {
     uploads,

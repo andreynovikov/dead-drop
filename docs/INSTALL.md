@@ -495,7 +495,10 @@ dead-drop keys revoke smoke
 ```
 
 It opens one drop from 20 simulated clients, races 20 uploads against the key's 10 MB quota, checks that
-exactly 10 were stored, and deletes them. Exit code 0 means it passed.
+exactly 10 were stored, and deletes them. Exit code 0 means it passed. In cover mode
+([§8.8](#88-cover-mode)) add `--cover`: the test then speaks the compressor's API and takes the settings from
+its page, as the page does. Without it, a covered instance's "404" for the config says so. The report names
+the API it tested (`"mode":"cover"`).
 
 ### 7.2 The page against its release
 
@@ -775,8 +778,9 @@ Before you turn it on:
 To check it: `/healthz` answers only where `/status` does ([§11](#11-troubleshooting)), so with Docker run
 it inside the container (`… exec dead-drop wget -qO- http://127.0.0.1:8080/healthz`), and with systemd
 `curl -s http://127.0.0.1:8080/healthz`. `https://YOUR.DOMAIN/healthz` and
-`https://YOUR.DOMAIN/api/v1/config` are 404s, and `https://YOUR.DOMAIN/` is the compressor. Then choose a key
-picture on the page, make a drop picture, upload a file, and open the picture in another browser. To check
+`https://YOUR.DOMAIN/api/v1/config` are 404s, and `https://YOUR.DOMAIN/` is the compressor. The smoke test
+([§7.1](#71-the-first-run)) with `--cover` checks that a drop opens and takes files, straight at the app as
+there. Then, by hand, choose a key picture on the page, make a drop picture, upload a file, and open the picture in another browser. To check
 the page against its release, give the page check the release and the cookie
 ([§7.2](#72-the-page-against-its-release)).
 

@@ -200,6 +200,7 @@ To check a deployment end to end, `scripts/smoke-uploads.ts` (run from a checkou
 uploads into it from 20 simulated clients at once, with a key you add for the purpose, then checks that the
 quotas held and deletes its files. Point it at the app itself, not at nginx: the clients are told apart by
 `X-Real-IP`, which nginx replaces. Under a base path, include it in the URL (`http://127.0.0.1:8080/drop`).
+In cover mode, add `--cover`: it then speaks the compressor's API and reads the settings from its page.
 
 ```sh
 SMOKE_UPLOAD_KEY=ddk_… node scripts/smoke-uploads.ts http://127.0.0.1:8080 --uploads 20 --size 1MB

@@ -156,7 +156,7 @@ e2e/               Playwright specs, plus server.ts (starts a test server), env.
                    global-setup.ts (with Docker, waits for the host's network to settle) and
                    nginx-config.ts (the configs for test:e2e:nginx, made from deploy/nginx/)
 scripts/           build-web.ts, cover-check.ts (the cover's files name nothing: run after every build),
-                   dev.ts, smoke-uploads.ts (20 parallel uploads against any server),
+                   dev.ts, smoke-uploads.ts (20 parallel uploads against any server; --cover in cover mode),
                    e2e-nginx.ts (makes the test certificate, then runs Playwright for test:e2e:nginx),
                    build-bundle.ts and smoke-bundle.ts (the single file, and a run of it outside the checkout),
                    stamp-landing.ts (npm version's hook: the release onto the demo's landing page),

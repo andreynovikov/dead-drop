@@ -23,7 +23,7 @@ Status: **approved 2026-12-07**. Work proceeds one milestone per session: tick t
 - [x] M13 — Cover mode: the domain shows an image compressor, and every way in is a picture
 - [x] M14 — Cover traffic: URLs and chunks like the compressor's, for proxies that log URLs
 - [x] M15 — Page check: each release lists its page's hashes, and a tool checks an instance against them
-- [ ] M16 — Smoke test in cover mode: `scripts/smoke-uploads.ts --cover` checks an instance with `DD_COVER=on`
+- [x] M16 — Smoke test in cover mode: `scripts/smoke-uploads.ts --cover` checks an instance with `DD_COVER=on`
 - [x] M17 — Operator details: an optional name and links to a privacy notice, an imprint and a contact, in the page's footer
 
 ---
@@ -518,6 +518,7 @@ Every milestone ends with: `npm run check` green, plus `npm run test:e2e` where 
 - **Docs:** INSTALL.md §7, in the smoke test's paragraph (`--cover` for an instance in cover mode), and §8.8's "To check it", before the check by hand; the README's smoke test paragraph.
 - **Tests:** `test/integration/smoke-uploads.test.ts`, against `startTestServer()` with `DD_COVER=on`: with `--cover` the run passes and publishes what the quota allows, every request goes to the cover's paths (none below `/api/`) and carries `X-Real-IP`; without it the run fails with the hint, before any upload; a page whose settings element is missing, doubled or unreadable fails before any upload. Mutation: the plain dialect under `--cover`, and the config read from `/api/v1/config` in cover mode, each fail a test.
 - **Done when** `npm run check` passes, the script passes with `--cover` against a container of the image with `DD_COVER=on` (straight at the app, as §7 runs it), and INSTALL.md and the README are updated.
+- **As built** (2026-12-15): `smokeUploads()` takes `cover`, and its report a `mode` (`"plain"` or `"cover"`), which the script prints with the rest. `coverConfig()` (exported) fetches the root with the first client's `X-Real-IP`, counts the `<meta>` elements whose `name` is the settings element's, requires exactly one, and hands its `content` to `readSettings()`; a status other than 2xx fails too. Without `--cover`, a 404 for the config fails with "… answers 404 for the config: if it runs in cover mode (DD_COVER=on), add --cover". The tests answer the broken pages through the script's `fetch`: the element missing, doubled, holding base64url of `{}` and holding something else; each stops the run after the one request for the page. Checked against a container of the image with `DD_COVER=on`, straight at its published port: 10 published, 10 refused with `QUOTA_KEY_LIVE`, the files deleted, no warning in the server's log; without `--cover`, the hint and exit 1. Both mutations fail a test.
 
 ### M17 — Operator details (added 2026-12-15)
 
