@@ -1,7 +1,9 @@
 # Dead Drop without Docker: the single file /opt/dead-drop/dead-drop.mjs (from a GitHub release, or
 # `npm run build:bundle` in a checkout) run by Node 24 or later from the distribution or NodeSource,
 # data in /var/lib/dead-drop. Settings go in /etc/dead-drop/env as DD_*=value lines (see
-# docs/INSTALL.md §8). From a checkout instead (`npm ci && npm run build` done in /opt/dead-drop):
+# docs/INSTALL.md §8), or in a YAML file named there with DD_CONFIG=/etc/dead-drop/config.yaml
+# (§8.10), whose host, port and data_dir the three Environment= lines below override. From a
+# checkout instead (`npm ci && npm run build` done in /opt/dead-drop):
 # ExecStart=/usr/bin/node /opt/dead-drop/server/cli.ts serve
 #
 #   sudo useradd --system --home-dir /var/lib/dead-drop --shell /usr/sbin/nologin dead-drop

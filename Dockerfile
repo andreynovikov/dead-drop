@@ -48,9 +48,11 @@ RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
 USER node
 VOLUME /data
 EXPOSE 8080
-# /healthz lives under DD_BASE_PATH like everything else ('/drop' and '/drop/' alike). busybox's
-# wget, rather than a second Node process every 30 s (review I3).
+# The root's /healthz, which answers the machine itself whatever the base path, so the check
+# needn't know whether DD_BASE_PATH or the settings file set one (M18). DD_PORT is the image's
+# own, which a settings file can't override. busybox's wget, rather than a second Node process
+# every 30 s (review I3).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -q -T 4 -O /dev/null "http://127.0.0.1:${DD_PORT}${DD_BASE_PATH%/}/healthz" || exit 1
+  CMD wget -q -T 4 -O /dev/null "http://127.0.0.1:${DD_PORT}/healthz" || exit 1
 ENTRYPOINT ["dead-drop"]
 CMD ["serve"]

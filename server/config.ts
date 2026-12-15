@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   MAX_KDF_ITERATIONS,
@@ -10,13 +11,17 @@ import { parseCidrList } from './lib/ip.ts';
 import type { LogLevel } from './lib/logger.ts';
 import { RUNTIME, type Runtime } from './lib/runtime.ts';
 import { parseBytes, parseDuration } from './lib/units.ts';
+import { parseYaml, YamlError } from './lib/yaml.ts';
 
 /** Where the page comes from: a folder (DD_WEB_DIR), or the files built into the single file (M10). */
 export type WebSource =
   | { readonly kind: 'folder'; readonly dir: string }
   | { readonly kind: 'embedded'; readonly files: ReadonlyMap<string, Uint8Array> };
 
-/** Runtime configuration from `DD_*` environment variables (docs/PLAN.md §6). */
+/**
+ * Runtime configuration from `DD_*` environment variables and the settings file `DD_CONFIG` names
+ * (docs/PLAN.md §6, M18).
+ */
 export interface Config {
   readonly host: string;
   readonly port: number;
@@ -127,26 +132,105 @@ const OPERATOR_KEYS = {
   contactUrl: 'DD_OPERATOR_CONTACT_URL',
 } as const satisfies Readonly<Record<keyof OperatorDetails, Key>>;
 
-const KNOWN_KEYS: ReadonlySet<string> = new Set(Object.keys(DEFAULTS));
+/**
+ * Each setting's key in the settings file (M18): its group, as INSTALL.md §8 groups the settings,
+ * then the variable's name in lower case without `DD_`, shortened where the group already says it.
+ */
+export const FILE_KEYS = {
+  DD_HOST: 'server.host',
+  DD_PORT: 'server.port',
+  DD_BASE_PATH: 'server.base_path',
+  DD_DATA_DIR: 'server.data_dir',
+  DD_WEB_DIR: 'server.web_dir',
+  DD_LOG_LEVEL: 'server.log_level',
+  DD_TRUSTED_PROXIES: 'server.trusted_proxies',
+  DD_MAX_FILE_BYTES: 'limits.max_file_bytes',
+  DD_MAX_DROP_BYTES: 'limits.max_drop_bytes',
+  DD_MAX_DROP_FILES: 'limits.max_drop_files',
+  DD_MAX_TOTAL_BYTES: 'limits.max_total_bytes',
+  DD_MAX_TOTAL_FILES: 'limits.max_total_files',
+  DD_MIN_FREE_BYTES: 'limits.min_free_bytes',
+  DD_MIN_FREE_PERCENT: 'limits.min_free_percent',
+  DD_KEY_DAILY_BYTES: 'limits.key_daily_bytes',
+  DD_KEY_LIVE_BYTES: 'limits.key_live_bytes',
+  DD_KEY_LIVE_FILES: 'limits.key_live_files',
+  DD_TTL_CHOICES: 'expiry.choices',
+  DD_DEFAULT_TTL: 'expiry.default',
+  DD_MAX_TTL: 'expiry.max',
+  DD_BURN_GRACE: 'expiry.burn_grace',
+  DD_PARTIAL_IDLE: 'expiry.partial_idle',
+  DD_SESSIONS_PER_IP_HOUR: 'abuse.sessions_per_ip_hour',
+  DD_EMPTY_OPENS_PER_HOUR: 'abuse.empty_opens_per_hour',
+  DD_UPLOADS_PER_IP_HOUR: 'abuse.uploads_per_ip_hour',
+  DD_ACTIVE_UPLOADS_PER_IP: 'abuse.active_uploads_per_ip',
+  DD_POW_DIFFICULTY: 'abuse.pow_difficulty',
+  DD_TICKET_TTL: 'abuse.ticket_ttl',
+  DD_COVER: 'page.cover',
+  DD_KDF_ITERATIONS: 'page.kdf_iterations',
+  DD_BLOB_FALLBACK_WARN_BYTES: 'page.blob_fallback_warn_bytes',
+  DD_OPERATOR_NAME: 'operator.name',
+  DD_OPERATOR_PRIVACY_URL: 'operator.privacy_url',
+  DD_OPERATOR_IMPRINT_URL: 'operator.imprint_url',
+  DD_OPERATOR_CONTACT_URL: 'operator.contact_url',
+} as const satisfies Readonly<Record<Key, string>>;
+
+/** The settings a file may give as a list; its items are joined with commas, as the variable's. */
+const LIST_SETTINGS: ReadonlySet<Key> = new Set(['DD_TTL_CHOICES', 'DD_TRUSTED_PROXIES']);
+
+/** The largest settings file read: far more than every setting with a comment each needs. */
+export const SETTINGS_FILE_MAX_BYTES = 64 * 1024;
+
+/** Names the settings file; not a setting itself. */
+const CONFIG_VARIABLE = 'DD_CONFIG';
+
+const KNOWN_KEYS: ReadonlySet<string> = new Set([...Object.keys(DEFAULTS), CONFIG_VARIABLE]);
 const LOG_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error'];
 
-/**
- * Reads the settings from `env`. A relative DD_DATA_DIR or DD_WEB_DIR resolves against
- * `runtime.home`: the project folder from source, the single file's folder in it (M10).
- */
+/** The settings file that was read (M18), for the startup log. */
+export interface SettingsFileInfo {
+  /** Its absolute path. */
+  readonly path: string;
+  /** The variables that overrode a setting the file holds, in FILE_KEYS order. */
+  readonly overridden: readonly Key[];
+}
+
+export interface Settings {
+  readonly config: Config;
+  readonly file: SettingsFileInfo | null;
+}
+
+/** The settings from `env` and the file it names, if any; see loadSettings. */
 export function loadConfig(env: Env = process.env, runtime: Runtime = RUNTIME): Config {
+  return loadSettings(env, runtime).config;
+}
+
+/**
+ * Reads the settings: for each, a variable in `env` that is set (even empty), then the settings
+ * file DD_CONFIG names (M18), then the default. A relative DD_CONFIG, DD_DATA_DIR or DD_WEB_DIR
+ * resolves against `runtime.home`, wherever it was set: the project folder from source, the single
+ * file's folder in it (M10).
+ */
+export function loadSettings(env: Env = process.env, runtime: Runtime = RUNTIME): Settings {
   const unknown = Object.keys(env).filter((k) => k.startsWith('DD_') && !KNOWN_KEYS.has(k));
   if (unknown.length > 0) {
     throw new ConfigError(`unknown setting(s): ${unknown.sort().join(', ')} (typo?)`);
   }
+  const file = readSettingsFile(env, runtime);
 
-  const raw = (key: Key): string => env[key] ?? DEFAULTS[key];
+  const fromFile = (key: Key): FileValue | undefined =>
+    env[key] === undefined ? file?.values.get(key) : undefined;
+  const raw = (key: Key): string => env[key] ?? fromFile(key)?.text ?? DEFAULTS[key];
+  /** The setting as it was given: its variable, or its key in the file and where. */
+  const given = (key: Key): string => {
+    const value = fromFile(key);
+    return value && file ? `${FILE_KEYS[key]} (${file.path}:${value.line})` : key;
+  };
   const field = <T>(key: Key, parse: (text: string) => T): T => {
     try {
       return parse(raw(key));
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      throw new ConfigError(`${key}: ${reason}`);
+      throw new ConfigError(`${given(key)}: ${reason}`);
     }
   };
   const int = (min: number, max: number) => (text: string) => {
@@ -179,7 +263,7 @@ export function loadConfig(env: Env = process.env, runtime: Runtime = RUNTIME): 
     host: raw('DD_HOST'),
     port: field('DD_PORT', parsePort),
     dataDir: resolve(runtime.home, raw('DD_DATA_DIR')),
-    web: webSource(env, runtime),
+    web: webSource(env.DD_WEB_DIR ?? fromFile('DD_WEB_DIR')?.text, given('DD_WEB_DIR'), runtime),
     basePath: field('DD_BASE_PATH', parseBasePath),
     cover: field('DD_COVER', (t) => {
       if (t !== 'on' && t !== 'off') throw new RangeError('must be on or off');
@@ -228,56 +312,162 @@ export function loadConfig(env: Env = process.env, runtime: Runtime = RUNTIME): 
     },
     blobFallbackWarnBytes: field('DD_BLOB_FALLBACK_WARN_BYTES', bytes(0)),
   };
-  checkConsistency(config);
-  return config;
+  checkConsistency(config, given);
+  const overridden = file
+    ? (Object.keys(FILE_KEYS) as Key[]).filter((k) => file.values.has(k) && env[k] !== undefined)
+    : [];
+  return { config, file: file && { path: file.path, overridden } };
 }
 
-function checkConsistency(c: Config): void {
+/** `given` names a setting as it was given, for the message. */
+function checkConsistency(c: Config, given: (key: Key) => string): void {
   const { limits, ttl } = c;
   const fail = (message: string): never => {
     throw new ConfigError(message);
   };
   if (limits.maxFileBytes > limits.maxDropBytes) {
-    fail('DD_MAX_FILE_BYTES exceeds DD_MAX_DROP_BYTES');
+    fail(`${given('DD_MAX_FILE_BYTES')} exceeds ${given('DD_MAX_DROP_BYTES')}`);
   }
   if (limits.maxDropBytes > limits.maxTotalBytes) {
-    fail('DD_MAX_DROP_BYTES exceeds DD_MAX_TOTAL_BYTES');
+    fail(`${given('DD_MAX_DROP_BYTES')} exceeds ${given('DD_MAX_TOTAL_BYTES')}`);
   }
   if (limits.maxDropFiles > limits.maxTotalFiles) {
-    fail('DD_MAX_DROP_FILES exceeds DD_MAX_TOTAL_FILES');
+    fail(`${given('DD_MAX_DROP_FILES')} exceeds ${given('DD_MAX_TOTAL_FILES')}`);
   }
   if (limits.maxFileBytes > limits.keyDailyBytes || limits.maxFileBytes > limits.keyLiveBytes) {
     fail(
-      'DD_MAX_FILE_BYTES exceeds a per-key quota, so a maximum-size file could never be uploaded',
+      `${given('DD_MAX_FILE_BYTES')} exceeds a per-key quota, so a maximum-size file could never be uploaded`,
     );
   }
   // Every file counts as at least MIN_FILE_CHARGE in these quotas (review M2).
-  for (const [name, value] of [
+  for (const [key, value] of [
     ['DD_MAX_DROP_BYTES', limits.maxDropBytes],
     ['DD_KEY_DAILY_BYTES', limits.keyDailyBytes],
     ['DD_KEY_LIVE_BYTES', limits.keyLiveBytes],
   ] as const) {
     if (value < MIN_FILE_CHARGE) {
-      fail(`${name} is below ${MIN_FILE_CHARGE / 1024} KiB, the least any file counts for`);
+      fail(`${given(key)} is below ${MIN_FILE_CHARGE / 1024} KiB, the least any file counts for`);
     }
   }
   if (new Set(ttl.choicesSeconds).size !== ttl.choicesSeconds.length) {
-    fail('DD_TTL_CHOICES contains duplicates');
+    fail(`${given('DD_TTL_CHOICES')} contains duplicates`);
   }
   if (ttl.choicesSeconds.some((s) => s > ttl.maxSeconds)) {
-    fail('DD_TTL_CHOICES contains a value above DD_MAX_TTL');
+    fail(`${given('DD_TTL_CHOICES')} contains a value above ${given('DD_MAX_TTL')}`);
   }
   if (!ttl.choicesSeconds.includes(ttl.defaultSeconds)) {
-    fail('DD_DEFAULT_TTL must be one of DD_TTL_CHOICES');
+    fail(`${given('DD_DEFAULT_TTL')} must be one of ${given('DD_TTL_CHOICES')}`);
   }
+  // DD_COVER=on, or `page.cover: on (file:line)` from the file.
+  const coverOn = given('DD_COVER') === 'DD_COVER' ? 'DD_COVER=on' : `${given('DD_COVER')} on`;
   if (c.cover && c.basePath !== '') {
-    fail('DD_COVER=on needs the site’s root: unset DD_BASE_PATH');
+    fail(`${coverOn} needs the site’s root: unset ${given('DD_BASE_PATH')}`);
   }
   if (c.cover && c.operator) {
     // The cover names nothing (M13), and its page's settings are public (M14).
-    const set = (Object.keys(c.operator) as (keyof OperatorDetails)[]).map((k) => OPERATOR_KEYS[k]);
-    fail(`DD_COVER=on shows no operator details: unset ${set.join(', ')}`);
+    const set = (Object.keys(c.operator) as (keyof OperatorDetails)[]).map((k) =>
+      given(OPERATOR_KEYS[k]),
+    );
+    fail(`${coverOn} shows no operator details: unset ${set.join(', ')}`);
   }
+}
+
+/** A setting's value in the settings file, and the line it is on. */
+interface FileValue {
+  readonly text: string;
+  readonly line: number;
+}
+
+interface SettingsFile {
+  readonly path: string;
+  readonly values: ReadonlyMap<Key, FileValue>;
+}
+
+const BY_FILE_KEY: ReadonlyMap<string, Key> = new Map(
+  (Object.entries(FILE_KEYS) as [Key, string][]).map(([key, fileKey]) => [fileKey, key]),
+);
+const GROUPS: ReadonlySet<string> = new Set(
+  [...BY_FILE_KEY.keys()].map((k) => k.slice(0, k.indexOf('.'))),
+);
+
+/**
+ * The file DD_CONFIG names, or null when it is unset or empty. A file that can't be read, isn't
+ * a regular file, is too large, or holds anything but known settings stops startup: an instance
+ * never runs on its defaults because its file went missing.
+ */
+function readSettingsFile(env: Env, runtime: Runtime): SettingsFile | null {
+  const named = env[CONFIG_VARIABLE];
+  if (named === undefined || named.trim() === '') return null;
+  const path = resolve(runtime.home, named);
+  const fail = (reason: string): never => {
+    throw new ConfigError(`${CONFIG_VARIABLE}: ${path} ${reason}`);
+  };
+  let bytes: Buffer | undefined;
+  try {
+    // Checked before reading: a FIFO or a device would never end, or never start.
+    const info = statSync(path);
+    if (!info.isFile()) fail("isn't a regular file");
+    if (info.size > SETTINGS_FILE_MAX_BYTES) fail('is larger than 64 KiB');
+    bytes = readFileSync(path);
+  } catch (err) {
+    if (err instanceof ConfigError) throw err;
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') fail("doesn't exist");
+    if (code === 'EACCES' || code === 'EPERM') fail("can't be read: permission denied");
+    fail(`can't be read (${code ?? 'unknown error'})`);
+  }
+  if (bytes === undefined || bytes.length > SETTINGS_FILE_MAX_BYTES) {
+    return fail('is larger than 64 KiB');
+  }
+  let text = '';
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    fail("isn't UTF-8 text");
+  }
+
+  let root: ReturnType<typeof parseYaml>;
+  try {
+    root = parseYaml(text);
+  } catch (err) {
+    if (!(err instanceof YamlError)) throw err;
+    throw new ConfigError(`${path}:${err.line}:${err.column}: ${err.reason}`);
+  }
+
+  const values = new Map<Key, FileValue>();
+  const unknown: string[] = [];
+  const at = (key: string, line: number) => `${key} (${path}:${line})`;
+  for (const [group, node] of root.entries) {
+    if (!GROUPS.has(group)) {
+      const under = [...BY_FILE_KEY.keys()].find((k) => k.endsWith(`.${group}`));
+      unknown.push(`${group} (line ${node.line}${under ? `; ${under}?` : ''})`);
+      continue;
+    }
+    if (node.kind === 'scalar' && node.value === '') continue; // a group left empty
+    if (node.kind !== 'map') {
+      throw new ConfigError(`${at(group, node.line)}: must hold settings (key: value)`);
+    }
+    for (const [name, value] of node.entries) {
+      const fileKey = `${group}.${name}`;
+      const key = BY_FILE_KEY.get(fileKey);
+      if (key === undefined) {
+        unknown.push(`${fileKey} (line ${value.line})`);
+      } else if (value.kind === 'map') {
+        throw new ConfigError(`${at(fileKey, value.line)}: must be a value, not settings`);
+      } else if (value.kind === 'list') {
+        if (!LIST_SETTINGS.has(key)) {
+          throw new ConfigError(`${at(fileKey, value.line)}: must be one value, not a list`);
+        }
+        values.set(key, { text: value.items.map((i) => i.value).join(','), line: value.line });
+      } else {
+        values.set(key, { text: value.value, line: value.line });
+      }
+    }
+  }
+  if (unknown.length > 0) {
+    throw new ConfigError(`unknown setting(s) in ${path}: ${unknown.join(', ')} (typo?)`);
+  }
+  return { path, values };
 }
 
 /** The details that are set, or null when none is. */
@@ -288,13 +478,16 @@ function operatorDetails(
   return set.length > 0 ? (Object.fromEntries(set) as OperatorDetails) : null;
 }
 
-/** The single file serves the page built into it, so a folder for the page would go unused. */
-function webSource(env: Env, runtime: Runtime): WebSource {
+/**
+ * The single file serves the page built into it, so a folder for the page would go unused. `set` is
+ * DD_WEB_DIR's value, from the environment or the file, and `given` names it as it was given.
+ */
+function webSource(set: string | undefined, given: string, runtime: Runtime): WebSource {
   if (runtime.web === null) {
-    return { kind: 'folder', dir: resolve(runtime.home, env.DD_WEB_DIR ?? DEFAULTS.DD_WEB_DIR) };
+    return { kind: 'folder', dir: resolve(runtime.home, set ?? DEFAULTS.DD_WEB_DIR) };
   }
-  if (env.DD_WEB_DIR !== undefined) {
-    throw new ConfigError('DD_WEB_DIR: the single file serves the page built into it; unset it');
+  if (set !== undefined) {
+    throw new ConfigError(`${given}: the single file serves the page built into it; unset it`);
   }
   return { kind: 'embedded', files: runtime.web };
 }

@@ -107,14 +107,16 @@ shared/            Contract shared by server and browser: types, both route tabl
 server/
   cli.ts           Entry point: `serve`, `keys …`. Its first import is require-node.ts (the Node check)
   keys-cli.ts      The `keys` commands: the only writer of keys.json (under keys.json.lock)
-  config.ts        DD_* env parsing and validation (fail fast)
+  config.ts        DD_* env and settings-file parsing and validation (fail fast); FILE_KEYS pairs each
+                   variable with its key in the file (M18)
   domain/          Business logic (storage, index, quotas, keys, PoW, tickets, uploads, sweeper). No HTTP types.
   http/            Router, handlers, middleware (security headers, static files, rate limits, errors).
                    base-path.ts places a request relative to DD_BASE_PATH before anything routes it;
                    cover.ts serves the cover's page; png-chunks.ts wraps and unwraps chunks as PNGs (M14)
   lib/             Small infrastructure helpers (logger, atomic fs, lock file, clock, units, ip, version).
                    runtime.ts says where the server runs from (the project, or the single file's folder);
-                   embedded-web.ts is the page built into the single file (null here; the build fills it)
+                   embedded-web.ts is the page built into the single file (null here; the build fills it);
+                   yaml.ts reads the settings file's subset of YAML (M18)
 web/
   index.html, styles.css, favicon.svg   Copied as-is into web/dist
   cover/           The cover page's static files (M13): index.html, compress.css, icon.svg, copied into
@@ -167,7 +169,8 @@ docs/              PLAN.md (the design, decisions and milestones), INSTALL.md (t
                    DOCKERHUB.md (the Docker Hub overview, published by release.yml), prompt.txt (the
                    brief the project was built from)
 deploy/            nginx/dead-drop.conf (a site of its own), nginx/dead-drop-path.{http,locations}.conf
-                   (under a path of an existing site), systemd/dead-drop.service, docker-compose.example.yml
+                   (under a path of an existing site), systemd/dead-drop.service, docker-compose.example.yml,
+                   dead-drop.example.yaml (every setting in the settings file, commented out, M18)
   demo/            The public demo at dead-drop.space (its README.md): Compose file with low limits, the
                    landing page (site/), its nginx config, and the daily rotation of the public upload key
 Dockerfile         Multi-stage: esbuild in the build stage; `page` holds only the built page, for the release's
@@ -301,6 +304,16 @@ Dockerfile         Multi-stage: esbuild in the build stage; `page` holds only th
   if `shared/operator.ts` passes it as the server sent it: `https:`, and for the contact also `mailto:`.
   The server runs the same checks at startup. Cover mode refuses them, and `publicConfig` leaves them out
   in cover mode regardless: the cover names nobody.
+- **The settings file (M18, `DD_CONFIG`):** a new setting gets its key in `FILE_KEYS` (the type requires
+  one) and a commented-out line in `deploy/dead-drop.example.yaml` (a test checks that it holds every key
+  and loads to the defaults). `server/lib/yaml.ts` reads a subset of YAML on purpose: no anchors or aliases,
+  so a small file can't grow in memory, and no tags, so every value is text for its setting's own parser to
+  judge. Widen it only with a test for each new form. A variable that is set wins over the file; the
+  startup log (`config.loaded`) names the file and the overriding variables, never a value. A file that
+  can't be read stops startup: never fall back to the defaults.
+- **`/healthz` at the root (M18):** under a base path the server answers it there too, to the machine
+  itself only (`isLocalRequest`), because the image's health check asks there; everything else stays below
+  the base path.
 
 ## Testing conventions
 

@@ -51,6 +51,17 @@ export function createRequestHandler(services: Services): RequestHandler {
     });
   };
 
+  /** `/healthz`: the server answers, and says which version it is. */
+  const health = (req: IncomingMessage, res: ServerResponse): void => {
+    const method = req.method ?? 'GET';
+    if (method !== 'GET' && method !== 'HEAD') {
+      methodNotAllowed(res, 'GET, HEAD');
+      return;
+    }
+    const body: HealthResponse = { ok: true, version: services.version };
+    sendJson(res, 200, body);
+  };
+
   /** `at.route` says what the request reached, for the log line if the handler throws. */
   const handle = async (
     req: IncomingMessage,
@@ -62,6 +73,13 @@ export function createRequestHandler(services: Services): RequestHandler {
     const requestPath = canonicalPath(req.url ?? '');
     if (requestPath === null) return sendError(res, 'BAD_REQUEST', 'Malformed request path');
     const method = req.method ?? 'GET';
+
+    // Docker's health check asks at the root, so it needn't know where the base path was set
+    // (M18). Only the machine itself does: from outside, the root holds nothing of the app's.
+    if (basePath !== '' && requestPath === HEALTH_PATH && isLocalRequest(req)) {
+      at.route = 'health';
+      return health(req, res);
+    }
 
     // Everything the app serves lives below DD_BASE_PATH; from here on, paths are relative to it.
     const place = matchBasePath(basePath, requestPath);
@@ -78,9 +96,7 @@ export function createRequestHandler(services: Services): RequestHandler {
     // In cover mode it would name the server, so only the machine itself asks (Docker's check).
     if (pathname === HEALTH_PATH && (!cover || isLocalRequest(req))) {
       at.route = 'health';
-      if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
-      const body: HealthResponse = { ok: true, version: services.version };
-      return sendJson(res, 200, body);
+      return health(req, res);
     }
 
     // For the operator, from the machine itself. Any other request finds what an unknown path

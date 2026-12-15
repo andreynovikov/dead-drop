@@ -1,7 +1,8 @@
 /**
  * DD_BASE_PATH: the app served under a path of a shared site. Everything it serves (the page,
- * the API, /healthz) lives below the base path; nothing outside it is answered, and the browser's
- * own client code reaches the server through the base path alone.
+ * the API, /healthz) lives below the base path; nothing outside it is answered but /healthz to the
+ * machine itself (M18), and the browser's own client code reaches the server through the base path
+ * alone.
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -80,12 +81,29 @@ describe('serving under DD_BASE_PATH', () => {
     assert.equal(post.headers.allow, 'GET, HEAD');
   });
 
+  // Docker's health check asks at the root, so it needn't know the base path (M18): the machine
+  // itself gets an answer there, and nobody behind a proxy does.
+  test('the root’s /healthz answers only the machine itself', async () => {
+    const local = await rawRequest(server.url, 'GET', '/healthz');
+    assert.equal(local.status, 200);
+    assert.deepEqual(JSON.parse(local.body), { ok: true, version: server.services.version });
+    assert.equal((await rawRequest(server.url, 'HEAD', '/healthz')).status, 200);
+    assert.equal((await rawRequest(server.url, 'POST', '/healthz')).status, 405);
+    for (const header of ['x-real-ip', 'x-forwarded-for', 'forwarded']) {
+      const proxied = await rawRequest(server.url, 'GET', '/healthz', { [header]: '203.0.113.9' });
+      assert.equal(proxied.status, 404, header);
+      assert.doesNotMatch(proxied.body, /"ok"/);
+    }
+    for (const path of ['/healthz/', '/tools/healthz', '/healthz/x']) {
+      assert.equal((await rawRequest(server.url, 'GET', path)).status, 404, path);
+    }
+  });
+
   // The web dir holds index.html and app.js, and the API exists: none of it may answer here.
   for (const path of [
     '/',
     '/index.html',
     '/app.js',
-    '/healthz',
     '/api/v1/config',
     '/tools/',
     '/tools/dropbox/app.js',

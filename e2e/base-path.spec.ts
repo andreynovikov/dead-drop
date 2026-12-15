@@ -92,8 +92,11 @@ test('upload and download work under a base path, and every request stays below 
 
 test('nothing is answered outside the base path', async ({ request }) => {
   const origin = SUB_ORIGIN;
+  // As a visitor's request arrives, through a proxy: the root's /healthz answers only the machine
+  // itself, for Docker's health check (M18), and the plain and bundle modes ask from it.
+  const headers = { 'x-real-ip': '203.0.113.9' };
   for (const path of ['/', '/app.js', '/healthz', '/api/v1/config', `${SUB_BASE_PATH}x/`]) {
-    expect((await request.get(`${origin}${path}`)).status(), path).toBe(404);
+    expect((await request.get(`${origin}${path}`, { headers })).status(), path).toBe(404);
   }
   const config = await request.get(`${SUB_URL}api/v1/config`);
   expect(config.ok()).toBe(true);

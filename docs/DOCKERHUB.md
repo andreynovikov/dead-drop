@@ -23,7 +23,9 @@ repository has an nginx config, a Compose file and the full guide:
 [docs/INSTALL.md](https://github.com/andreynovikov/dead-drop/blob/main/docs/INSTALL.md).
 
 - Runs as the unprivileged `node` user on a read-only root filesystem; all state lives in `/data`.
-- Configured with `DD_*` environment variables: size limits, quotas, expiry, rate limits.
+- Configured with `DD_*` environment variables (size limits, quotas, expiry, rate limits), or a YAML
+  settings file mounted read-only and named by `DD_CONFIG`, which the variables override:
+  [docs/INSTALL.md §8.10](https://github.com/andreynovikov/dead-drop/blob/main/docs/INSTALL.md#810-a-settings-file).
 - A drop's password or an upload key can travel as a picture that survives messengers' recompression
   (`keys add alice --picture > alice.png` draws a key's; use `docker exec` without `-t`).
 - The page speaks English, Spanish, Chinese (Simplified), Arabic and Russian, following each visitor's

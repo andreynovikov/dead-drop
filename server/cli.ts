@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // First: on a Node too old to run the rest, say so and stop (M10).
 import './require-node.ts';
-import { ConfigError, loadConfig } from './config.ts';
+import { ConfigError, loadSettings } from './config.ts';
 import { InstanceError } from './domain/instance.ts';
 import { createServices } from './domain/services.ts';
 import { startServer } from './http/server.ts';
@@ -13,14 +13,19 @@ import { VERSION } from './lib/version.ts';
 const USAGE = `Usage: dead-drop <command>
 
 Commands:
-  serve                 Start the HTTP server (configured via DD_* environment variables)
+  serve                 Start the HTTP server (settings: DD_* environment variables,
+                        or a YAML file named by DD_CONFIG, which the variables override)
   keys add|list|revoke  Manage upload keys (see: dead-drop keys help)
   help                  Show this message
 `;
 
 async function serve(): Promise<number> {
-  const config = loadConfig();
+  const { config, file } = loadSettings();
   const logger = createLogger(undefined, config.logLevel);
+  if (file) {
+    // The names of the variables only: a value could be anything (M18).
+    logger.info('config.loaded', { file: file.path, overridden: file.overridden.join(', ') });
+  }
   const services = await createServices({ config, logger, clock: systemClock, version: VERSION });
   const running = await startServer(services);
   logger.info('server.started', { url: running.appUrl, version: VERSION });

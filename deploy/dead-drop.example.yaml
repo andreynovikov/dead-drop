@@ -1,0 +1,81 @@
+# Dead Drop's settings in one file (docs/INSTALL.md §8.10). Name it with DD_CONFIG, for example
+# DD_CONFIG=/etc/dead-drop/config.yaml. Every setting is shown at its default, commented out:
+# uncomment the ones to change. A DD_* variable that is set overrides the same setting here.
+#
+# Values are read as their variables' are (sizes 1GiB, durations 7d): quotes are optional, and
+# on, off, 010 or ~ stay what they say. Only a subset of YAML is read: no anchors, aliases, tags
+# or values over several lines. The server reads this file once, at startup.
+
+server:
+  # Address and port to listen on. The Docker image and the systemd unit set both, and its data
+  # directory, as variables, which override them here.
+  # host: 127.0.0.1
+  # port: 8080
+  # The URL path the app is served under, such as /drop (§6.8).
+  # base_path: /
+  # Data directory; a relative path is taken from the app's folder.
+  # data_dir: data
+  # The built page, also from the app's folder. dead-drop.mjs has the page built in and refuses it.
+  # web_dir: web/dist
+  # debug, info, warn or error.
+  # log_level: info
+  # Proxies whose X-Real-IP header is believed (§6.5). An empty list trusts none.
+  # trusted_proxies: [127.0.0.1/32, ::1/128, 172.16.0.0/12]
+
+limits:
+  # Largest file, measured before encryption.
+  # max_file_bytes: 1GiB
+  # Most bytes, and most files, one drop can hold.
+  # max_drop_bytes: 2GiB
+  # max_drop_files: 50
+  # Most bytes, and most files, stored in total, uploads in progress included.
+  # max_total_bytes: 20GiB
+  # max_total_files: 100000
+  # New uploads are refused when free space would drop below the larger of these two.
+  # min_free_bytes: 5GiB
+  # min_free_percent: 10
+  # Each upload key's defaults (keys add --daily, --live and --files override them per key):
+  # bytes in any 24 hours, and bytes and files stored at once.
+  # key_daily_bytes: 5GiB
+  # key_live_bytes: 5GiB
+  # key_live_files: 10000
+
+expiry:
+  # The expiry choices offered, the preselected one, and the longest the server accepts.
+  # choices: [1h, 1d, 3d, 7d]
+  # default: 1d
+  # max: 7d
+  # How long a file deleted after its first download stays fetchable for downloads under way.
+  # burn_grace: 5m
+  # An upload with no activity for this long is cancelled.
+  # partial_idle: 10m
+
+abuse:
+  # Drops one address may open per hour: the password-guessing surface.
+  # sessions_per_ip_hour: 30
+  # Drops opened empty per hour from everyone, past which the proof-of-work gets harder.
+  # empty_opens_per_hour: 300
+  # Files one address may start uploading per hour, and upload at once.
+  # uploads_per_ip_hour: 200
+  # active_uploads_per_ip: 4
+  # Proof-of-work for opening a drop, in bits (0-40).
+  # pow_difficulty: 19
+  # How long an opened drop stays open before the page quietly reopens it.
+  # ticket_ttl: 6h
+
+page:
+  # With on, the site's root shows an image compressor, and the app answers only to a picture of
+  # a drop or a key (§8.8). Needs its own domain; refuses base_path and the operator's details.
+  # cover: off
+  # PBKDF2 iterations, used only when the data directory is first created.
+  # kdf_iterations: 600000
+  # Above this size, a browser that can't stream a download asks first.
+  # blob_fallback_warn_bytes: 256MiB
+
+operator:
+  # Who runs the instance, and links to their pages, in the page's footer (§8.9). Each is
+  # optional; the links are https: URLs, and the contact may be a mailto: one.
+  # name: Example Ltd
+  # privacy_url: https://example.org/privacy
+  # imprint_url: https://example.org/imprint
+  # contact_url: mailto:office@example.org

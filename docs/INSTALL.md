@@ -77,7 +77,8 @@ cd /opt/dead-drop
 - gives the server 20 seconds to stop (it needs at most about 10);
 - caps Docker's log files at 3 × 10 MB.
 
-To change settings, edit the `environment:` section (see [§8](#8-configuration-reference)). If you'd rather
+To change settings, edit the `environment:` section (see [§8](#8-configuration-reference)), or keep them in
+a settings file ([§8.10](#810-a-settings-file)) and uncomment its mount and `DD_CONFIG`. If you'd rather
 keep your edits out of the repository, copy the file next to it (for example `deploy/docker-compose.yml`)
 and use that name in the commands below.
 
@@ -89,8 +90,8 @@ sudo docker compose -f deploy/docker-compose.example.yml up -d --build
 sudo docker compose -f deploy/docker-compose.example.yml ps
 ```
 
-Within about 30 seconds the status should read `healthy` (the image checks `GET /healthz`, below
-`DD_BASE_PATH` if you set one).
+Within about 30 seconds the status should read `healthy` (the image checks `GET /healthz` from inside the
+container, which the app answers at its root to the machine itself, whatever its base path).
 
 ```sh
 curl -s http://127.0.0.1:8080/healthz    # {"ok":true,"version":"1.0.0"}
@@ -127,9 +128,10 @@ sudo docker run -d --name dead-drop --restart unless-stopped \
   dead-drop:latest
 ```
 
-Add one `-e NAME=value` per setting you change. Settings are read at startup, so to change one, remove the
-container (`sudo docker rm -f dead-drop`) and run it again with the new values; the data stays in the
-volume.
+Add one `-e NAME=value` per setting you change, or mount a settings file ([§8.10](#810-a-settings-file)):
+`-v /etc/dead-drop/config.yaml:/etc/dead-drop/config.yaml:ro -e DD_CONFIG=/etc/dead-drop/config.yaml`.
+Settings are read at startup, so to change one, remove the container (`sudo docker rm -f dead-drop`) and
+run it again with the new values; the data stays in the volume.
 
 Run CLI commands inside the running container:
 
@@ -222,6 +224,10 @@ DD_LOG_LEVEL=info
 
 The unit already sets `DD_HOST=127.0.0.1`, `DD_PORT=8080` and `DD_DATA_DIR=/var/lib/dead-drop`; values in
 the file override them.
+
+To keep the settings grouped and commented in one file instead ([§8.10](#810-a-settings-file)), install it
+and name it in `/etc/dead-drop/env` with `DD_CONFIG=/etc/dead-drop/config.yaml`. The unit's three variables
+override the file's `host`, `port` and `data_dir`, so change those in `/etc/dead-drop/env`.
 
 ### 5.4 Install and start the unit
 
@@ -599,13 +605,14 @@ That covers the server only as far as the host itself can be trusted.
 
 ## 8. Configuration reference
 
-All settings are environment variables starting with `DD_`. They're read once at startup: restart (or
-recreate the container) after changing them. Upload keys are the exception: they're managed with the CLI
-and the running server picks up changes within about 2 seconds.
+All settings are environment variables starting with `DD_`, and can live in a settings file too
+([§8.10](#810-a-settings-file)), where a variable that is set overrides them. They're read once at
+startup: restart (or recreate the container) after changing them. Upload keys are the exception: they're
+managed with the CLI and the running server picks up changes within about 2 seconds.
 
-The server **refuses to start** if a `DD_*` variable is unknown (usually a typo), a value can't be parsed
-or is out of range, or values contradict each other. It prints `Configuration error: …` naming the
-setting.
+The server **refuses to start** if a `DD_*` variable or a key in the file is unknown (usually a typo), a
+value can't be parsed or is out of range, or values contradict each other. It prints
+`Configuration error: …` naming the setting, and for one from the file, the file and the line.
 
 ### 8.1 Value formats
 
@@ -818,6 +825,73 @@ limits. What your proxy logs is yours to check ([§6](#6-nginx-and-tls)).
 
 Cover mode ([§8.8](#88-cover-mode)) refuses these settings: the compressor names nobody, and anyone can
 read the settings its page carries.
+
+### 8.10 A settings file
+
+Instead of variables, or beside them, the settings can live in one YAML file, grouped as this section
+groups them, with a comment beside any value. The file can be reviewed and kept in version control, and
+the same file serves Docker and systemd.
+
+| Setting     | Default | Meaning                                                                                                                               |
+| ----------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_CONFIG` | (none)  | Path of the settings file. A relative path is taken from the app's directory, as `DD_DATA_DIR`'s is. Unset or empty, no file is read. |
+
+[`deploy/dead-drop.example.yaml`](../deploy/dead-drop.example.yaml) holds every setting at its default,
+commented out, with a line on each. Copy it, and uncomment what you change:
+
+```yaml
+server:
+  base_path: /drop
+  trusted_proxies: [172.30.99.1/32]
+limits:
+  max_total_bytes: 50GiB
+expiry:
+  choices: [1h, 1d, 7d]
+operator:
+  name: Example Consulting Ltd
+  privacy_url: https://example.com/privacy
+```
+
+- **Keys.** The groups are `server` ([§8.2](#82-network-paths-and-logging)), `limits`
+  ([§8.3](#83-storage-limits)), `expiry` ([§8.4](#84-expiry-and-deletion)), `abuse`
+  ([§8.5](#85-abuse-protection)), `page` ([§8.6](#86-encryption-and-the-page)) and `operator`
+  ([§8.9](#89-who-runs-it)). A key is its variable's name in lower case without `DD_`:
+  `DD_MAX_TOTAL_BYTES` is `limits.max_total_bytes`, `DD_POW_DIFFICULTY` is `abuse.pow_difficulty`. Where the
+  group already says it, the key is shorter: `expiry.choices`, `expiry.default` and `expiry.max` are
+  `DD_TTL_CHOICES`, `DD_DEFAULT_TTL` and `DD_MAX_TTL`, and `operator.name`, `operator.privacy_url`,
+  `operator.imprint_url` and `operator.contact_url` are the four `DD_OPERATOR_*` settings.
+- **Values** are read as the variables' are ([§8.1](#81-value-formats)): `1GiB`, `7d`, `on`. Quotes are
+  optional, and YAML's own types don't apply: `cover: off` is off, and `cover: true` is refused, as
+  `DD_COVER=true` is. The two lists, `server.trusted_proxies` and `expiry.choices`, may be written in
+  brackets, one `- item` per line, or as the variable's comma-separated text. A key with no value, or
+  `[]`, counts as an empty variable. A relative `data_dir` or `web_dir` is taken from the app's directory,
+  not the file's.
+- **Which wins.** For each setting, a variable that is set wins, even when it is empty; then the file;
+  then the default. The Docker image sets `DD_HOST`, `DD_PORT` and `DD_DATA_DIR`, and so does the systemd
+  unit ([§5.3](#53-settings)), so there the file's `host`, `port` and `data_dir` don't apply: change those as
+  variables. At startup the server logs `config.loaded` with the file's path and the variables that
+  overrode a setting in it: their names, never their values.
+- **The YAML it reads** is the part a settings file needs: comments, settings indented with spaces, values
+  on one line (quoted if need be, double quotes with JSON's escapes such as `\"` and `\u00e9`), and the
+  lists above. Anchors and aliases, tags, block values (`|`, `>`), a value over several lines, a key given
+  twice and a tab in the indentation stop the server, which names the file, the line and the column.
+- **The file** may hold at most 64 KiB of UTF-8 text. The server and every CLI command read it at
+  startup; if it is missing or can't be read, the server refuses to start rather than run on its
+  defaults. It holds no secrets, but whoever can change it decides which proxies are trusted and what the
+  page says, so let the service read it and only root write it:
+
+```sh
+sudo install -d -m 755 /etc/dead-drop
+sudo install -m 644 deploy/dead-drop.example.yaml /etc/dead-drop/config.yaml
+sudoedit /etc/dead-drop/config.yaml
+```
+
+Then name it: with Docker Compose, uncomment the file's mount and `DD_CONFIG` in the Compose file
+([§3.2](#32-review-the-compose-file)); with `docker run`, add
+`-v /etc/dead-drop/config.yaml:/etc/dead-drop/config.yaml:ro -e DD_CONFIG=/etc/dead-drop/config.yaml`
+([§4](#4-option-b-plain-docker-run)); with systemd, add `DD_CONFIG=/etc/dead-drop/config.yaml` to
+`/etc/dead-drop/env` ([§5.3](#53-settings)), which the CLI wrapper ([§5.5](#55-a-dead-drop-command-for-the-cli))
+reads too. Restart the server after changing the file.
 
 ## 9. Upload keys
 

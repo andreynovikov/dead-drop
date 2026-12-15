@@ -91,15 +91,18 @@ Every release carries `dead-drop.mjs`: the server and the web page in one JavaSc
 system's Node 24 or later (`node dead-drop.mjs serve`), so system updates keep Node patched. Build it
 yourself with `npm run build:bundle` (into `dist/`); the build is reproducible, so its SHA-256 matches the
 release's. `deploy/systemd/dead-drop.service` runs it from `/opt/dead-drop` as a `dead-drop` system user,
-with data in `/var/lib/dead-drop` and a hardened sandbox; settings go in `/etc/dead-drop/env`. See
+with data in `/var/lib/dead-drop` and a hardened sandbox; settings go in `/etc/dead-drop/env`, or in a
+settings file it names. See
 [docs/INSTALL.md §5](docs/INSTALL.md#5-option-c-systemd-and-nodejs-no-docker).
 
 ### Settings
 
 Everything is configured with `DD_*` environment variables, listed with their defaults in
-`docs/PLAN.md` §6: size limits, quotas, expiry choices, rate limits, proof-of-work difficulty.
-The server refuses to start on an unknown `DD_*` name (a typo would otherwise be ignored) or a contradictory
-value, and says why.
+`docs/PLAN.md` §6: size limits, quotas, expiry choices, rate limits, proof-of-work difficulty. The same
+settings can live in one YAML file, grouped and commented, which `DD_CONFIG` names and a variable that is
+set overrides; `deploy/dead-drop.example.yaml` lists them all
+([docs/INSTALL.md §8.10](docs/INSTALL.md#810-a-settings-file)). The server refuses to start on an unknown
+`DD_*` name or key (a typo would otherwise be ignored) or a contradictory value, and says why, and where.
 
 ## Operations
 
