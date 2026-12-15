@@ -38,6 +38,12 @@ export const ru = {
   appName: 'Dead Drop',
   tagline: 'Анонимный обмен файлами по паролю. Файлы шифруются прямо в вашем браузере.',
 
+  // ── Footer: the operator's details (M17), when the server gives them ──
+  operatorRunBy: (name: string) => `Оператор: ${isolate(name)}`,
+  operatorPrivacy: 'Политика конфиденциальности',
+  operatorImprint: 'Выходные данные',
+  operatorContact: 'Контакты',
+
   // ── Loading and fatal states ──
   loading: 'Загрузка…',
   configFailedTitle: 'Нет связи с сервером',

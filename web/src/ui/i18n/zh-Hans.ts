@@ -30,6 +30,12 @@ export const zhHans = {
   appName: 'Dead Drop',
   tagline: '匿名、受密码保护的文件交换。文件在你的浏览器中加密。',
 
+  // ── Footer: the operator's details (M17), when the server gives them ──
+  operatorRunBy: (name: string) => `由${isolate(name)}运营`,
+  operatorPrivacy: '隐私声明',
+  operatorImprint: '法律声明',
+  operatorContact: '联系方式',
+
   // ── Loading and fatal states ──
   loading: '正在加载…',
   configFailedTitle: '无法连接到服务器',

@@ -287,6 +287,19 @@ export interface PublicConfig {
   };
   readonly pow: { readonly difficulty: number };
   readonly uploadsEnabled: boolean;
+  /**
+   * Who runs the instance, and links to their pages (DD_OPERATOR_*, M17): left out when none is
+   * set, and always in cover mode, which refuses them. `shared/operator.ts` has the rules.
+   */
+  readonly operator?: OperatorDetails;
+}
+
+/** The operator's details (M17): each one optional, at least one present. */
+export interface OperatorDetails {
+  readonly name?: string;
+  readonly privacyUrl?: string;
+  readonly imprintUrl?: string;
+  readonly contactUrl?: string;
 }
 
 /** POST /api/v1/pow */

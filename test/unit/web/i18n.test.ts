@@ -69,6 +69,7 @@ const SAMPLES: Readonly<Record<FunctionKey, readonly Sample[]>> = {
   retryUpload: [{ label: NAME }],
   cancelUpload: [{ label: NAME }],
   rateLimitedFor: [{ waitSeconds: 150 }],
+  operatorRunBy: [{ name: 'شركة Müller & Partner' }],
 };
 
 const argOf = (sample: Sample): string | number => {

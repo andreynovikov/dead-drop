@@ -74,6 +74,8 @@ export function publicConfig(services: Services): PublicConfig {
     },
     pow: { difficulty: config.powDifficulty },
     uploadsEnabled: services.keys.uploadsEnabled,
+    // Cover mode refuses the operator's details at startup; this keeps them off its page regardless.
+    ...(!config.cover && config.operator && { operator: config.operator }),
   };
 }
 

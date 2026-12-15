@@ -36,6 +36,18 @@ export const COVER_URL = origin(COVER_PORT);
 
 export type ServerName = 'main' | 'closed' | 'sub' | 'edge' | 'cover';
 
+/**
+ * The operator's details (M17) that `closed` is started with (`--operator`): a name with markup and
+ * right-to-left text in it, which the page must draw as text, and links on a name that never
+ * resolves (`.example`), which specs answer with `context.route`.
+ */
+export const OPERATOR = {
+  name: '<b>Müller</b> & شركاء',
+  privacyUrl: 'https://operator.example/privacy',
+  imprintUrl: 'https://operator.example/imprint',
+  contactUrl: 'mailto:office@operator.example',
+} as const;
+
 const results = resolve(import.meta.dirname, '..', 'test-results');
 
 /** The upload key e2e/server.ts added for a server started `--with-key` (`main`, `sub`). */

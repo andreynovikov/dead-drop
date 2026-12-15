@@ -92,6 +92,8 @@ shared/            Contract shared by server and browser: types, both route tabl
                    picture.ts draws and reads the pictures that carry a code or a key (M12), with png.ts
                    (the PNG writer) and reed-solomon.ts; the page and the CLI both use them.
                    png-chunk.ts writes and reads a chunk as a PNG (cover mode, M14), with checksums.ts
+                   operator.ts checks the operator's details (M17): the server at startup, the page
+                   again before it draws them
 server/
   cli.ts           Entry point: `serve`, `keys …`. Its first import is require-node.ts (the Node check)
   keys-cli.ts      The `keys` commands: the only writer of keys.json (under keys.json.lock)
@@ -120,6 +122,7 @@ web/
                    Cover mode (M13): sender-view.ts (what a key picture opens), new-picture.ts,
                    idle.ts (the idle lock's clock), worker-solver.ts (a PoW solver for any worker URL);
                    main.ts exports `startCovered`, which the cover page calls
+                   operator.ts draws the footer with the operator's details (M17)
   src/cover/       The cover page (M13, built to cover/compress.js): an image compressor that reads each
                    picture first. Its own requests (open.ts), lookup derivation (lookup.ts), words in the
                    five languages (strings.ts), and the two format names it needs, encoded (hidden.ts).
@@ -268,6 +271,11 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
   (`UnknownPath`): a logged URL replayed must find nothing. The config travels in the cover page's
   settings `<meta>`, never from a route. The PNG reader accepts only the exact PNG its writer makes; keep
   it byte-strict.
+- **The operator's details (M17, `DD_OPERATOR_*`)** are the operator's own text and links, shown in the
+  page's footer. The page draws the name only as text (`h()`, isolated in its sentence), and a link only
+  if `shared/operator.ts` passes it as the server sent it: `https:`, and for the contact also `mailto:`.
+  The server runs the same checks at startup. Cover mode refuses them, and `publicConfig` leaves them out
+  in cover mode regardless: the cover names nobody.
 
 ## Testing conventions
 
@@ -314,7 +322,8 @@ Dockerfile         Multi-stage: esbuild in the build stage; the runtime image ha
 - E2E runs on 4 Playwright projects: `desktop-chromium` (1366×768), `desktop-firefox`, `mobile-chromium`
   (Pixel 7), `mobile-webkit` (iPhone 14). Four servers start via `e2e/server.ts`, each with a fresh data dir
   (`test-results/e2e-data-<name>`) and its output in `test-results/e2e-<name>.log`: `main` on 4310 with one
-  upload key (read it with `uploadKey()` from `e2e/env.ts`), `closed` on 4311 with none, and `sub` on 4312
+  upload key (read it with `uploadKey()` from `e2e/env.ts`), `closed` on 4311 with none and with the
+  operator's details (`--operator`, `OPERATOR` in `e2e/env.ts`; `e2e/operator.spec.ts`), and `sub` on 4312
   under the base path `/tools/dead-drop` with its own key (`uploadKey('sub')`; a spec switches to it with
   `test.use({ baseURL: SUB_URL })`), and `cover` on 4315 in cover mode (`--cover`, `DD_COVER=on`) with a key
   (`COVER_URL`, `e2e/cover.spec.ts`; Playwright waits for its root, since its `/healthz` answers only the

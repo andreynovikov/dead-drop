@@ -36,6 +36,12 @@ export const en = {
   appName: 'Dead Drop',
   tagline: 'Anonymous, password-protected file exchange. Files are encrypted in your browser.',
 
+  // ── Footer: the operator's details (M17), when the server gives them ──
+  operatorRunBy: (name: string) => `Run by ${isolate(name)}`,
+  operatorPrivacy: 'Privacy notice',
+  operatorImprint: 'Imprint',
+  operatorContact: 'Contact',
+
   // ── Loading and fatal states ──
   loading: 'Loading…',
   configFailedTitle: 'Can’t reach the server',

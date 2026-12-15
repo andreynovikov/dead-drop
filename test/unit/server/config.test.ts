@@ -113,6 +113,7 @@ describe('loadConfig', () => {
       activeUploadsPerIp: 4,
     });
     assert.equal(c.blobFallbackWarnBytes, 256 * 1024 ** 2);
+    assert.equal(c.operator, null);
   });
 
   test('reads overrides with units', () => {
@@ -205,6 +206,80 @@ describe('loadConfig', () => {
     assert.equal(loadConfig({ DD_COVER: 'on', DD_BASE_PATH: '/' }).cover, true);
     rejects({ DD_COVER: 'on', DD_BASE_PATH: '/tools/drop' }, /DD_COVER=on needs the site’s root/);
     assert.equal(loadConfig({ DD_COVER: 'off', DD_BASE_PATH: '/tools/drop' }).cover, false);
+  });
+
+  test('DD_OPERATOR_*: none by default, any of them alone, empty as unset (M17)', () => {
+    const all = {
+      DD_OPERATOR_NAME: '  Müller & Partner ',
+      DD_OPERATOR_PRIVACY_URL: 'https://example.org/privacy',
+      DD_OPERATOR_IMPRINT_URL: 'HTTPS://Example.org/imprint',
+      DD_OPERATOR_CONTACT_URL: 'mailto:office@example.org',
+    };
+    assert.deepEqual(loadConfig(all).operator, {
+      name: 'Müller & Partner',
+      privacyUrl: 'https://example.org/privacy',
+      imprintUrl: 'https://example.org/imprint',
+      contactUrl: 'mailto:office@example.org',
+    });
+    assert.deepEqual(loadConfig({ DD_OPERATOR_IMPRINT_URL: 'https://example.org/i' }).operator, {
+      imprintUrl: 'https://example.org/i',
+    });
+    assert.deepEqual(
+      loadConfig({ DD_OPERATOR_NAME: 'Acme', DD_OPERATOR_CONTACT_URL: ' ' }).operator,
+      {
+        name: 'Acme',
+      },
+    );
+    const empty = {
+      DD_OPERATOR_NAME: '',
+      DD_OPERATOR_PRIVACY_URL: '',
+      DD_OPERATOR_IMPRINT_URL: '  ',
+      DD_OPERATOR_CONTACT_URL: '',
+    };
+    assert.equal(loadConfig(empty).operator, null);
+    assert.equal(loadConfig({ ...empty, DD_BASE_PATH: '/tools/drop' }).operator, null);
+  });
+
+  test('DD_OPERATOR_*: bad values name the variable (M17)', () => {
+    rejects({ DD_OPERATOR_NAME: 'a'.repeat(101) }, /^DD_OPERATOR_NAME: must be at most 100/);
+    rejects({ DD_OPERATOR_NAME: 'Acme\nLtd' }, /^DD_OPERATOR_NAME: must be one line of text/);
+    for (const key of ['DD_OPERATOR_PRIVACY_URL', 'DD_OPERATOR_IMPRINT_URL']) {
+      for (const value of [
+        'http://example.org/',
+        'javascript:alert(1)',
+        '/privacy',
+        'mailto:a@b.c',
+      ]) {
+        rejects({ [key]: value }, new RegExp(`^${key}: must be an absolute https: URL`));
+      }
+    }
+    for (const value of ['http://example.org/', 'javascript:alert(1)', 'data:,x', 'contact']) {
+      rejects(
+        { DD_OPERATOR_CONTACT_URL: value },
+        /^DD_OPERATOR_CONTACT_URL: must be an absolute https: or mailto: URL/,
+      );
+    }
+    rejects(
+      { DD_OPERATOR_PRIVACY_URL: 'https://me:pw@example.org/' },
+      /^DD_OPERATOR_PRIVACY_URL: must not hold a user name or password/,
+    );
+  });
+
+  test('DD_OPERATOR_*: refused in cover mode, which names nobody (M17)', () => {
+    rejects(
+      { DD_COVER: 'on', DD_OPERATOR_NAME: 'Acme' },
+      /^DD_COVER=on shows no operator details: unset DD_OPERATOR_NAME$/,
+    );
+    rejects(
+      {
+        DD_COVER: 'on',
+        DD_OPERATOR_PRIVACY_URL: 'https://example.org/p',
+        DD_OPERATOR_CONTACT_URL: 'mailto:a@example.org',
+      },
+      /unset DD_OPERATOR_PRIVACY_URL, DD_OPERATOR_CONTACT_URL$/,
+    );
+    const empty = { DD_COVER: 'on', DD_OPERATOR_NAME: '', DD_OPERATOR_IMPRINT_URL: ' ' };
+    assert.equal(loadConfig(empty).operator, null);
   });
 
   test('contradictory settings are rejected', () => {

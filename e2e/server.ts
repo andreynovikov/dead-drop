@@ -1,13 +1,14 @@
 /**
  * Starts a server for the Playwright run (see playwright.config.ts):
  *
- *   node e2e/server.ts <name> <port> [--with-key] [--base-path=/some/path] [--cover]
+ *   node e2e/server.ts <name> <port> [--with-key] [--base-path=/some/path] [--cover] [--operator]
  *
  * It empties test-results/e2e-data-<name>, optionally adds an upload key with the real CLI and
  * writes it to test-results/e2e-key-<name>.txt (and a second, drawn as a picture by
  * `keys add --picture`, to e2e-key-<name>.png and its text to e2e-key-<name>-picture.txt),
  * then runs `serve` (under DD_BASE_PATH if
- * `--base-path` is given, in cover mode, DD_COVER=on, if `--cover` is) with test-friendly limits (low
+ * `--base-path` is given, in cover mode, DD_COVER=on, if `--cover` is, with the operator's details of
+ * e2e/env.ts, DD_OPERATOR_*, if `--operator` is) with test-friendly limits (low
  * proof-of-work difficulty, generous per-IP rates: every test shares 127.0.0.1; a free-space floor
  * of 1 GiB). The server's
  * output goes to test-results/e2e-<name>.log, which specs scan for leaks.
@@ -30,7 +31,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { createWriteStream, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { acmeWebrootPath, EDGE_HTTP_PORT, TLS_DIR } from './env.ts';
+import { acmeWebrootPath, EDGE_HTTP_PORT, OPERATOR, TLS_DIR } from './env.ts';
 import { writeNginxConfig } from './nginx-config.ts';
 
 const root = resolve(import.meta.dirname, '..');
@@ -38,7 +39,7 @@ const [name, port, ...flags] = process.argv.slice(2);
 const basePath = flags.find((f) => f.startsWith('--base-path='))?.slice('--base-path='.length);
 if (!name || !port || !/^[a-z0-9-]+$/.test(name) || !/^\d+$/.test(port)) {
   console.error(
-    'usage: node e2e/server.ts <name> <port> [--with-key] [--base-path=/some/path] [--cover]',
+    'usage: node e2e/server.ts <name> <port> [--with-key] [--base-path=/some/path] [--cover] [--operator]',
   );
   process.exit(2);
 }
@@ -79,6 +80,12 @@ const settings: Record<string, string> = {
   DD_MIN_FREE_PERCENT: '0',
   ...(basePath !== undefined && { DD_BASE_PATH: basePath }),
   ...(flags.includes('--cover') && { DD_COVER: 'on' }),
+  ...(flags.includes('--operator') && {
+    DD_OPERATOR_NAME: OPERATOR.name,
+    DD_OPERATOR_PRIVACY_URL: OPERATOR.privacyUrl,
+    DD_OPERATOR_IMPRINT_URL: OPERATOR.imprintUrl,
+    DD_OPERATOR_CONTACT_URL: OPERATOR.contactUrl,
+  }),
 };
 
 /** The command that runs `dead-drop <args>`: here, or in the image. */

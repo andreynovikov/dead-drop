@@ -52,6 +52,12 @@ export const ar = {
   appName: 'Dead Drop',
   tagline: 'تبادل ملفات مجهول الهوية ومحمي بكلمة مرور. تُشفَّر الملفات في متصفحك.',
 
+  // ── Footer: the operator's details (M17), when the server gives them ──
+  operatorRunBy: (name: string) => `يديره ${isolate(name)}`,
+  operatorPrivacy: 'إشعار الخصوصية',
+  operatorImprint: 'بيانات الناشر',
+  operatorContact: 'التواصل',
+
   // ── Loading and fatal states ──
   loading: 'جارٍ التحميل…',
   configFailedTitle: 'تعذّر الاتصال بالخادم',

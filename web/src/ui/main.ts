@@ -16,6 +16,7 @@ import { h, setChildren } from './dom.ts';
 import { type DropView, dropView, IDLE_LOCK_MS } from './drop-view.ts';
 import { applyLocale, strings } from './i18n/index.ts';
 import { drawDropPicture, type NewPicture } from './new-picture.ts';
+import { operatorFooter } from './operator.ts';
 import { Saver, saveBlob } from './saver.ts';
 import { senderView } from './sender-view.ts';
 import { rememberNothing, saveUploadKey } from './settings.ts';
@@ -102,6 +103,9 @@ function start(root: HTMLElement): void {
     api.config().then(
       (config) => {
         showUnlock(config);
+        // Under both views, so it stays as the page moves between them.
+        const footer = operatorFooter(config.operator);
+        if (footer) root.append(footer);
         ready();
       },
       () => {

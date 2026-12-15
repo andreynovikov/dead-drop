@@ -81,8 +81,8 @@ export default defineConfig({
   webServer: [
     // Uploads enabled: one key, written to test-results/e2e-key-main.txt.
     server('main', MAIN_PORT, MAIN_URL, '--with-key'),
-    // No keys at all: uploads are closed.
-    server('closed', CLOSED_PORT, CLOSED_URL),
+    // No keys at all: uploads are closed. With the operator's details (e2e/operator.spec.ts).
+    server('closed', CLOSED_PORT, CLOSED_URL, '--operator'),
     // Under a base path, with its own key (e2e/base-path.spec.ts).
     server('sub', SUB_PORT, SUB_ORIGIN, `--with-key --base-path=${SUB_BASE_PATH}`, SUB_BASE_PATH),
     // Cover mode (M13): the image compressor at the root, with a key (e2e/cover.spec.ts).

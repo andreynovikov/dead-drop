@@ -1,5 +1,10 @@
 import { resolve } from 'node:path';
-import { MAX_KDF_ITERATIONS, MIN_KDF_ITERATIONS } from '../shared/contract.ts';
+import {
+  MAX_KDF_ITERATIONS,
+  MIN_KDF_ITERATIONS,
+  type OperatorDetails,
+} from '../shared/contract.ts';
+import { checkOperatorName, checkOperatorUrl, type OperatorLink } from '../shared/operator.ts';
 import { MIN_FILE_CHARGE } from './domain/records.ts';
 import { parseCidrList } from './lib/ip.ts';
 import type { LogLevel } from './lib/logger.ts';
@@ -28,6 +33,8 @@ export interface Config {
    * picture of ours (the cover cookie).
    */
   readonly cover: boolean;
+  /** Who runs the instance, and links to their pages (DD_OPERATOR_*, M17); null when none is set. */
+  readonly operator: OperatorDetails | null;
   readonly logLevel: LogLevel;
   /** CIDRs whose `X-Real-IP` header is trusted. */
   readonly trustedProxies: readonly string[];
@@ -79,6 +86,10 @@ const DEFAULTS = {
   DD_WEB_DIR: 'web/dist',
   DD_BASE_PATH: '/',
   DD_COVER: 'off',
+  DD_OPERATOR_NAME: '',
+  DD_OPERATOR_PRIVACY_URL: '',
+  DD_OPERATOR_IMPRINT_URL: '',
+  DD_OPERATOR_CONTACT_URL: '',
   DD_LOG_LEVEL: 'info',
   DD_TRUSTED_PROXIES: '127.0.0.1/32, ::1/128, 172.16.0.0/12',
   DD_KDF_ITERATIONS: '600000',
@@ -107,6 +118,15 @@ const DEFAULTS = {
 } as const;
 
 type Key = keyof typeof DEFAULTS;
+
+/** The operator's settings (M17), by the field each one fills. */
+const OPERATOR_KEYS = {
+  name: 'DD_OPERATOR_NAME',
+  privacyUrl: 'DD_OPERATOR_PRIVACY_URL',
+  imprintUrl: 'DD_OPERATOR_IMPRINT_URL',
+  contactUrl: 'DD_OPERATOR_CONTACT_URL',
+} as const satisfies Readonly<Record<keyof OperatorDetails, Key>>;
+
 const KNOWN_KEYS: ReadonlySet<string> = new Set(Object.keys(DEFAULTS));
 const LOG_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error'];
 
@@ -145,6 +165,10 @@ export function loadConfig(env: Env = process.env, runtime: Runtime = RUNTIME): 
     if (ms < minMs) throw new RangeError(`must be at least ${minMs} ms`);
     return ms;
   };
+  /** An operator setting: unset when empty (or only spaces), otherwise checked. */
+  const optional = (key: Key, check: (text: string) => string): string | undefined =>
+    field(key, (t) => (t.trim() === '' ? undefined : check(t)));
+  const link = (name: OperatorLink) => (text: string) => checkOperatorUrl(name, text);
   const seconds = (text: string) => {
     const ms = parseDuration(text);
     if (ms < 60_000 || ms % 1000 !== 0) throw new RangeError(`must be whole seconds, at least 1m`);
@@ -160,6 +184,12 @@ export function loadConfig(env: Env = process.env, runtime: Runtime = RUNTIME): 
     cover: field('DD_COVER', (t) => {
       if (t !== 'on' && t !== 'off') throw new RangeError('must be on or off');
       return t === 'on';
+    }),
+    operator: operatorDetails({
+      name: optional(OPERATOR_KEYS.name, checkOperatorName),
+      privacyUrl: optional(OPERATOR_KEYS.privacyUrl, link('privacyUrl')),
+      imprintUrl: optional(OPERATOR_KEYS.imprintUrl, link('imprintUrl')),
+      contactUrl: optional(OPERATOR_KEYS.contactUrl, link('contactUrl')),
     }),
     logLevel: field('DD_LOG_LEVEL', (t) => {
       if (!(LOG_LEVELS as readonly string[]).includes(t)) {
@@ -243,6 +273,19 @@ function checkConsistency(c: Config): void {
   if (c.cover && c.basePath !== '') {
     fail('DD_COVER=on needs the site’s root: unset DD_BASE_PATH');
   }
+  if (c.cover && c.operator) {
+    // The cover names nothing (M13), and its page's settings are public (M14).
+    const set = (Object.keys(c.operator) as (keyof OperatorDetails)[]).map((k) => OPERATOR_KEYS[k]);
+    fail(`DD_COVER=on shows no operator details: unset ${set.join(', ')}`);
+  }
+}
+
+/** The details that are set, or null when none is. */
+function operatorDetails(
+  details: Readonly<Record<keyof OperatorDetails, string | undefined>>,
+): OperatorDetails | null {
+  const set = Object.entries(details).filter(([, value]) => value !== undefined);
+  return set.length > 0 ? (Object.fromEntries(set) as OperatorDetails) : null;
 }
 
 /** The single file serves the page built into it, so a folder for the page would go unused. */

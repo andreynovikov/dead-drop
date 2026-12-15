@@ -38,6 +38,12 @@ export const es = {
   tagline:
     'Intercambio de archivos anónimo y protegido con contraseña. Los archivos se cifran en tu navegador.',
 
+  // ── Footer: the operator's details (M17), when the server gives them ──
+  operatorRunBy: (name: string) => `Gestionado por ${isolate(name)}`,
+  operatorPrivacy: 'Aviso de privacidad',
+  operatorImprint: 'Aviso legal',
+  operatorContact: 'Contacto',
+
   // ── Loading and fatal states ──
   loading: 'Cargando…',
   configFailedTitle: 'No se puede conectar con el servidor',

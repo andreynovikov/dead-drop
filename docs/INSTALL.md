@@ -665,6 +665,8 @@ Before you turn it on:
 
 - **No public upload key.** A key anyone can get, as on a public demo, lets anyone past the compressor.
 - **Its own domain**, at the root: cover mode refuses `DD_BASE_PATH`.
+- **No operator's details:** cover mode refuses `DD_OPERATOR_*` ([§8.9](#89-who-runs-it)), since the
+  compressor names nobody. Tell your users who runs it where you hand them their pictures.
 - **The current site config** ([§6.3](#63-install-the-site)), which serves cover mode unchanged and limits
   the compressor's requests as it does the normal ones. A copy installed before cover mode existed doesn't
   know the compressor's paths and passes them on without limits: install it again.
@@ -676,6 +678,41 @@ it inside the container (`… exec dead-drop wget -qO- http://127.0.0.1:8080/hea
 `curl -s http://127.0.0.1:8080/healthz`. `https://YOUR.DOMAIN/healthz` and
 `https://YOUR.DOMAIN/api/v1/config` are 404s, and `https://YOUR.DOMAIN/` is the compressor. Then choose a key
 picture on the page, make a drop picture, upload a file, and open the picture in another browser.
+
+### 8.9 Who runs it
+
+If you run Dead Drop for other people, such as a firm for its clients or an IT department for colleagues,
+the page can say who runs it and link to your privacy notice, your imprint and a way to reach you. They
+appear in a footer under the page, in the visitor's language. With none of them set, there is no footer.
+
+| Setting                   | Default | Meaning                                                                                                                                             |
+| ------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DD_OPERATOR_NAME`        | (none)  | Who runs this instance, shown as "Run by …". One line of text, at most 100 characters, shown exactly as written: never as HTML, and not translated. |
+| `DD_OPERATOR_PRIVACY_URL` | (none)  | Your privacy notice: an `https://` address.                                                                                                         |
+| `DD_OPERATOR_IMPRINT_URL` | (none)  | Your imprint (legal notice, Impressum): an `https://` address.                                                                                      |
+| `DD_OPERATOR_CONTACT_URL` | (none)  | How to reach you: an `https://` page, or a `mailto:` address.                                                                                       |
+
+Any of them may be set without the others, and an empty value counts as unset. The server refuses to start
+on a link with another scheme (`http://` too), a relative one, one that holds a user name or password, or
+one longer than 2,048 characters. A web page opens in a new tab, so a visitor who follows a link keeps an
+open drop, and no link sends the page's address along. For example, in the Compose file's `environment:`:
+
+```yaml
+DD_OPERATOR_NAME: "Example Consulting Ltd"
+DD_OPERATOR_PRIVACY_URL: "https://example.com/privacy"
+DD_OPERATOR_IMPRINT_URL: "https://example.com/imprint"
+DD_OPERATOR_CONTACT_URL: "mailto:office@example.com"
+```
+
+What you must publish, and where, depends on where you and your visitors are. In the EU a site that
+handles visitors' data is generally expected to link a privacy notice, and in Germany and Austria a
+business's site needs an imprint. This project gives no legal advice on it. For your notice: the app
+stores what [§10.1](#101-whats-in-the-data-directory) lists, its logs hold no addresses
+([§8.2](#82-network-paths-and-logging)), and it keeps visitors' addresses in memory only, for its rate
+limits. What your proxy logs is yours to check ([§6](#6-nginx-and-tls)).
+
+Cover mode ([§8.8](#88-cover-mode)) refuses these settings: the compressor names nobody, and anyone can
+read the settings its page carries.
 
 ## 9. Upload keys
 
