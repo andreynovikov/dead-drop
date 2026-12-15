@@ -13,7 +13,8 @@ daily timer ──▶ rotate-demo-key.sh ──▶ `keys add` in the container �
 
 | File                                         | What it is                                                    |
 | -------------------------------------------- | ------------------------------------------------------------- |
-| `compose.yml`                                | The app: the published image, with the demo's limits          |
+| `compose.yml`                                | The app: the published image, reading `dead-drop.yaml`        |
+| `dead-drop.yaml`                             | The app's settings: the demo's limits                         |
 | `site/`                                      | The landing page (static: HTML, CSS, one script)              |
 | `nginx/dead-drop.space.conf`                 | nginx for the landing page (and `www`, which redirects to it) |
 | `rotate-demo-key.sh`                         | Adds a new public upload key and writes it to `demo-key.txt`  |
@@ -35,7 +36,7 @@ demo's own nginx site is the shipped `deploy/nginx/dead-drop.conf` with its name
 | Free-space floor       | max(2 GiB, 10 %)              | max(5 GiB, 10 %)        |
 
 1 MiB fits text files and web images, but not phone photos, video or archives. The landing page quotes
-the file size and the expiry: change its text, in all five languages, along with `compose.yml`.
+the file size and the expiry: change its text, in all five languages, along with `dead-drop.yaml`.
 
 ## The release on the landing page
 
@@ -162,7 +163,7 @@ should show HSTS and the app's CSP (INSTALL.md §7 has the full checklist).
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Update the landing page | `sudo git -C /www/dead-drop.space pull`                                                                                                    |
 | Upgrade the app         | Change the image's version in `compose.yml`, pull, then `sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml up -d`        |
-| Change a limit          | Edit `compose.yml` (and the landing page's text), then `up -d` as above                                                                    |
+| Change a limit          | Edit `dead-drop.yaml` (and the landing page's text), then `up -d --force-recreate` as above: a plain `up -d` sees no change                |
 | Logs                    | `sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml logs --tail 50`; the rotation's in `journalctl -u dead-drop-demo-key` |
 | Keys                    | `sudo docker compose -f /www/dead-drop.space/deploy/demo/compose.yml exec dead-drop dead-drop keys list`                                   |
 | Publish a new key now   | `sudo systemctl start dead-drop-demo-key`                                                                                                  |

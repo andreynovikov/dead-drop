@@ -1,0 +1,37 @@
+# The public demo's settings (deploy/demo/README.md), read by the app in compose.yml beside this file
+# (docs/INSTALL.md §8.10). The app reads them at startup: after a change, recreate it with
+# `docker compose -f /www/dead-drop.space/deploy/demo/compose.yml up -d --force-recreate`, since a
+# plain `up -d` sees no change to compose.yml. The landing page quotes the file size and the expiry,
+# in index.html and in each translation in landing.js (deploy/demo/site/): change them with these.
+
+server:
+  log_level: info
+  # nginx's connections arrive from the Compose network's gateway (compose.yml); trust nothing else.
+  trusted_proxies: [172.30.99.1/32]
+
+limits:
+  # Text files and web images, not photos or archives: up to 1 MiB each, 5 MiB and 10 files per drop.
+  max_file_bytes: 1MiB
+  max_drop_bytes: 5MiB
+  max_drop_files: 10
+  # Every visitor shares the public key, so its quotas are the demo's quotas. The key is replaced
+  # daily (rotate-demo-key.sh), and each new key starts with a fresh daily volume.
+  key_daily_bytes: 512MiB
+  key_live_bytes: 256MiB
+  key_live_files: 1000
+  max_total_bytes: 256MiB
+  max_total_files: 1000
+  # The disk is shared with other sites: refuse uploads while less than max(2 GiB, 10 %) is free.
+  min_free_bytes: 2GiB
+
+expiry:
+  # Gone within the hour, and by default at the first download.
+  choices: [10m, 30m, 1h]
+  default: 10m
+  max: 1h
+
+abuse:
+  # Per address: 20 files an hour (at most 20 MiB), 2 at a time. One address alone would need a day
+  # to spend the key's daily volume.
+  uploads_per_ip_hour: 20
+  active_uploads_per_ip: 2
