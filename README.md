@@ -22,8 +22,8 @@ In cover mode (`DD_COVER=on`) the domain shows a working image compressor, its r
 every file travels as PNG images, and only those pictures lead to the drops: for an instance whose domain
 or traffic may turn up in someone's logs. What it hides, and what it doesn't, is in docs/INSTALL.md §8.8.
 
-**Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes files up to 1 MB and
-deletes them within an hour).
+**Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes text files and web
+images up to 1 MB, and deletes each one after its first download, or within an hour at most).
 
 If you'd rather not run a server, the developer of Dead Drop runs private instances for firms, each on the
 firm's own domain, at [dead-drop.cloud](https://dead-drop.cloud).
