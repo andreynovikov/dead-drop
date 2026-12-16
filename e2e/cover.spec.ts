@@ -261,6 +261,27 @@ test('a key picture opens the sender view, whose drop picture opens its drop els
   await expect(page.getByText('Dead Drop')).toHaveCount(0);
   await pageWatch.screenshot(page, 'sender-view');
 
+  // A picture dragged over the view lights up "Use a drop picture", as it does the other picture
+  // fields, and the light goes out when the drag leaves.
+  const drag = (type: string) =>
+    page.locator('[data-view="sender"]').evaluate((el, type) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['x'], 'IMG_1.png', { type: 'image/png' }));
+      el.dispatchEvent(
+        new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }),
+      );
+    }, type);
+  const ring = () =>
+    page
+      .getByRole('button', { name: 'Use a drop picture' })
+      .evaluate((el) => getComputedStyle(el).boxShadow);
+  const resting = await ring();
+  await drag('dragenter');
+  await expect.poll(ring).not.toBe(resting);
+  await pageWatch.screenshot(page, 'sender-view-dragging');
+  await drag('dragleave');
+  await expect.poll(ring).toBe(resting);
+
   const saved = page.waitForEvent('download');
   await page.getByRole('button', { name: 'New drop picture' }).click();
   const picture = await readDownload(await saved);

@@ -424,6 +424,14 @@ body {
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
 }
 
+/* … and over cover mode's sender view, which has no field: its "Use a drop picture" (M13). */
+.is-dragging .btn[data-drop-target]:not(:disabled) {
+  border-color: var(--ring);
+  background: var(--accent);
+  color: var(--accent-foreground);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
+}
+
 .input-group:focus-within {
   border-color: var(--ring);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);

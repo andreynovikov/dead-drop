@@ -36,7 +36,12 @@ export interface SenderView {
 export function senderView(options: SenderViewOptions): SenderView {
   const { check } = options;
   const make = button(strings.newDropPicture);
-  const use = button([icons.image(), strings.useDropPicture], { variant: 'outline' });
+  // A picture dragged over the view lights this button up (styles.css), as it does the other
+  // picture fields.
+  const use = button([icons.image(), strings.useDropPicture], {
+    variant: 'outline',
+    attrs: { 'data-drop-target': '' },
+  });
   const failure = h('p', { class: 'form-error', role: 'alert' });
   const room =
     check.remainingLiveFiles < 1
