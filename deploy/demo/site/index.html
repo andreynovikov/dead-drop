@@ -8,14 +8,14 @@
     <title data-t="title">Dead Drop: hand over files with nothing but a password</title>
     <meta
       name="description"
-      content="End-to-end encrypted file drops. Files are encrypted in your browser, and the recipient needs only the password: no accounts, no links, no logs."
+      content="End-to-end encrypted file drops that open with a password. Files are encrypted in your browser, and the server keeps no logs of who came."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://dead-drop.space/" />
     <meta property="og:title" content="Dead Drop" />
     <meta
       property="og:description"
-      content="Hand over files with nothing but a password. Encrypted in your browser; the server can’t read a thing."
+      content="Hand over files with just a password. They’re encrypted in your browser, so the server can’t read them."
     />
     <link rel="canonical" href="https://dead-drop.space/" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
@@ -51,7 +51,7 @@
           <a class="nav-link" href="#features" data-t="navFeatures">Features</a>
           <a class="nav-link" href="#self-host" data-t="navSelfHost">Self-host</a>
           <a class="nav-link" href="https://github.com/andreynovikov/dead-drop">GitHub</a>
-          <a class="btn btn-sm btn-primary" href="https://demo.dead-drop.space/" data-t="tryDemo">Try the demo</a>
+          <a class="btn btn-sm btn-primary" href="#demo" data-t="tryDemo">Try the demo</a>
         </nav>
       </div>
     </header>
@@ -60,15 +60,15 @@
       <section class="hero">
         <div class="wrap hero-grid">
           <div class="hero-copy">
-            <p class="eyebrow"><span class="pulse" aria-hidden="true"></span><span data-t="eyebrow">End-to-end encrypted · no accounts · no links</span></p>
-            <h1 data-t="h1">Drop files. Share a code. <span class="h1-quiet">Leave no trace.</span></h1>
+            <p class="eyebrow"><span class="pulse" aria-hidden="true"></span><span data-t="eyebrow">End-to-end encrypted · self-hosted</span></p>
+            <h1 data-t="h1">Hand over files <span class="h1-quiet">with just a password.</span></h1>
             <p class="lead" data-t="lead">
               Dead Drop encrypts files in your browser before they’re uploaded. Whoever has the code
-              opens the same drop and downloads them. No account, no link, and nothing the server can
-              read.
+              opens the same drop and downloads them, while the server holds only encrypted data it
+              can’t read.
             </p>
             <div class="cta">
-              <a class="btn btn-lg btn-primary" href="https://demo.dead-drop.space/">
+              <a class="btn btn-lg btn-primary" href="#demo">
                 <span data-t="tryDemo">Try the demo</span>
                 <svg class="icon arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
               </a>
@@ -131,7 +131,7 @@
             <div class="vault">
               <div class="vault-head">
                 <span data-t="vaultTitle">What the server stores</span>
-                <span class="vault-badge" data-t="vaultBadge">ciphertext only</span>
+                <span class="vault-badge" data-t="vaultBadge">encrypted data only</span>
               </div>
               <pre class="vault-body" dir="ltr"><span class="v-dir">drops/q8Lw0vX2…T3kZ/</span>
   <span class="v-file">Ue7r…pQ.json</span>  <span class="v-meta">meta "Vt0x9Qe_c1Ra…"</span>
@@ -149,7 +149,7 @@
             <div class="demo-intro">
               <h2 id="demo-title" data-t="demoTitle">Try it in a minute</h2>
               <p data-t="demoIntro">
-                The demo is for trying Dead Drop out, not for real exchanges: it takes text files and
+                The demo is for trying Dead Drop out, not for real exchanges. It takes text files and
                 web images up to 1 MB, and deletes each one after its first download, or within an
                 hour at most.
               </p>
@@ -169,7 +169,7 @@
                 </button>
               </div>
               <noscript><p class="hint">Turn on JavaScript to see the key. Dead Drop needs it anyway: it encrypts in your browser.</p></noscript>
-              <p class="hint" data-t="demoKeyHint">Public on purpose, and replaced every day. Downloading needs no key.</p>
+              <p class="hint" data-t="demoKeyHint">The key is public on purpose and changes every day. Downloading needs no key.</p>
               <a class="btn btn-primary btn-block" href="https://demo.dead-drop.space/">
                 <span data-t="openDemo">Open the demo</span>
                 <svg class="icon arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
@@ -185,8 +185,8 @@
             <h2 id="features-title" data-t="featuresTitle">Built like a real dead drop</h2>
             <p data-t="featuresIntro">
               Most encrypted file-sharing tools hand out a link, and whoever holds the link holds the
-              files. Dead Drop has no links at all: a hidden place, a password to find it, and a
-              server that can’t look inside.
+              files. Dead Drop uses no links. As in a real dead drop, the files wait in a hidden
+              place, and only the password leads to them.
             </p>
           </div>
 
@@ -207,8 +207,9 @@
               </span>
               <h3 data-t="f2Title">The server can’t read a thing</h3>
               <p data-t="f2Body">
-                Contents, file names and types are encrypted in your browser with AES-256-GCM. The
-                server never sees the password, and can’t tell which drop belongs to which.
+                Contents, file names and types are encrypted in your browser with AES-256-GCM, the
+                encryption standard that secure websites also use. The server never sees the
+                password, and can’t tell whose drop is whose.
               </p>
             </article>
             <article class="feature">
@@ -217,8 +218,8 @@
               </span>
               <h3 data-t="f3Title">Burn after download</h3>
               <p data-t="f3Body">
-                On by default: a file is deleted once the recipient’s browser confirms it decrypted in
-                full. Whatever nobody downloads expires on its own.
+                It’s on by default, so a file is deleted as soon as the recipient’s browser confirms it
+                has decrypted the file in full. Files that nobody downloads expire on their own.
               </p>
             </article>
             <article class="feature">
@@ -237,26 +238,28 @@
               </span>
               <h3 data-t="f5Title">No trace of visitors</h3>
               <p data-t="f5Body">
-                No IP addresses, drop IDs, keys or file names in any log or file on the server. The
-                bundled nginx config keeps no access log either.
+                The server writes no IP addresses, drop IDs, keys or file names to any log or file,
+                and the bundled nginx config keeps no access log.
               </p>
             </article>
             <article class="feature">
               <span class="feature-icon" aria-hidden="true">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 5 6v5.5c0 4.4 3 8 7 9.5 4-1.5 7-5.1 7-9.5V6z" /><path d="m9 12 2 2 4-4" /></svg>
               </span>
-              <h3 data-t="f6Title">Hard to guess, harder to abuse</h3>
+              <h3 data-t="f6Title">Hard to guess</h3>
               <p data-t="f6Body">
                 Opening a drop costs a proof-of-work and is rate-limited. Generated codes carry 100
-                bits; custom passwords must pass a strength check.
+                bits of randomness, and custom passwords must pass a strength check.
               </p>
             </article>
           </div>
 
           <p class="fineprint" data-t="fineprint">
-            <b>Honest limits.</b> Like every web app that encrypts in the browser, Dead Drop relies on
-            the server to deliver unaltered code. If that matters to you, run your own: it takes a few
-            minutes.
+            Like every web app that encrypts in the browser, Dead Drop relies on the server to deliver
+            unaltered code. Each release lists the hashes of its page’s files, and
+            <a href="https://github.com/andreynovikov/dead-drop/blob/main/docs/INSTALL.md#72-the-page-against-its-release">a small public tool</a>
+            compares a server’s page with that list. If you’d rather not depend on anyone else’s
+            server, run your own. It takes a few minutes.
           </p>
         </div>
       </section>
@@ -266,8 +269,8 @@
           <div class="selfhost-copy">
             <h2 id="self-host-title" data-t="runOwn">Run your own</h2>
             <p data-t="selfHostIntro">
-              One Node.js process and one data folder. No database, no runtime dependencies, nobody
-              to sign up with.
+              It runs as one Node.js process with one data folder, without a database or any runtime
+              dependencies.
             </p>
             <ul class="checks">
               <li data-t="check1">Docker image for amd64 and arm64, unprivileged and read-only</li>
@@ -280,8 +283,8 @@
               <svg class="icon arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
             </a>
             <p class="hosted" data-t="hosted">
-              Rather not run a server? The developer of Dead Drop runs private instances for firms,
-              each on the firm’s own domain: <a href="https://dead-drop.cloud/" dir="ltr">dead-drop.cloud</a>
+              If you’d rather not run a server, the developer of Dead Drop runs private instances for
+              firms, each on the firm’s own domain, at <a href="https://dead-drop.cloud/" dir="ltr">dead-drop.cloud</a>.
             </p>
           </div>
           <div class="terminal">
@@ -306,15 +309,15 @@
     <footer class="footer">
       <div class="wrap footer-inner">
         <p data-t="license">
-          <b>Source-available, not open source.</b> Use it under the PolyForm Noncommercial or the
-          PolyForm Internal Use license, as you choose: for any noncommercial purpose, or to run your
+          Dead Drop is source-available, not open source. You may use it under the PolyForm
+          Noncommercial or the PolyForm Internal Use license, as you choose: for any noncommercial purpose, or to run your
           organization’s own file exchange, customers and partners included. Selling it, or offering
           it to others as a commercial service, isn’t allowed.
           <a href="https://github.com/andreynovikov/dead-drop/blob/main/LICENSE.md">License</a>
         </p>
         <p class="footer-links">
           <a href="https://github.com/andreynovikov/dead-drop" data-t="footerSource">Source on GitHub</a>
-          <a href="https://demo.dead-drop.space/" data-t="footerDemo">Demo</a>
+          <a href="#demo" data-t="footerDemo">Demo</a>
         </p>
       </div>
     </footer>

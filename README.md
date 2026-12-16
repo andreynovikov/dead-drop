@@ -25,8 +25,8 @@ or traffic may turn up in someone's logs. What it hides, and what it doesn't, is
 **Website and live demo: [dead-drop.space](https://dead-drop.space)** (the demo takes files up to 1 MB and
 deletes them within an hour).
 
-Rather not run a server? The developer of Dead Drop runs private instances for firms, each on the firm's own
-domain: [dead-drop.cloud](https://dead-drop.cloud).
+If you'd rather not run a server, the developer of Dead Drop runs private instances for firms, each on the
+firm's own domain, at [dead-drop.cloud](https://dead-drop.cloud).
 
 The design, crypto format, API and limits are in `docs/PLAN.md`; contributor conventions in `AGENTS.md`.
 
