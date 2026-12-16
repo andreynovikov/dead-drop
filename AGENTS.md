@@ -233,6 +233,43 @@ Dockerfile         Multi-stage: esbuild in the build stage; `page` holds only th
 - The e2e suite pins `locale: 'en-US'` in `playwright.config.ts`, since Playwright otherwise takes the
   machine's locale and the specs match English text. `e2e/i18n.spec.ts` opens contexts in the others.
 
+## Writing for readers
+
+The page's words (`web/src/ui/i18n/`), the demo's landing page (`deploy/demo/site/`), `README.md`,
+`docs/INSTALL.md` and `docs/DOCKERHUB.md` are read by people outside the project. Their English should sound
+as if a careful person wrote it for that reader. These rules do an editor's job: apply them to every draft,
+and when handing a rewrite over, say what changed and why. They come from Wikipedia's
+[Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing), a list of the habits
+that make generated English read as unnatural. Fix the habit itself; swapping a flagged word leaves an empty
+sentence empty. `docs/PLAN.md`, code comments and commit messages are working notes for developers: keep
+them exact and short, in their own style.
+
+- Say the specific thing: the file, the number, the step, what the reader does next. Cut sentences about
+  importance or "what matters", and praise the reader can't check.
+- Prefer plain verbs such as "is", "has" and "uses". "Serves as", "features", "offers" and "boasts" read as
+  advertising. Leave out the words the guide finds overused, unless one is meant literally: crucial, pivotal,
+  key (as an adjective), robust, seamless, enhance, ensure, foster, highlight, showcase, underscore,
+  leverage, landscape, valuable, vibrant.
+- Write paragraphs, and keep lists for steps and for things a reader compares. Don't open a list item or a
+  paragraph with a bold phrase ("**Honest limits.** Like every web app…"). Bold marks words the reader must
+  find on the screen, such as **Open drop**.
+- Describe things by what they are. "Not X but Y", "X, not Y" and "no X, no Y, just Z" belong only where
+  the reader really expects X, as with "source-available, not open source".
+- Count before listing. Three items only where there are three; a slogan in three fragments ("Drop files.
+  Share a code. Leave no trace.") reads as a template, and a phrase that recurs in every text turns into a
+  tic.
+- Start with the first real point. No opening that announces the text ("Here is why…, what… and how…"), no
+  summary at the end, no question as an opener or a heading ("Rather not run a server?").
+- Keep colons for lists and examples, and vary the length of sentences. Use dashes sparingly in English; in
+  Russian they're ordinary punctuation.
+- Replies in issues and pull requests open and close the way a person writes them, without "Thank you for
+  your question", "I'd be happy to" or "Feel free to". Thank someone once, plainly.
+- Translations follow the same rules in their own language, with the form of address and the word for a
+  drop that each file's header names. In Russian that also means no «является», «играет ключевую роль» or
+  «не просто…, а…».
+- The rules are about natural English, not about hiding that an AI helped: this file and `docs/prompt.txt`
+  say openly how the project is built.
+
 ## Security & privacy conventions (non-negotiable)
 
 - **Never log or persist** IP addresses, lookup IDs, drop keys, drop secrets, session tickets, upload keys,
