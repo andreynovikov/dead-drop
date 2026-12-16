@@ -47,7 +47,12 @@ const PAGE = new Map<string, Buffer>([
   ['favicon.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>\n')],
   ['sw.js', Buffer.from('self.addEventListener("fetch", () => {});\n')],
   ['pow-worker.js', Buffer.from('onmessage = () => {};\n')],
+  ['favicon-open.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle/></svg>\n')],
+  ['favicon-transfer.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><g/></svg>\n')],
 ]);
+/** The tab's icons (M19): a release from before them has neither in its page or its list. */
+const NEWER = ['favicon-open.svg', 'favicon-transfer.svg'];
+const OLDER_PAGE = new Map([...PAGE].filter(([name]) => !NEWER.includes(name)));
 const COVER_INDEX = `<!doctype html>${SETTINGS}" /><script src="compress.js"></script>\n`;
 const COVER = new Map<string, Buffer>([
   ['index.html', Buffer.from(COVER_INDEX)],
@@ -62,6 +67,7 @@ const COVER = new Map<string, Buffer>([
 const listOf = (files: ReadonlyMap<string, Buffer>) =>
   formatList(new Map([...files].map(([name, bytes]) => [name, sha256(bytes)])));
 const PAGE_LIST = listOf(PAGE);
+const OLDER_PAGE_LIST = listOf(OLDER_PAGE);
 const COVER_LIST = listOf(COVER);
 
 const TYPES: Record<string, string> = {
@@ -195,7 +201,7 @@ describe('the lists', () => {
     const list = parseList(PAGE_LIST);
     assert.equal(list.mode, 'page');
     assert.equal(formatList(list.hashes), PAGE_LIST);
-    assert.match(PAGE_LIST, /^([0-9a-f]{64} {2}\S+\n){6}$/);
+    assert.match(PAGE_LIST, /^([0-9a-f]{64} {2}\S+\n){8}$/);
     const names = PAGE_LIST.trim()
       .split('\n')
       .map((l) => l.slice(66));
@@ -216,8 +222,21 @@ describe('the lists', () => {
     assert.throws(() => parseList(`${PAGE_LIST}${lines[0]}\n`), /twice/);
     assert.throws(() => parseList(PAGE_LIST.replace(/[0-9a-f]/, 'A')), /line 1/);
     assert.throws(() => parseList(PAGE_LIST.replaceAll('\n', '\r\n')), /line 1/);
-    assert.throws(() => parseList(`${PAGE_LIST}\n`), /line 7/);
+    assert.throws(() => parseList(`${PAGE_LIST}\n`), /line 9/);
     assert.throws(() => parseList(`${PAGE_LIST}${hash}  compress.js\n`), /lacks|names/);
+  });
+
+  test("an older release's list may leave out the files its page didn't load yet, and only those", () => {
+    assert.deepEqual(
+      PAGE_FILES.filter((f) => f.newer).map((f) => f.name),
+      NEWER,
+    );
+    const older = parseList(OLDER_PAGE_LIST);
+    assert.equal(older.mode, 'page');
+    assert.deepEqual([...older.hashes.keys()].sort(), [...OLDER_PAGE.keys()].sort());
+    // Without the logo it's no list of any release.
+    const noLogo = listOf(new Map([...OLDER_PAGE].filter(([name]) => name !== 'favicon.svg')));
+    assert.throws(() => parseList(noLogo), /lacks favicon\.svg$/);
   });
 
   test("the cover's names are the server's, and its app files the page's own", () => {
@@ -361,6 +380,7 @@ describe('checkPage', () => {
     for (const label of ['/', 'styles.css', 'app.js', 'favicon.svg', 'sw.js', 'pow-worker.js']) {
       assert.match(lineFor(out, label), /^ok /, label);
     }
+    for (const label of NEWER) assert.match(lineFor(out, label), /^ok /, label);
     assert.match(lineFor(out, 'index.html'), /^ok /, 'R/index.html as well');
     assert.match(
       out,
@@ -369,17 +389,18 @@ describe('checkPage', () => {
     assert.match(out, /doesn't show that every visitor gets this page/);
     // A returning visit asks with the ETag it got, as a browser does.
     const revalidated = seen.filter((s) => s.headers['if-none-match'] !== undefined);
-    assert.equal(revalidated.length, 7);
+    assert.equal(revalidated.length, 9);
     assert.ok(seen.every((s) => s.headers.cookie === undefined));
     // The first visit asks as a browser's first visit does: each file with its destination's
     // headers, nothing kept from before.
-    const first = seen.slice(0, 7);
+    const first = seen.slice(0, 9);
     assert.ok(first.every((s) => s.headers['if-none-match'] === undefined));
     const dest = (url: string) => first.find((s) => s.url === url)?.headers['sec-fetch-dest'];
     assert.equal(dest(ROOT), 'document');
     assert.equal(dest(`${ROOT}styles.css`), 'style');
     assert.equal(dest(`${ROOT}app.js`), 'script');
     assert.equal(dest(`${ROOT}favicon.svg`), 'image');
+    for (const name of NEWER) assert.equal(dest(`${ROOT}${name}`), 'image', name);
     assert.equal(dest(`${ROOT}sw.js`), 'serviceworker');
     assert.equal(dest(`${ROOT}pow-worker.js`), 'worker');
     const sw = first.find((s) => s.url === `${ROOT}sw.js`)?.headers;
@@ -442,6 +463,17 @@ describe('checkPage', () => {
     assert.equal(code, 1);
     assert.match(lineFor(out, 'app.js'), /a redirect \(302\)/);
     assert.ok(!seen.some((s) => s.url === away));
+  });
+
+  test("a release's page from before the tab's icons passes on its list, which names neither", async () => {
+    const { code, out, seen } = await run(site(ROOT, OLDER_PAGE), { list: OLDER_PAGE_LIST });
+    assert.equal(code, 0, out);
+    assert.ok(!seen.some((s) => NEWER.some((name) => s.url === `${ROOT}${name}`)));
+    // Held to a newer list, it lacks them.
+    const gone = Object.fromEntries(NEWER.map((name) => [`${ROOT}${name}`, reply(404)]));
+    const newer = await run({ ...site(ROOT, OLDER_PAGE), ...gone });
+    assert.equal(newer.code, 1);
+    for (const name of NEWER) assert.match(lineFor(newer.out, name), /^FAIL .*404/, name);
   });
 
   test('a missing file, or an error, fails it', async () => {

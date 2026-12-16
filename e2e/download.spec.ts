@@ -5,8 +5,10 @@ import { uploadKey } from './env.ts';
 import { expect, test } from './fixtures.ts';
 import {
   bytes,
+  type DownloadTimers,
   dismissBurned,
   download,
+  expectedMode,
   fileList,
   fileRow,
   isolated,
@@ -14,6 +16,7 @@ import {
   readDownload,
   type Saved,
   sha256,
+  stopReading,
   upload,
   uploaderWith,
   uploadFromNode,
@@ -33,8 +36,6 @@ const FILES = [
 ];
 
 /** WebKit (Safari, every iOS browser) gets the Blob fallback; the others stream. */
-const expectedMode = (browserName: string) => (browserName === 'webkit' ? 'blob' : 'stream');
-
 test('a second browser downloads every file byte for byte, and keep files stay', async ({
   page,
   browser,
@@ -414,63 +415,6 @@ test('a cancelled or tampered download saves nothing and never burns the file', 
   await dismissBurned(third, secret.name);
   expect(started).toHaveLength(mode === 'stream' ? 3 : 1);
 });
-
-/** The page's timers that show a streamed download in progress. */
-interface DownloadTimers {
-  /** Writes waiting for the browser to want more (their stall timeout, 120 s, is running). */
-  readonly waiting: number;
-  /** The keep-alive pings to the download worker (every 10 s). */
-  readonly keepAlive: number;
-}
-
-/**
- * Runs in the page before its own scripts. Drops the download worker's requests for data, so
- * the page waits as if the browser had stopped reading (a paused download, a prompt left open),
- * and tracks the timers that show it.
- */
-function stopReading(): void {
-  const stall = new Set<number>();
-  const keepAlive = new Set<number>();
-  Object.assign(window, {
-    e2eTimers: (): DownloadTimers => ({ waiting: stall.size, keepAlive: keepAlive.size }),
-  });
-  const onmessage = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
-  Object.defineProperty(MessagePort.prototype, 'onmessage', {
-    configurable: true,
-    enumerable: true,
-    get: onmessage?.get,
-    set(this: MessagePort, handler: ((event: MessageEvent) => void) | null) {
-      const reads = (event: MessageEvent) => (event.data as { type?: unknown }).type !== 'pull';
-      onmessage?.set?.call(
-        this,
-        handler && ((event: MessageEvent) => reads(event) && handler.call(this, event)),
-      );
-    },
-  });
-  // The page's own timers: the stall timeout (120 s) and the keep-alive (10 s) are the only ones
-  // of their length.
-  const { setTimeout, clearTimeout, setInterval, clearInterval } = window;
-  Object.assign(window, {
-    setTimeout(handler: TimerHandler, ms?: number, ...args: unknown[]): number {
-      const id = setTimeout(handler, ms, ...args);
-      if (ms === 120_000) stall.add(id);
-      return id;
-    },
-    clearTimeout(id?: number): void {
-      if (id !== undefined) stall.delete(id);
-      clearTimeout(id);
-    },
-    setInterval(handler: TimerHandler, ms?: number, ...args: unknown[]): number {
-      const id = setInterval(handler, ms, ...args);
-      if (ms === 10_000) keepAlive.add(id);
-      return id;
-    },
-    clearInterval(id?: number): void {
-      if (id !== undefined) keepAlive.delete(id);
-      clearInterval(id);
-    },
-  });
-}
 
 test('Cancel and Lock end a streamed download that the browser stopped reading', async ({
   page,

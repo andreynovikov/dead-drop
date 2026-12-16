@@ -40,6 +40,8 @@ export interface FileListOptions {
   readonly onRefresh: () => void;
   /** Files changed here (deleted, or burned by a download): refresh the list. */
   readonly onChange: () => void;
+  /** A download started or ended: `busy` may have changed. */
+  readonly onBusyChange?: () => void;
   readonly now?: () => number;
 }
 
@@ -228,6 +230,7 @@ export function fileListView(options: FileListOptions): FileListView {
     row.controller = controller;
     row.progress.value = 0;
     setState(row, 'downloading', strings.downloadStarting);
+    options.onBusyChange?.();
     let sink: DownloadSink | undefined;
     const openSink: SinkFactory = async (meta, file) => {
       sink = await options.openSink(meta, file);
@@ -271,6 +274,7 @@ export function fileListView(options: FileListOptions): FileListView {
       row.controller = undefined;
       // The file left the list while it downloaded: its row stayed for the progress bar.
       if (!row.kept && !session.files.some((f) => f.id === row.file.id && !f.claimed)) forget(row);
+      options.onBusyChange?.();
     }
   };
 

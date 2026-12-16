@@ -59,6 +59,8 @@ export interface UploadAreaOptions {
    * picture" shows while it's true, M13).
    */
   readonly onKeyState?: (valid: boolean) => void;
+  /** An upload changed state (queued, started, paused, resumed, ended): `busy` may have changed. */
+  readonly onBusyChange?: () => void;
 }
 
 export interface UploadArea {
@@ -280,6 +282,7 @@ export function uploadArea(options: UploadAreaOptions): UploadArea {
     item.status.textContent = text;
     item.cancel.hidden = state !== 'queued' && state !== 'running' && state !== 'paused';
     item.retry.hidden = state !== 'paused';
+    options.onBusyChange?.();
   };
 
   const makeItem = (file: File, key: string): QueueItem => {

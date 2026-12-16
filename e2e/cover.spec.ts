@@ -6,7 +6,8 @@
  * the cover; and nothing answers a browser without the cookie with a word of the project.
  *
  * Cover traffic (M14): a whole exchange asks only for the cover's names, and every chunk travels
- * as a PNG both ways.
+ * as a PNG both ways. The tab keeps the cover's icon throughout: it never shows the drop's state
+ * (M19).
  */
 import type { BrowserContext, Page, Request } from '@playwright/test';
 import { COVER_FILES } from '../scripts/check-page.ts';
@@ -114,6 +115,28 @@ function recordTraffic(context: BrowserContext): Request[] {
   });
   return requests;
 }
+
+/**
+ * Runs in the page before its own scripts: keeps each address the tab's icon has had, so a test
+ * can tell whether it ever changed.
+ */
+function recordIcons(): void {
+  const seen: string[] = [];
+  Object.assign(window, { e2eIcons: () => seen });
+  const note = (): void => {
+    const links = document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]');
+    const now = [...links].map((link) => link.href).join();
+    if (now !== '' && seen.at(-1) !== now) seen.push(now);
+  };
+  new MutationObserver(note).observe(document, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+  });
+}
+
+const iconsOf = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as unknown as { e2eIcons: () => string[] }).e2eIcons());
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const isPng = (body: Uint8Array | null | undefined) =>
@@ -289,6 +312,7 @@ test('an exchange asks only for the cover’s names, and every chunk is a PNG bo
 }) => {
   test.setTimeout(180_000);
   const sent = recordTraffic(page.context());
+  await page.addInitScript(recordIcons);
   await openCover(page);
   await chooseImage(page, uploadKeyPicture('cover').path);
   await expect(page.getByRole('heading', { name: 'Send files' })).toBeVisible({
@@ -316,6 +340,7 @@ test('an exchange asks only for the cover’s names, and every chunk is a PNG bo
   const received = recordTraffic(context);
   const other = await context.newPage();
   pageWatch.watch(other);
+  await other.addInitScript(recordIcons);
   await openCover(other);
   await chooseImage(other, { name: picture.name, mimeType: 'image/png', buffer: picture.bytes });
   await expect(other.getByRole('heading', { name: 'Your drop' })).toBeVisible({ timeout: 30_000 });
@@ -377,6 +402,10 @@ test('an exchange asks only for the cover’s names, and every chunk is a PNG bo
   }
   expect(puts).toBeGreaterThanOrEqual(4);
   expect(gets).toBeGreaterThanOrEqual(4);
+  // Drops opened, files moved both ways: the tab showed the cover's icon all along (M19).
+  for (const target of [page, other]) {
+    expect(await iconsOf(target)).toEqual([new URL('icon.svg', ROOT).href]);
+  }
   await pageWatch.closeContext(context);
 });
 
@@ -405,6 +434,8 @@ test('nothing answers a browser without the cookie with a word of the project', 
     '/sw.js',
     '/pow-worker.js',
     '/favicon.svg',
+    '/favicon-open.svg',
+    '/favicon-transfer.svg',
     `/${COVER_APP_SCRIPT}`,
     `/${COVER_APP_STYLES}`,
     `/${COVER_DOWNLOAD_WORKER}`,

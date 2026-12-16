@@ -27,6 +27,9 @@ const STATIC_FILES = [
   'index.html',
   'styles.css',
   'favicon.svg',
+  // The tab's icon while a drop is open, and while files move (M19).
+  'favicon-open.svg',
+  'favicon-transfer.svg',
   // The cover page (M13), served at the root in its place with DD_COVER=on.
   'cover/index.html',
   'cover/compress.css',

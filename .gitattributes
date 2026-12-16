@@ -1,3 +1,3 @@
 # LF line endings in every checkout, Windows too: the web build copies index.html, styles.css and
-# favicon.svg (and the cover's) byte for byte, and each release lists its page's hashes (M15).
+# the icons (and the cover's files) byte for byte, and each release lists its page's hashes (M15).
 * text=auto eol=lf

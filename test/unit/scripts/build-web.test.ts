@@ -82,6 +82,11 @@ describe('the page build', () => {
     for (const [name, bytes] of checkout) {
       assert.ok(image.get(name)?.equals(bytes), `${name} differs`);
     }
+    // The icons go out as they are written, the tab's (M19) as the logo.
+    for (const name of ['favicon.svg', 'favicon-open.svg', 'favicon-transfer.svg']) {
+      const source = await readFile(join(root, 'web', name));
+      assert.ok(checkout.get(name)?.equals(source), `${name} isn't the one in web/`);
+    }
     // Every file built (the single file embeds them all) is in a list: pageLists fails otherwise.
     assert.deepEqual(await pageLists(join(tmp, 'image')), await pageLists(join(tmp, 'checkout')));
   });

@@ -14,6 +14,7 @@ import { APP_ROOT, appUrl } from './base.ts';
 import { alert, button, spinner, toast } from './components.ts';
 import { h, setChildren } from './dom.ts';
 import { type DropView, dropView, IDLE_LOCK_MS } from './drop-view.ts';
+import { tabIcon } from './favicon.ts';
 import { applyLocale, strings } from './i18n/index.ts';
 import { drawDropPicture, type NewPicture } from './new-picture.ts';
 import { operatorFooter } from './operator.ts';
@@ -57,6 +58,8 @@ function start(root: HTMLElement): void {
   const api = new ApiClient({ baseUrl: APP_ROOT });
   let current: DropView | undefined;
   let saver: Saver | undefined;
+  // The tab's icon follows the drop's state (M19). Cover mode, below, leaves its icon alone.
+  const showTab = tabIcon(document.querySelector<HTMLLinkElement>('link[rel="icon"]'));
   // Registered early, so the download worker is active by the time a download starts.
   const streaming = StreamDownloads.setup();
   const setMode = (mode: string): void => {
@@ -70,6 +73,7 @@ function start(root: HTMLElement): void {
   const showUnlock = (config: PublicConfig): void => {
     current?.destroy();
     current = undefined;
+    showTab('closed');
     setChildren(
       view,
       unlockView({ api, config, onOpen: (s, picture) => showDrop(config, s, picture) }),
@@ -83,6 +87,7 @@ function start(root: HTMLElement): void {
       config,
       saver,
       ...(picture && { picture }),
+      onTransfers: (busy) => showTab(busy ? 'transfer' : 'open'),
       onLock: (reason) => {
         showUnlock(config);
         if (reason === 'idle') whenVisible(() => toast(strings.lockedIdle(IDLE_LOCK_MS / 60_000)));

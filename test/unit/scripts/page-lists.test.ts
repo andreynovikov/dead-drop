@@ -18,6 +18,8 @@ const FILES: Record<string, string> = {
   'favicon.svg': '<svg/>\n',
   'sw.js': 'sw()\n',
   'pow-worker.js': 'pow()\n',
+  'favicon-open.svg': '<svg><circle/></svg>\n',
+  'favicon-transfer.svg': '<svg><circle/><circle/></svg>\n',
   'cover/index.html': '<meta name="settings" content="" />\n',
   'cover/compress.css': 'main {}\n',
   'cover/compress.js': 'compress()\n',
@@ -42,7 +44,15 @@ describe('pageLists', () => {
     const cover = parseList(lists.cover);
     assert.equal(page.mode, 'page');
     assert.equal(cover.mode, 'cover');
-    for (const name of ['index.html', 'styles.css', 'app.js', 'favicon.svg', 'sw.js']) {
+    for (const name of [
+      'index.html',
+      'styles.css',
+      'app.js',
+      'favicon.svg',
+      'sw.js',
+      'favicon-open.svg',
+      'favicon-transfer.svg',
+    ]) {
       assert.equal(page.hashes.get(name), hashOf(name), name);
     }
     assert.equal(cover.hashes.get('index.html'), hashOf('cover/index.html'));

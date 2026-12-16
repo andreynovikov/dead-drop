@@ -60,6 +60,11 @@ export interface PageFile {
   readonly csp?: boolean;
   /** Cover mode: served only with the cover cookie (the app's own files, M14). */
   readonly cookie?: boolean;
+  /**
+   * A file the page began to load after the first lists (M19): an older release's list doesn't
+   * name it, and then it isn't fetched, as that release's page never loads it.
+   */
+  readonly newer?: boolean;
 }
 
 /** What a browser loads of the page, in the order it does (M15). */
@@ -70,6 +75,9 @@ export const PAGE_FILES: readonly PageFile[] = [
   { name: 'favicon.svg', dest: 'image' },
   { name: 'sw.js', dest: 'serviceworker', csp: true },
   { name: 'pow-worker.js', dest: 'worker', csp: true },
+  // The tab's icon once a drop is open, and while files move (M19).
+  { name: 'favicon-open.svg', dest: 'image', newer: true },
+  { name: 'favicon-transfer.svg', dest: 'image', newer: true },
 ];
 
 /** In cover mode (M13, M14): the cover's files, then the app's under their cover names. */
@@ -104,7 +112,10 @@ export interface PageList {
   readonly hashes: ReadonlyMap<string, string>;
 }
 
-/** Reads a list: one `<sha256>  <name>` line per file, exactly the files of one mode. */
+/**
+ * Reads a list: one `<sha256>  <name>` line per file, exactly the files of one mode, but for those
+ * an older release's page didn't load yet.
+ */
 export function parseList(text: string): PageList {
   const hashes = new Map<string, string>();
   const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
@@ -118,7 +129,7 @@ export function parseList(text: string): PageList {
   const names = FILES[mode].map((f) => f.name);
   const extra = [...hashes.keys()].filter((n) => !names.includes(n));
   if (extra.length > 0) throw new Error(`it names ${extra.join(', ')}, not a file of the page`);
-  const missing = names.filter((n) => !hashes.has(n));
+  const missing = FILES[mode].filter((f) => !f.newer && !hashes.has(f.name)).map((f) => f.name);
   if (missing.length > 0) throw new Error(`it lacks ${missing.join(', ')}`);
   return { mode, hashes };
 }
@@ -684,6 +695,7 @@ export async function checkPage(options: CheckOptions): Promise<0 | 1 | 2> {
     type Item = { label: string; file: PageFile; url: URL };
     const items: Item[] = [];
     for (const file of list.mode === 'cover' ? COVER_FILES : PAGE_FILES) {
+      if (!list.hashes.has(file.name)) continue; // a newer file, which this release doesn't load
       if (file.name === 'index.html') items.push({ label: root.pathname, file, url: root });
       else items.push({ label: file.name, file, url: new URL(file.name, root) });
     }

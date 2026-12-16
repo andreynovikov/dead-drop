@@ -30,6 +30,8 @@ const PAGE: Record<string, string> = {
   'favicon.svg': '<svg><!-- APP LOGO --></svg>\n',
   'sw.js': '/* APP DOWNLOAD WORKER */\n',
   'pow-worker.js': '/* APP WORKER */\n',
+  'favicon-open.svg': '<svg><!-- APP LOGO, OPEN --></svg>\n',
+  'favicon-transfer.svg': '<svg><!-- APP LOGO, TRANSFER --></svg>\n',
   'cover/index.html': '<title>COVER PAGE</title><meta name="settings" content="" />\n',
   'cover/compress.css': '/* COVER STYLES */\n',
   'cover/compress.js': '/* COVER SCRIPT */\n',

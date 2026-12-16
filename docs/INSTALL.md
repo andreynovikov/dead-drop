@@ -579,11 +579,15 @@ look like a browser's). In an empty folder:
 curl -fLO https://github.com/andreynovikov/dead-drop/releases/download/v1.3.0/dead-drop-page.sha256
 R=https://YOUR.DOMAIN/                           # with its trailing slash
 curl -f --compressed -o index.html "$R"
-for f in styles.css app.js favicon.svg sw.js pow-worker.js; do curl -f --compressed -o "$f" "$R$f"; done
+for f in styles.css app.js favicon.svg sw.js pow-worker.js favicon-open.svg favicon-transfer.svg; do
+  curl -f --compressed -o "$f" "$R$f"
+done
 sha256sum --check --strict dead-drop-page.sha256
 ```
 
 No `-L`: the app's files are served without a redirect, and following one would check another server.
+Releases up to v1.3.2 have no `favicon-open.svg` or `favicon-transfer.svg`: for those, the two `curl`s
+fail and the list doesn't name the files.
 
 **After an incident**, a pass shows what the server sends now, not what the browsers that opened the page
 during the incident still run. The download worker is registered on every page load, so clear the site's data

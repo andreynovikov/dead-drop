@@ -118,7 +118,8 @@ server/
                    embedded-web.ts is the page built into the single file (null here; the build fills it);
                    yaml.ts reads the settings file's subset of YAML (M18)
 web/
-  index.html, styles.css, favicon.svg   Copied as-is into web/dist
+  index.html, styles.css, favicon.svg   Copied as-is into web/dist, with the tab's icons (M19):
+                   favicon-open.svg (a drop open) and favicon-transfer.svg (files moving)
   cover/           The cover page's static files (M13): index.html, compress.css, icon.svg, copied into
                    web/dist/cover, which cover mode serves at the root
   src/core/        Browser business logic (crypto, password, PoW, API client, upload/download, the
@@ -135,6 +136,7 @@ web/
                    idle.ts (the idle lock's clock), worker-solver.ts (a PoW solver for any worker URL);
                    main.ts exports `startCovered`, which the cover page calls
                    operator.ts draws the footer with the operator's details (M17)
+                   favicon.ts shows the drop's state on the tab's icon (M19); cover mode never calls it
   src/cover/       The cover page (M13, built to cover/compress.js): an image compressor that reads each
                    picture first. Its own requests (open.ts), lookup derivation (lookup.ts), words in the
                    five languages (strings.ts), and the two format names it needs, encoded (hidden.ts).

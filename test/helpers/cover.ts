@@ -34,6 +34,8 @@ export async function seedPage(dataDir: string): Promise<void> {
     'pow-worker.js': '/* APP WORKER */',
     'sw.js': '/* APP DOWNLOAD WORKER */',
     'favicon.svg': '<svg><!-- APP LOGO --></svg>',
+    'favicon-open.svg': '<svg><!-- APP LOGO, OPEN --></svg>',
+    'favicon-transfer.svg': '<svg><!-- APP LOGO, TRANSFER --></svg>',
     'cover/index.html': COVER_PAGE,
     'cover/compress.js': '/* COVER SCRIPT */',
   };
@@ -45,7 +47,15 @@ export const COVERED_FILES = [COVER_APP_SCRIPT, COVER_APP_STYLES, COVER_DOWNLOAD
   (n) => `/${n}`,
 );
 /** The app's files by their own names, which nothing answers to in cover mode. */
-export const APP_FILES = ['/app.js', '/styles.css', '/pow-worker.js', '/sw.js', '/favicon.svg'];
+export const APP_FILES = [
+  '/app.js',
+  '/styles.css',
+  '/pow-worker.js',
+  '/sw.js',
+  '/favicon.svg',
+  '/favicon-open.svg',
+  '/favicon-transfer.svg',
+];
 
 export const dialectOf = (server: TestServer): ApiDialect =>
   server.services.config.cover ? COVER_API : PLAIN_API;

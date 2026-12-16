@@ -44,6 +44,11 @@ export interface DropViewOptions {
    * picture, saves it and opens its drop in place of this one.
    */
   readonly onNewPicture?: () => Promise<void>;
+  /**
+   * Whether files are moving (uploads or downloads, paused ones too): called as the view opens,
+   * then whenever that may have changed, until the view is destroyed (M19: the tab's icon).
+   */
+  readonly onTransfers?: (busy: boolean) => void;
 }
 
 export interface DropView {
@@ -160,6 +165,7 @@ export function dropView(options: DropViewOptions): DropView {
     currentKey: () => uploads?.key ?? '',
     onRefresh: () => void refresh(),
     onChange: () => void refresh(),
+    onBusyChange: () => transfersChanged(),
   });
 
   const timer = setInterval(() => {
@@ -182,6 +188,7 @@ export function dropView(options: DropViewOptions): DropView {
         session,
         config,
         onUploaded: () => void refresh(),
+        onBusyChange: () => transfersChanged(),
         ...(newPicture && {
           onKeyState: (valid: boolean) => {
             newPicture.hidden = !valid;
@@ -198,6 +205,11 @@ export function dropView(options: DropViewOptions): DropView {
       );
 
   const busy = (): boolean => files.busy || uploads?.busy === true;
+  // The transfers destroy() cancels end during it (uploads) or after it (downloads): by then the
+  // view has nothing more to say, or it would put a dot back on a locked drop's tab.
+  const transfersChanged = (): void => {
+    if (!controller.signal.aborted) options.onTransfers?.(busy());
+  };
   const guard = (event: BeforeUnloadEvent): void => {
     if (!busy()) return;
     event.preventDefault();
@@ -276,6 +288,7 @@ export function dropView(options: DropViewOptions): DropView {
   });
 
   showUsage();
+  transfersChanged();
   const el = h(
     'div',
     { class: 'stack-lg', 'data-view': 'drop' },
