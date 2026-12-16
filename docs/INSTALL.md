@@ -744,8 +744,11 @@ in their browser, and nothing about that photo is sent. The way in is a picture:
 compressor, a key picture opens a page for sending (_New drop picture_ makes a drop picture, saves it and
 opens its drop, with the key in the upload area), and a drop picture of a drop that has files opens that
 drop. Any other picture, and a picture of an empty or expired drop or of a revoked key, is compressed like
-any photo. Lock, or 15 minutes without use, returns to the compressor. In this mode the page remembers
-nothing in the browser (not even the upload key), and there is no way in by typing a code.
+any photo. A drop is empty once its last file has expired or been deleted, which for a file marked _Delete
+after the first download_ happens soon after that download. Its picture then no longer opens it from the
+compressor. To open it again, to send more to it say, choose a key picture first, then _Use a drop picture_
+on the page for sending. Lock, or 15 minutes without use, returns to the compressor. In this mode the page
+remembers nothing in the browser (not even the upload key), and there is no way in by typing a code.
 
 What it hides, and from whom:
 
